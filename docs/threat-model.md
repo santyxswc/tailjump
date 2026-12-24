@@ -1,0 +1,73 @@
+# Threat model
+
+tailjump processes data written by an adversary, and an analyst reads the result in a terminal. This document says what is protected, from whom, and with which controls. The controls are design decisions: at this commit none of them is implemented. The Status column gives the version in which each control and its test are planned.
+
+## What is protected
+
+* **The host of the analyst:** its files, its network, its processes and its memory.
+* **The availability of the analysis:** the tool ends, within limits the analyst knows, whatever the input is.
+* **The terminal and the tools that read the output:** text from the sample is shown as text and never interpreted.
+* **The honesty of the result:** what the tool could not do is reported, and is not presented as success.
+* **The released artifacts:** what a user downloads is what the source produces.
+
+## Who the attacker is
+
+The author of the sample. This attacker controls every byte of the input file and everything the sample does while it is emulated: its instructions, its system calls and their arguments, its memory and its output. The attacker knows the source code of tailjump and can prepare a sample for it.
+
+A second attacker, considered only in the last row of the table, controls a dependency of the project.
+
+The analyst is trusted, and so are the command line arguments, the host kernel and the hardware.
+
+## Trust boundaries
+
+| Boundary | What crosses it | Rule |
+| --- | --- | --- |
+| Input file to parser | Bytes of the sample | Every value is hostile until it is checked. A malformed file gives a typed error |
+| Emulated program to simulated Linux | System calls and their arguments | Answered from virtual state. No argument reaches the host kernel |
+| Analyst's files to virtual file system | Files the analyst names | Only the facade adds files, and only those that were named |
+| Tool to terminal, report and trace | Strings and data from the sample | Escaped for the terminal, serialized for files |
+| Tool to output file | The rebuilt program, which is live malware | The path comes from the analyst. The file is new, private and not executable |
+| Process to host kernel | The system calls of the tool itself | Reduced by self-confinement before the sample is analyzed |
+
+The first two boundaries are held by crates built without the standard library and without `unsafe` code. See [ADR 0004](adr/0004-no-std-and-no-unsafe-for-what-touches-the-sample.md).
+
+## Threats and controls
+
+Each test in this table is planned, like the control it checks. Until the version in the Status column is released, the threat has no control. When a row names several versions, the control arrives in parts.
+
+| Threat | Control | How it is tested | Status |
+| --- | --- | --- | --- |
+| A malformed ELF file crashes or hangs the parser | Strict parser with checked arithmetic and bounds; lints that deny code paths that can panic | Continuous fuzzing, mutated files, and later bounded proofs of the address arithmetic | planned: v0.1 (parser, lints and fuzzing), v0.7 (proofs) |
+| The sample reads or writes host files, or opens connections | The crates that serve it are `no_std`; the file system is virtual and holds only files the analyst names; network calls are refused and recorded | Build for a target without an operating system; a sample that opens `/etc/passwd` and a socket, with a canary file that must stay intact; a check that the facade opens nothing outside the arguments | planned: v0.1 (`no_std` build), v0.3 (emulated system calls), v0.4 (virtual file system) |
+| Memory exhaustion: a huge `mmap`, a `.bss` of terabytes, endless decompression, many snapshots of many modified pages | One host memory budget for pages, tracking data, snapshots, virtual files and traces; a shared zero page; a limit per mapping | A sample that asks for a terabyte, and one that rewrites its pages between transitions: typed result, and process memory below the limit | planned: v0.3 (memory and snapshots), v0.4 (tracking data and virtual files), v0.5 (traces) |
+| An infinite loop or an endless computation | Instruction limit that counts each iteration of a `rep`, and a wall-clock limit | `jmp $` and a `rep movsb` with a huge RCX end with the limit result | planned: v0.3 |
+| Escape sequences in the output of the sample, or in strings it controls | Everything that goes to a terminal is escaped | A file whose strings carry ANSI sequences, and a sample that prints them: they appear escaped | planned: v0.1 (strings read from the file), v0.3 (output of the emulated program) |
+| File names or paths controlled by the sample | Output paths come only from the analyst's arguments | A sample whose `argv[0]` and virtual files contain `../` | planned: v0.4 |
+| The unpacked file is live malware, or the output path already exists or is a link | Creation with `O_EXCL` and `O_NOFOLLOW`, mode 0600, no execute permission, and a warning in the report | Checks of the mode, of an existing destination and of a symbolic link | planned: v0.4 |
+| Injected content in the report or the trace | Structured serialization; no output is built by joining strings | A sample with quotes and line breaks in its strings: the JSON validates against its schema | planned: v0.1 (inspection report), v0.4 (unpacking report), v0.5 (trace) |
+| The sample exploits an error in the emulator itself | No `unsafe` code in the published crates; the process confines itself with Landlock and seccomp after it reads the input, and refuses to analyze when it cannot, unless `--no-sandbox` is given | With the process confined, a test makes real attempts to open a file and a socket, and the kernel must deny them; a check of the refusal | planned: v0.1 (`unsafe` forbidden), v0.7 (self-confinement) |
+| A compromised dependency | Admission rules for dependencies, no C code among the dependencies of the published crates, releases with signed provenance | Checks of advisories, licenses, sources and audits in CI; verification of each release after it is published | planned: v0.1 |
+
+Self-confinement arrives late in this list. Versions between v0.3 and v0.7 will emulate samples with the guarantees of the language as their main defense. Until then, hostile files should only be analyzed in a disposable virtual machine or container without network access.
+
+## What is not promised
+
+tailjump is an emulator with declared limits and not a malware sandbox. Unpacking a sample says nothing about whether it is benign. In addition, a sample can:
+
+* **detect the emulator.** Timing, the announced CPU features and unimplemented behavior are all visible to it.
+* **make the entry point come out wrong.** The entry point is a verdict based on evidence, and evidence can be forged.
+* **use an instruction or a system call that is not supported.** The analysis stops there and says so.
+
+These are limitations or bugs. They are not vulnerabilities, and they can be reported in public.
+
+## What counts as a vulnerability
+
+A sample, or any other hostile input, that achieves one of these:
+
+* touching the host: a file, a connection, a process or memory outside the emulated machine;
+* escaping the self-confinement;
+* exceeding a limit, in instructions, memory, time or output size;
+* causing a panic or a hang;
+* injecting control sequences into the terminal, or structure into a report or a trace.
+
+The scope of 1.0 and the reasons for its limits are in [ADR 0001](adr/0001-scope-of-1-0.md).

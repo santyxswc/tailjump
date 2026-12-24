@@ -1,0 +1,54 @@
+# tailjump
+
+[English](README.md) | **Español**
+
+Un emulador de x86-64 en modo usuario y un desempaquetador genérico de ELF, escritos en Rust. Un binario de Linux empaquetado se desempaqueta solo dentro del emulador; tailjump encuentra el punto de entrada original y reconstruye el ejecutable. La muestra nunca corre en la máquina real.
+
+El nombre es el término de ingeniería inversa para el último salto del stub de un packer: el que entrega el control al programa que escondía.
+
+> **Estado: etapa de diseño.** Todavía no hay código. Las decisiones de las que parte el proyecto están en [`docs/adr`](docs/adr/README.md) y las amenazas que tiene que resistir en [`docs/threat-model.md`](docs/threat-model.md). La primera versión, la 0.1, solo inspeccionará archivos ELF.
+
+## Por qué otro emulador
+
+Emular x86-64 no es nuevo: lo hacen Unicorn, Qiling, blink y mwemu. Reparar un archivo de UPX con la cabecera alterada tampoco: hay herramientas estáticas que lo hacen mientras el stub y los bloques comprimidos sigan intactos. Este proyecto se propone hacer tres cosas de otra manera.
+
+- **El analizador se trata como software que procesa entradas hostiles.** Sin `unsafe` propio, con ejecuciones deterministas, con un límite para cada recurso y sin ningún camino por el que el código que maneja la muestra pueda abrir un archivo o un socket en la máquina real.
+- **La fidelidad se mide.** Cada instrucción soportada se compara con la CPU real y con un segundo emulador, sobre estados aleatorios, y las diferencias que queden se publican.
+- **Dos tablas dicen dónde falla.** Una lista qué desempaqueta y qué no, entre versiones de UPX, métodos de compresión, cabeceras alteradas y un packer escrito para la ocasión. La otra lista las técnicas con las que una muestra puede saber que la están emulando, y cuáles funcionan.
+
+El desempaquetado no depende de los metadatos del packer. El emulador sigue cada byte que la muestra escribe y después ejecuta, así que una cabecera que hace rendirse a `upx -d` no cambia nada.
+
+## Cómo está construido
+
+- **Capas en una sola dirección.** La CPU no sabe nada de ELF ni de Linux, el kernel simulado no sabe nada de desempaquetar y la línea de comandos no decide nada. Una comprobación sobre el grafo de dependencias lo hace cumplir.
+- **Lo que toca a la muestra no tiene biblioteca estándar.** Esos crates son `no_std` y prohíben `unsafe`: no tienen cómo llegar a la máquina real ([ADR 0004](docs/adr/0004-no-std-and-no-unsafe-for-what-touches-the-sample.md)).
+- **La CPU devuelve el control en vez de llamar de vuelta.** Corre hasta que algo requiere atención (una syscall, un fallo, un límite) y dice por qué; el bucle de afuera decide qué sigue ([ADR 0003](docs/adr/0003-exits-instead-of-callbacks.md)).
+- **El parser de ELF acepta lo que el kernel de Linux carga**, y nada que este rechazaría. Lee la tabla de programa y nunca necesita la tabla de secciones, que los archivos empaquetados no traen ([ADR 0006](docs/adr/0006-own-elf-parser-that-accepts-what-the-kernel-loads.md)).
+- **Linux primero, con las costuras para otros sistemas abiertas** ([ADR 0008](docs/adr/0008-one-platform-now-seams-for-the-others.md)).
+
+## Hacia dónde va
+
+| Versión | Qué añade |
+| --- | --- |
+| 0.1 | Parser estricto de ELF64 con su objetivo de fuzzing, `tailjump info` y el pipeline de release: build reproducible, lista de materiales y procedencia firmada |
+| 0.2 | Carga como la hace el kernel, memoria con mapeos y permisos, un desensamblador y triage de empaquetado en `info` |
+| 0.3 | El conjunto de instrucciones de enteros, con pruebas diferenciales contra la CPU real y Unicorn |
+| 0.4 | Las syscalls de Linux que usa el stub de un packer, y el desempaquetador: la matriz de UPX con cabeceras alteradas |
+| 0.5 | Fidelidad suficiente para correr programas estáticos en C, trazas de ejecución y un informe de comportamiento para shellcode crudo |
+| 0.6 | Un packer escrito para la ocasión, con varias capas y un señuelo, y la matriz de anti-emulación |
+| 0.7 | Encierro del propio proceso, una campaña de fuzzing, pruebas de mutación y rendimiento publicado |
+| 1.0 | Comparación con herramientas existentes sobre el mismo corpus |
+
+## Limitaciones hoy
+
+Todas: no hay nada implementado. Lo que la 1.0 cubrirá y lo que no está en el [ADR 0001](docs/adr/0001-scope-of-1-0.md). En resumen: archivos ELF estáticos de 64 bits para Linux en x86-64; sin muestras de Windows ni de macOS, sin código de 32 bits, sin hilos y sin x87 ni AVX.
+
+tailjump es un emulador con límites declarados, no un sandbox de malware. Que una muestra se desempaquete no dice nada de si es benigna.
+
+## Uso responsable
+
+Analiza solo binarios que tengas autorización para analizar, y maneja malware real únicamente en una máquina virtual aislada y sin red. Lo que sale de desempaquetar malware es malware. Hacer ingeniería inversa de un programa puede violar su licencia, y acceder a sistemas sin permiso es delito en casi todas partes; en Colombia, la Ley 1273 de 2009.
+
+## Licencia
+
+[Apache-2.0](LICENSE).
