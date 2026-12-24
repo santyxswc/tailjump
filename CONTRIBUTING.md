@@ -20,6 +20,23 @@ Tool versions and their checksums live in `builder/tools.lock`. CI installs from
 
 Each checkout, including a git worktree, builds into its own volume, so two of them never share compiled output.
 
+## Dependencies
+
+A third-party crate is admitted, not just added. CI refuses a change unless:
+
+- its license is on the allow-list in `deny.toml`, it comes from crates.io, and no advisory is open against it (`cargo deny check`);
+- it has an audit, imported from one of the organizations listed in `supply-chain/config.toml` or written here, or an exemption recorded with the change (`cargo vet`);
+- the version is at least a week old, which `.cargo/config.toml` makes cargo enforce when it resolves versions.
+
+The crates that interpret the sample take no third-party dependency without a decision record.
+
+```sh
+./dev.sh fetch                          # also downloads the advisory database
+./dev.sh cargo deny --frozen check      # the admission rules, offline
+./dev.sh cargo vet --locked             # every dependency is vetted
+./dev.sh fetch --audits                 # refresh the imported audit sets
+```
+
 ## Samples
 
 Every sample in this repository is a program written for it, kept as source and built in CI. No compiled binary is committed, and no real malware is ever added, attached to an issue or linked from one. To report a problem found with a live sample, give its SHA-256.
