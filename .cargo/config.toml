@@ -1,0 +1,5 @@
+# A version of a dependency is not used until a week after it was published,
+# so that a release withdrawn in its first days is never picked up. This acts
+# when cargo resolves versions; what Cargo.lock already names is kept.
+[registry]
+global-min-publish-age = "7 days"

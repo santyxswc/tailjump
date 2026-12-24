@@ -1,0 +1,37 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "Apache-2.0"
+repository = "https://github.com/santyxswc/tailjump"
+authors = ["Santiago Caicedo"]
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+
+[workspace.lints.rustdoc]
+broken_intra_doc_links = "deny"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# Error cases are documented with `@retval` tags instead of an `# Errors`
+# heading. See docs/adr/0007-documentation-tags-inside-rustdoc.md.
+missing_errors_doc = "allow"
+# It asks for backticks around every parameter name with an underscore, and the
+# same convention writes `@param name` without them.
+doc_markdown = "allow"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.release]
+codegen-units = 1
+lto = true
+panic = "abort"
+overflow-checks = true
+strip = true
