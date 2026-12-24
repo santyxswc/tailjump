@@ -14,7 +14,12 @@ label=project=tailjump
 stable_image=tailjump-dev:stable
 nightly_image=tailjump-dev:nightly
 samples_image=tailjump-samples:latest
-target_volume=tailjump-target
+# Each checkout builds into its own volume. Every checkout is mounted at the
+# same path inside the container, and cargo decides what is up to date by path
+# and time: two checkouts sharing one build directory could each run what the
+# other compiled.
+target_prefix=tailjump-target-
+target_volume=$target_prefix$(printf '%s' "$root" | sha256sum | cut -c1-12)
 cargo_volume=tailjump-cargo
 budget_gb=14
 
@@ -23,7 +28,8 @@ usage() {
     cat <<'USAGE'
 usage: ./dev.sh <command> [arguments]
 
-  images                 build the stable, nightly and samples images
+  images [NAME...]       build the images; all of them, or only those named
+                         (stable, nightly, samples)
   fetch [--unlocked] [DIR | --manifest-path FILE]
                          download dependencies (the only command with network);
                          --unlocked allows Cargo.lock to be created or updated
@@ -32,7 +38,8 @@ usage: ./dev.sh <command> [arguments]
   nightly CMD...         run a command in the nightly image, without network
   samples CMD...         run a command in the samples image, without network
   disk                   show the disk used by images and volumes
-  clean [--all]          remove the build volume; with --all also the registry
+  clean [--all]          remove the build volume of this checkout; with --all
+                         the build volumes of every checkout, the registry
                          volume and the images
   help                   show this text
 
@@ -110,14 +117,31 @@ offline() {
     cargo_sandbox "$image" --network=none --env CARGO_NET_OFFLINE=true "$image" "$@"
 }
 
-# Builds the three images.
+# Builds one image; the argument is stable, nightly or samples.
+build_image() {
+    case $1 in
+        stable)
+            docker build --label "$label" --target stable --tag "$stable_image" \
+                --file "$root/builder/dev.Dockerfile" "$root/builder"
+            ;;
+        nightly)
+            docker build --label "$label" --target nightly --tag "$nightly_image" \
+                --file "$root/builder/dev.Dockerfile" "$root/builder"
+            ;;
+        samples)
+            docker build --label "$label" --tag "$samples_image" \
+                --file "$root/builder/samples.Dockerfile" "$root/builder"
+            ;;
+        *) die "unknown image $1 (stable, nightly or samples)" ;;
+    esac
+}
+
+# Builds the images named, or the three of them.
 build_images() {
-    docker build --label "$label" --target stable --tag "$stable_image" \
-        --file "$root/builder/dev.Dockerfile" "$root/builder"
-    docker build --label "$label" --target nightly --tag "$nightly_image" \
-        --file "$root/builder/dev.Dockerfile" "$root/builder"
-    docker build --label "$label" --tag "$samples_image" \
-        --file "$root/builder/samples.Dockerfile" "$root/builder"
+    [ $# -gt 0 ] || set -- stable nightly samples
+    for name in "$@"; do
+        build_image "$name"
+    done
 }
 
 # Downloads the dependencies of one manifest, with network.
@@ -181,7 +205,8 @@ disk() {
             }'
 }
 
-# Removes the build volume; with --all also the registry volume and the images.
+# Removes the build volume of this checkout; with --all the build volumes of
+# every checkout, the registry volume and the images.
 clean() {
     case ${1:-} in
         '' | --all) ;;
@@ -189,6 +214,13 @@ clean() {
     esac
     remove_volume "$target_volume"
     [ "${1:-}" = --all ] || return 0
+    # Only volumes that carry the project label and the project prefix.
+    docker volume ls --quiet --filter "label=$label" --filter "name=$target_prefix" |
+        while read -r volume; do
+            case $volume in
+                "$target_prefix"*) remove_volume "$volume" ;;
+            esac
+        done
     remove_volume "$cargo_volume"
     for image in "$nightly_image" "$stable_image" "$samples_image"; do
         if docker image inspect "$image" >/dev/null 2>&1; then
@@ -213,7 +245,7 @@ case $command in
 esac
 
 case $command in
-    images) build_images ;;
+    images) build_images "$@" ;;
     fetch) fetch "$@" ;;
     run) offline "$stable_image" "$@" ;;
     nightly) offline "$nightly_image" "$@" ;;

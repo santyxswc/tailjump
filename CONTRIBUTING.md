@@ -18,6 +18,8 @@ Nothing is installed on your machine except Docker. The compiler and every tool 
 
 Tool versions and their checksums live in `builder/tools.lock`. CI installs from the same file.
 
+Each checkout, including a git worktree, builds into its own volume, so two of them never share compiled output.
+
 ## Samples
 
 Every sample in this repository is a program written for it, kept as source and built in CI. No compiled binary is committed, and no real malware is ever added, attached to an issue or linked from one. To report a problem found with a live sample, give its SHA-256.
