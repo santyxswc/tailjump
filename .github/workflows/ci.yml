@@ -44,8 +44,13 @@ jobs:
       # The rules of this repository that no existing tool checks: which crate
       # may depend on which (docs/adr/0004 and 0008), and the documentation
       # convention (docs/adr/0007).
+      # The check reads the whole dependency graph without network, so every
+      # crate of Cargo.lock has to be on disk, also those that this platform
+      # does not compile.
       - name: Check the dependency rule between the crates
-        run: cargo xtask layers
+        run: |
+          cargo fetch --locked
+          cargo xtask layers
       - name: Check file headers and documentation tags
         run: cargo xtask doc-style
 
