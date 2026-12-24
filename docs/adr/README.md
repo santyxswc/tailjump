@@ -1,0 +1,16 @@
+# Architecture decision records
+
+Decisions that shape tailjump, written in the [MADR](https://adr.github.io/madr/) format. Each record states the problem, the options that were considered, the choice and what it costs.
+
+| ADR | Decision |
+| --- | --- |
+| [0001](0001-scope-of-1-0.md) | Limit 1.0 to 64-bit Linux ELF files and raw shellcode on x86-64 |
+| [0002](0002-own-instruction-representation.md) | Execute an instruction representation owned by the engine |
+| [0003](0003-exits-instead-of-callbacks.md) | Return from the CPU with a reason instead of calling handlers |
+| [0004](0004-no-std-and-no-unsafe-for-what-touches-the-sample.md) | Build every crate that interprets the sample without the standard library and without unsafe code |
+| [0005](0005-reference-cpus-are-test-only.md) | Check fidelity against two reference CPUs that never leave the tests |
+| [0006](0006-own-elf-parser-that-accepts-what-the-kernel-loads.md) | Parse ELF with an own parser that accepts what the Linux kernel loads |
+| [0007](0007-documentation-tags-inside-rustdoc.md) | Document code with explicit tags inside rustdoc comments |
+| [0008](0008-one-platform-now-seams-for-the-others.md) | Support Linux only in 1.0 and keep the seams open for other platforms |
+
+A record is not edited once accepted, except to fix errors. A decision that changes gets a new record that supersedes the old one.

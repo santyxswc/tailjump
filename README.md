@@ -1,3 +1,54 @@
 # tailjump
 
-An x86-64 user-mode emulator and generic ELF unpacker written in Rust. It lets a packed Linux binary unpack itself inside the emulator, finds the original entry point and rebuilds the executable, without ever running the sample on the host. Work in progress: nothing is released yet.
+**English** | [Español](README.es.md)
+
+An x86-64 user-mode emulator and a generic ELF unpacker, written in Rust. A packed Linux binary unpacks itself inside the emulator; tailjump finds the original entry point and rebuilds the executable. The sample never runs on the host.
+
+The name is the reverse-engineering term for the last jump of a packer's stub: the one that hands control to the program it was hiding.
+
+> **Status: design stage.** There is no code yet. The decisions the project starts from are recorded in [`docs/adr`](docs/adr/README.md) and the threats it has to withstand in [`docs/threat-model.md`](docs/threat-model.md). The first release, v0.1, will only inspect ELF files.
+
+## Why another emulator
+
+Emulating x86-64 is not new: Unicorn, Qiling, blink and mwemu do it. Repairing a UPX file whose header was tampered with is not new either: static tools do it as long as the stub and the compressed blocks are intact. This project sets out to do three things differently.
+
+- **The analyzer is treated as software that processes hostile input.** No `unsafe` of its own, deterministic runs, a limit on every resource, and no path by which the code that handles the sample can open a file or a socket on the host.
+- **Fidelity is measured.** Every supported instruction is compared with the real CPU and with a second emulator, on random states, and the differences that remain are published.
+- **Two tables say where it fails.** One lists what it unpacks and what it does not, across UPX versions, compression methods, tampered headers and a packer written for the purpose. The other lists the techniques by which a sample can tell it is being emulated, and which of them work.
+
+Unpacking does not rely on the packer's metadata. The emulator follows every byte the sample writes and later executes, so a header that makes `upx -d` give up changes nothing.
+
+## How it is built
+
+- **Layers with one direction.** The CPU knows nothing of ELF or Linux, the simulated kernel knows nothing of unpacking, and the command line decides nothing. A check on the dependency graph enforces it.
+- **What touches the sample has no standard library.** Those crates are `no_std` and forbid `unsafe`: they have no way to reach the host ([ADR 0004](docs/adr/0004-no-std-and-no-unsafe-for-what-touches-the-sample.md)).
+- **The CPU returns instead of calling back.** It runs until something needs attention (a system call, a fault, a limit) and says why; the loop outside decides what happens next ([ADR 0003](docs/adr/0003-exits-instead-of-callbacks.md)).
+- **The ELF parser accepts what the Linux kernel loads**, and nothing it would refuse. It reads the program headers and never needs the section table, which packed files do not have ([ADR 0006](docs/adr/0006-own-elf-parser-that-accepts-what-the-kernel-loads.md)).
+- **Linux first, with the seams for other systems left open** ([ADR 0008](docs/adr/0008-one-platform-now-seams-for-the-others.md)).
+
+## Where it is going
+
+| Version | What it adds |
+| --- | --- |
+| 0.1 | Strict ELF64 parser with its fuzzing target, `tailjump info`, and the release pipeline: reproducible build, bill of materials and signed provenance |
+| 0.2 | Loading as the kernel does it, memory with mappings and permissions, a disassembler, and packing triage in `info` |
+| 0.3 | The integer instruction set, with differential tests against the real CPU and Unicorn |
+| 0.4 | The Linux system calls a packer stub uses, and the unpacker: the UPX matrix with tampered headers |
+| 0.5 | Enough fidelity to run static C programs, execution traces, and a behaviour report for raw shellcode |
+| 0.6 | A packer written for the purpose, with several layers and a decoy, and the anti-emulation matrix |
+| 0.7 | Self-confinement of the process, a fuzzing campaign, mutation testing and published performance |
+| 1.0 | Comparison with existing tools on the same corpus |
+
+## Limitations today
+
+Everything: nothing is implemented. What 1.0 will and will not cover is in [ADR 0001](docs/adr/0001-scope-of-1-0.md). In short: 64-bit static ELF files for Linux on x86-64; no Windows or macOS samples, no 32-bit code, no threads, no x87 or AVX.
+
+tailjump is an emulator with declared limits, not a malware sandbox. That a sample unpacks says nothing about whether it is benign.
+
+## Responsible use
+
+Analyze only binaries you are authorised to analyze, and handle real malware only in an isolated virtual machine without network access. The output of unpacking malware is malware. Reverse engineering software can breach its licence, and accessing systems without permission is a crime in most places; in Colombia, Ley 1273 de 2009.
+
+## License
+
+[Apache-2.0](LICENSE).
