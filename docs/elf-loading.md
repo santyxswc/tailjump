@@ -2,9 +2,46 @@
 
 `tailjump-elf` accepts what the Linux kernel loads. This page maps every check of the kernel to what the crate returns.
 
-> The behavior of the kernel was read from its source at the tags `v6.18` and `v7.3`. The tests of the crate assert what that reading predicts. A differential test, which runs generated files on a real kernel and compares what happens with the verdict of the crate, is added separately.
+> The behavior of the kernel was read from its source at the tags `v6.18` and `v7.3`. The tests of the crate assert what that reading predicts. A differential test checks that reading against a running kernel, as described below.
 
 No condition that accepts or refuses a file differs between the two tags. Functions without a file name are in `fs/binfmt_elf.c`. "x86-64" means a 64-bit process with 4 KiB pages; the 32-bit loader of `CONFIG_COMPAT`, `binfmt_misc` and scripts are other formats and out of scope.
+
+## Checked against a running kernel
+
+`cargo xtask kernel-diff` generates small ELF files, asks the crate for its verdict on each, executes each one under `ptrace` and fails if the kernel contradicts the verdict. There are 62 hand-written files, each aimed at one check and carrying the outcome predicted from the source, and seeded mutants of six valid files (4000 by default). The size of the address space and the minimum address are those of the machine that runs the test: the task size has 56 bits if `/proc/cpuinfo` shows `la57`, which the kernel does only while it uses five-level paging, and 47 bits otherwise; the minimum address is `vm.mmap_min_addr`. The crate, the hand-written files and the mutator use both. With a minimum address of 0, the two hand-written files that depend on it are skipped, and the report says so. The hand-written files run to the end. A mutant is killed as soon as its exec completes, so none of its instructions is executed.
+
+The files are hostile by construction. Run the test only in the container, which has no network, no capabilities, a read-only root and an unprivileged user; the command refuses to run as root or without the variable:
+
+```sh
+./dev.sh sh -c 'TAILJUMP_KERNEL_DIFF=1 cargo xtask kernel-diff'
+```
+
+`--mutants N` and `--seed S` change the mutants, and `--keep DIR` copies the contradicting files to a directory. The interpreter paths inside those files point into the temporary directory of the run.
+
+A contradiction is any of these:
+
+* the crate refuses a file and `execve` does not return that errno;
+* `execve` returns an errno for a file without `PT_INTERP` that the crate accepted;
+* the crate predicts a `LoadFailure` and the process is not killed with `SIGSEGV` during the exec;
+* the process of an accepted file ends before the exec completes in any other way than the two above;
+* a hand-written file does not do what was predicted for it.
+
+With a `PT_INTERP`, an errno or a kill for an accepted file depends on the interpreter file and is not compared.
+
+One class is reported and is not a failure: **accepted, killed by the kernel**, a file without interpreter that the crate accepts and the kernel kills during the exec. It can depend on where the kernel places a position-independent image: a huge entry point or segment address passes the task size from some base addresses and not from all, and the crate reports only what fails from every one. Each such file is printed with its header fields, to be judged by a reader. Because the kernel chooses that address at random, such a file can load in one run and be killed in the next, so the two counts can differ slightly between runs with the same seed.
+
+A run also fails if it exercised fewer than three refusal errnos or no load failure, or if the kernel does not allow tracing.
+
+Run of 2026-12-24 on Linux 7.3.9 (`7.3.9-arch1-1`), seed 20261224, 62 hand-written files and 4000 mutants:
+
+| Files | Class |
+| ---: | --- |
+| 875 | refusal, same errno |
+| 911 | killed while loading, both |
+| 2258 | loads, both |
+| 16 | depends on the interpreter file (not compared) |
+| 2 | accepted, killed by the kernel |
+| 0 | contradictions |
 
 ## Refused: `execve` returns an error
 

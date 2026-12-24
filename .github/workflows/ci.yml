@@ -63,11 +63,14 @@ jobs:
         run: cargo llvm-cov nextest --workspace --locked --profile ci --no-report
       - name: Run the examples of the documentation
         run: cargo test --workspace --locked --doc
+      # The threshold is for the crates that ship. The development tasks in
+      # xtask are tested, and are left out of the figure because much of what
+      # they do is running other programs.
       - name: Report coverage and fail below the threshold
         run: |
           {
             echo '```'
-            cargo llvm-cov report --fail-under-lines 95
+            cargo llvm-cov report --fail-under-lines 95 --ignore-filename-regex '(^|/)xtask/'
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
@@ -127,6 +130,28 @@ jobs:
         run: cargo check --workspace --locked --target x86_64-pc-windows-msvc
       - name: Type-check for aarch64-apple-darwin
         run: cargo check --workspace --locked --target aarch64-apple-darwin
+
+  kernel:
+    name: Compare the parser with the running kernel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the development image
+        run: ./dev.sh images stable
+      - name: Download dependencies
+        run: ./dev.sh fetch
+      # Generated files are executed on the kernel of this runner and what
+      # happens is compared with the verdict of tailjump-elf. It runs in the
+      # container: no network, no capabilities, a read-only root and an
+      # unprivileged user.
+      - name: Run generated ELF files and compare
+        run: ./dev.sh sh -c 'TAILJUMP_KERNEL_DIFF=1 cargo xtask kernel-diff' | tee -a "$GITHUB_STEP_SUMMARY"
 
   dependencies:
     name: Dependencies
