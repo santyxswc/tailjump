@@ -6,7 +6,7 @@ Un emulador de x86-64 en modo usuario y un desempaquetador genérico de ELF, esc
 
 El nombre es el término de ingeniería inversa para el último salto del stub de un packer: el que entrega el control al programa que escondía.
 
-> **Estado: etapa de diseño.** Todavía no hay código. Las decisiones de las que parte el proyecto están en [`docs/adr`](docs/adr/README.md) y las amenazas que tiene que resistir en [`docs/threat-model.md`](docs/threat-model.md). La primera versión, la 0.1, solo inspeccionará archivos ELF.
+> **Estado: inicial.** Todavía no hay ninguna versión publicada. Existe la primera pieza: [`tailjump-elf`](crates/tailjump-elf), un parser que acepta lo que carga el kernel de Linux ([cómo sigue al cargador](docs/elf-loading.md)). Las decisiones de las que parte el proyecto están en [`docs/adr`](docs/adr/README.md) y las amenazas que tiene que resistir en [`docs/threat-model.md`](docs/threat-model.md). La primera versión, la 0.1, solo inspeccionará archivos ELF.
 
 ## Por qué otro emulador
 

@@ -1,0 +1,126 @@
+# Builds, lints and tests the workspace on every change.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  # A warning is an error here and only here, so that a new compiler does not
+  # break a build on somebody's machine.
+  RUSTFLAGS: -D warnings
+
+jobs:
+  lint:
+    name: Format and lints
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - name: Check formatting
+        run: cargo fmt --all --check
+      - name: Run clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  test:
+    name: Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - name: Install cargo-nextest and cargo-llvm-cov
+        run: |
+          builder/install-tool.sh --dest "$RUNNER_TEMP/bin" cargo-nextest cargo-llvm-cov
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Run the tests with coverage
+        run: cargo llvm-cov nextest --workspace --locked --profile ci --no-report
+      - name: Run the examples of the documentation
+        run: cargo test --workspace --locked --doc
+      - name: Report coverage and fail below the threshold
+        run: |
+          {
+            echo '```'
+            cargo llvm-cov report --fail-under-lines 95
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  docs:
+    name: Documentation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      RUSTDOCFLAGS: -D warnings
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - name: Build the documentation
+        run: cargo doc --workspace --no-deps --locked
+
+  no-std:
+    name: Build without an operating system
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      # A target without an operating system has no standard library, so this
+      # build fails if a crate that interprets the sample starts to need one.
+      - name: Build the crates that interpret the sample for x86_64-unknown-none
+        run: cargo build --locked --target x86_64-unknown-none -p tailjump-elf
+
+  other-hosts:
+    name: Type-check for Windows and macOS
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain and the two targets
+        run: |
+          rustup toolchain install
+          rustup target add x86_64-pc-windows-msvc aarch64-apple-darwin
+      # This shows that the code compiles for those hosts, not that it works there.
+      - name: Type-check for x86_64-pc-windows-msvc
+        run: cargo check --workspace --locked --target x86_64-pc-windows-msvc
+      - name: Type-check for aarch64-apple-darwin
+        run: cargo check --workspace --locked --target aarch64-apple-darwin
