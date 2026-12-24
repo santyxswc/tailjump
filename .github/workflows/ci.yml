@@ -5,6 +5,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # An advisory can be published against a dependency that has not changed.
+  schedule:
+    - cron: "17 5 * * 1"
 
 permissions:
   contents: read
@@ -124,3 +127,27 @@ jobs:
         run: cargo check --workspace --locked --target x86_64-pc-windows-msvc
       - name: Type-check for aarch64-apple-darwin
         run: cargo check --workspace --locked --target aarch64-apple-darwin
+
+  dependencies:
+    name: Dependencies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - name: Install cargo-deny and cargo-vet
+        run: |
+          builder/install-tool.sh --dest "$RUNNER_TEMP/bin" cargo-deny cargo-vet
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      # Advisories, licenses, banned crates and sources: the rules are in deny.toml.
+      - name: Check the admission rules
+        run: cargo deny --locked check
+      # Every third-party crate has an audit, imported or own, or a recorded exemption.
+      - name: Check that every dependency is vetted
+        run: cargo vet --locked

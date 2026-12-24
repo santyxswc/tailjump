@@ -40,6 +40,7 @@ step "stable toolchain and tools"
 ./dev.sh run cargo llvm-cov --version
 ./dev.sh run cargo deny --version
 ./dev.sh run cargo vet --version
+./dev.sh run git --version
 
 step "isolation: no network, read-only root, caller's uid"
 ./dev.sh run curl --version >/dev/null

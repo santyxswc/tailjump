@@ -31,8 +31,11 @@ usage: ./dev.sh <command> [arguments]
   images [NAME...]       build the images; all of them, or only those named
                          (stable, nightly, samples)
   fetch [--unlocked] [DIR | --manifest-path FILE]
-                         download dependencies (the only command with network);
+                         download dependencies and, for the workspace itself,
+                         the advisory database (the only command with network);
                          --unlocked allows Cargo.lock to be created or updated
+  fetch --audits         download the audit sets that cargo-vet imports and
+                         rewrite supply-chain/imports.lock
   run CMD...             run a command in the stable image, without network
   CMD...                 same as run
   nightly CMD...         run a command in the nightly image, without network
@@ -146,6 +149,11 @@ build_images() {
 
 # Downloads the dependencies of one manifest, with network.
 fetch() {
+    if [ "${1:-}" = --audits ]; then
+        [ $# -eq 1 ] || die "usage: fetch --audits"
+        cargo_sandbox "$stable_image" "$stable_image" cargo vet regenerate imports
+        return
+    fi
     locked=--locked
     if [ "${1:-}" = --unlocked ]; then
         locked=
@@ -162,6 +170,11 @@ fetch() {
     esac
     cargo_sandbox "$stable_image" "$stable_image" \
         cargo fetch ${locked:+"$locked"} --manifest-path "$manifest"
+    # cargo-deny reads the advisory database from the registry volume, so that
+    # the check itself runs without network like everything else.
+    if [ "$manifest" = Cargo.toml ] && [ -f "$root/deny.toml" ]; then
+        cargo_sandbox "$stable_image" "$stable_image" cargo deny fetch db
+    fi
 }
 
 # Prints every labelled image and volume with its size, and fails above the budget.
