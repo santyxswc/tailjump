@@ -1,0 +1,2 @@
+# Every text file is stored with LF line endings, whatever the system of the checkout.
+* text=auto eol=lf

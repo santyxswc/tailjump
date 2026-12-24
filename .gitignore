@@ -1,0 +1,27 @@
+# Build output
+/target/
+/dist/
+/fuzz/target/
+/fuzz/corpus/
+/fuzz/artifacts/
+/fuzz/coverage/
+*.profraw
+*.profdata
+lcov.info
+
+# Samples are built from source and never committed.
+/samples/out/
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
