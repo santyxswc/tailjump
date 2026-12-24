@@ -1,0 +1,15 @@
+[package]
+name = "tailjump-elf"
+description = "Strict ELF64 parser that accepts exactly what the Linux kernel's loader accepts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme = "README.md"
+keywords = ["elf", "parser", "malware", "linux", "no-std"]
+categories = ["no-std", "parser-implementations"]
+
+[lints]
+workspace = true
