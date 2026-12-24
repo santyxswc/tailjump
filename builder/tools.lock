@@ -1,0 +1,19 @@
+# Pinned prebuilt tools, x86_64 Linux. Read by builder/install-tool.sh.
+# One tool per line: name version sha256 url
+cargo-nextest 0.9.154 20e8811cceb5e48aadaec635b5f8429933d358ab701891f2eebb31a8e1c080a1 https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.154/cargo-nextest-0.9.154-x86_64-unknown-linux-musl.tar.gz
+cargo-deny 0.22.3 f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/cargo-deny-0.22.3-x86_64-unknown-linux-musl.tar.gz
+cargo-vet 0.10.5 b4f365ae6acf5f4600e3d4f39102e1ea01228e8b91690ca928324a0aadc267ae https://github.com/mozilla/cargo-vet/releases/download/v0.10.5/cargo-vet-x86_64-unknown-linux-gnu.tar.xz
+cargo-llvm-cov 0.9.4 bbb821cd0a04d712d80a667724b86139373fdf534e51cdbf158ece6d90613267 https://github.com/taiki-e/cargo-llvm-cov/releases/download/v0.9.4/cargo-llvm-cov-x86_64-unknown-linux-musl.tar.gz
+cargo-auditable 0.7.8 6de0005fc0d414551da45d679bca258565d521ff8ee51c9da10ceed6b957a033 https://github.com/rust-secure-code/cargo-auditable/releases/download/v0.7.8/cargo-auditable-x86_64-unknown-linux-musl.tar.xz
+cargo-mutants 27.1.0 dfe6dc37d0342c891d2829b5a695aa57c2d0edecef7e7d0399a30cc6e206411e https://github.com/sourcefrog/cargo-mutants/releases/download/v27.1.0/cargo-mutants-x86_64-unknown-linux-gnu.tar.gz
+cargo-fuzz 0.13.2 b5b704018b63e0f151c17a057ac53b5111e1db545d1b9f72fee79f08a545931c https://github.com/rust-fuzz/cargo-fuzz/releases/download/0.13.2/cargo-fuzz-0.13.2-x86_64-unknown-linux-musl.tar.gz
+cargo-semver-checks 0.52.0 4fc67b86b97db25d0bb8b0b0b90210cdf59289c19af5b2ab75e1f6b6c2afc771 https://github.com/obi1kenobi/cargo-semver-checks/releases/download/v0.52.0/cargo-semver-checks-x86_64-unknown-linux-musl.tar.gz
+gitleaks 8.30.1 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+actionlint 1.7.12 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+zizmor 1.33.1 3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43 https://github.com/zizmorcore/zizmor/releases/download/v1.33.1/zizmor-x86_64-unknown-linux-gnu.tar.gz
+hadolint 2.17.0 f6b18723466c74b16396a3d9a7018a7822592978a7246ddb6f4e2de1357706b3 https://github.com/hadolint/hadolint/releases/download/v2.17.0/hadolint-linux-x86_64
+shellcheck 0.12.0 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754 https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.xz
+upx-3.96 3.96 ac75f5172c1c530d1b5ce7215ca9e94586c07b675a26af3b97f8421b8b8d413d https://github.com/upx/upx/releases/download/v3.96/upx-3.96-amd64_linux.tar.xz
+upx-4.2.4 4.2.4 75cab4e57ab72fb4585ee45ff36388d280c7afd72aa03e8d4b9c3cbddb474193 https://github.com/upx/upx/releases/download/v4.2.4/upx-4.2.4-amd64_linux.tar.xz
+upx-5.0.0 5.0.0 b32abf118d721358a50f1aa60eacdbf3298df379c431c3a86f139173ab8289a1 https://github.com/upx/upx/releases/download/v5.0.0/upx-5.0.0-amd64_linux.tar.xz
+upx-5.3.1 5.3.1 a559745c9de96101f77cab4a71c396556181b748fcade73e51cc5a6268dcecad https://github.com/upx/upx/releases/download/v5.3.1/upx-5.3.1-amd64_linux.tar.xz

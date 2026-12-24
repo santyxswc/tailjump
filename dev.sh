@@ -1,0 +1,228 @@
+#!/bin/sh
+# @file dev.sh
+# @brief Single entry point of the containerized development environment:
+#        builds the images and runs commands inside them.
+# @author Santiago Caicedo
+# @date 2026-12-24
+# @since 0.1.0
+# @copyright Apache-2.0
+set -eu
+
+root=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+
+label=project=tailjump
+stable_image=tailjump-dev:stable
+nightly_image=tailjump-dev:nightly
+samples_image=tailjump-samples:latest
+target_volume=tailjump-target
+cargo_volume=tailjump-cargo
+budget_gb=14
+
+# Prints the usage text.
+usage() {
+    cat <<'USAGE'
+usage: ./dev.sh <command> [arguments]
+
+  images                 build the stable, nightly and samples images
+  fetch [--unlocked] [DIR | --manifest-path FILE]
+                         download dependencies (the only command with network);
+                         --unlocked allows Cargo.lock to be created or updated
+  run CMD...             run a command in the stable image, without network
+  CMD...                 same as run
+  nightly CMD...         run a command in the nightly image, without network
+  samples CMD...         run a command in the samples image, without network
+  disk                   show the disk used by images and volumes
+  clean [--all]          remove the build volume; with --all also the registry
+                         volume and the images
+  help                   show this text
+
+TAILJUMP_CPUS (default 4) and TAILJUMP_MEMORY (default 6g) limit each container.
+USAGE
+}
+
+# Prints an error and stops.
+die() {
+    echo "dev.sh: $*" >&2
+    exit 1
+}
+
+# Stops with a hint when an image has not been built yet.
+require_image() {
+    docker image inspect "$1" >/dev/null 2>&1 || die "$1 is missing, run ./dev.sh images"
+}
+
+# Creates a labelled volume on first use and hands it to the calling user.
+ensure_volume() {
+    docker volume inspect "$1" >/dev/null 2>&1 && return 0
+    docker volume create --label "$label" "$1" >/dev/null
+    # A new volume belongs to root. This one-off root container only runs chown,
+    # with no network and no other capability.
+    if ! docker run --rm --pull=never --network=none --read-only --user 0:0 \
+        --cap-drop=ALL --cap-add=CHOWN --security-opt=no-new-privileges \
+        -v "$1:/volume" "$stable_image" chown "$(id -u):$(id -g)" /volume; then
+        docker volume rm "$1" >/dev/null
+        die "could not prepare volume $1"
+    fi
+}
+
+# Runs docker run with the hardening shared by every container; the arguments
+# are further options, the image and the command.
+sandbox() {
+    tty=
+    if [ -t 0 ] && [ -t 1 ]; then
+        tty=--tty
+    fi
+    # The repository is writable, because formatters and lock files need it, and
+    # what a build writes there shows up in git status. The git metadata does
+    # not: a build script that could write a hook or change the configuration
+    # would run code on the host at the next commit. It is mounted read-only.
+    git_dir=
+    if [ -e "$root/.git" ]; then
+        git_dir="$root/.git:/work/.git:ro"
+    fi
+    docker run --rm --init --interactive ${tty:+"$tty"} --pull=never \
+        --user "$(id -u):$(id -g)" --read-only --cap-drop=ALL \
+        --security-opt=no-new-privileges --pids-limit 4096 \
+        --tmpfs /tmp:rw,exec,nosuid,nodev,size=1g,mode=1777 \
+        --cpus "${TAILJUMP_CPUS:-4}" --memory "${TAILJUMP_MEMORY:-6g}" \
+        --volume "$root:/work" ${git_dir:+--volume "$git_dir"} --workdir /work \
+        "$@"
+}
+
+# Runs sandbox with the build and registry volumes; the first argument is the image.
+cargo_sandbox() {
+    image=$1
+    shift
+    require_image "$image"
+    ensure_volume "$target_volume"
+    ensure_volume "$cargo_volume"
+    # Created here so that Docker does not create the mount point as root.
+    mkdir -p "$root/target"
+    sandbox --volume "$target_volume:/work/target" --volume "$cargo_volume:/cargo" \
+        --env CARGO_TARGET_DIR=/work/target "$@"
+}
+
+# Runs a command in a development image without network; first argument is the image.
+offline() {
+    image=$1
+    shift
+    [ $# -gt 0 ] || die "no command given"
+    cargo_sandbox "$image" --network=none --env CARGO_NET_OFFLINE=true "$image" "$@"
+}
+
+# Builds the three images.
+build_images() {
+    docker build --label "$label" --target stable --tag "$stable_image" \
+        --file "$root/builder/dev.Dockerfile" "$root/builder"
+    docker build --label "$label" --target nightly --tag "$nightly_image" \
+        --file "$root/builder/dev.Dockerfile" "$root/builder"
+    docker build --label "$label" --tag "$samples_image" \
+        --file "$root/builder/samples.Dockerfile" "$root/builder"
+}
+
+# Downloads the dependencies of one manifest, with network.
+fetch() {
+    locked=--locked
+    if [ "${1:-}" = --unlocked ]; then
+        locked=
+        shift
+    fi
+    case $# in
+        0) manifest=Cargo.toml ;;
+        1) manifest=${1%/}/Cargo.toml ;;
+        2)
+            [ "$1" = --manifest-path ] || die "usage: fetch [--unlocked] [DIR | --manifest-path FILE]"
+            manifest=$2
+            ;;
+        *) die "usage: fetch [--unlocked] [DIR | --manifest-path FILE]" ;;
+    esac
+    cargo_sandbox "$stable_image" "$stable_image" \
+        cargo fetch ${locked:+"$locked"} --manifest-path "$manifest"
+}
+
+# Prints every labelled image and volume with its size, and fails above the budget.
+disk() {
+    # The nightly image contains all the layers of the stable one, so the stable
+    # one is left out of the total when both exist.
+    shared=
+    if docker image inspect "$nightly_image" >/dev/null 2>&1; then
+        shared=$(docker image inspect --format '{{.Id}}' "$stable_image" 2>/dev/null || true)
+    fi
+    images=$(docker image ls --no-trunc --filter "label=$label" \
+        --format 'image {{.Repository}}:{{.Tag}} {{.Size}} {{.ID}}')
+    volumes=$(docker system df --verbose \
+        --format '{{range .Volumes}}volume {{.Name}} {{.Size}} {{.Labels}}{{println}}{{end}}' |
+        awk -v label="$label" 'index("," $4 ",", "," label ",")')
+    printf '%s\n%s\n' "$images" "$volumes" |
+        awk -v shared="$shared" -v budget="$budget_gb" '
+            # Converts a Docker size such as 1.5GB to bytes.
+            function bytes(size, unit) {
+                unit = size
+                sub(/^[0-9.]+/, "", unit)
+                if (unit == "kB") return size * 1e3
+                if (unit == "MB") return size * 1e6
+                if (unit == "GB") return size * 1e9
+                if (unit == "TB") return size * 1e12
+                return size + 0
+            }
+            NF == 0 { next }
+            {
+                note = ""
+                if ($1 == "image" && $4 == shared) note = "  (part of nightly)"
+                else total += bytes($3)
+                printf "%-7s %-28s %10s%s\n", $1, $2, $3, note
+            }
+            END {
+                printf "total %.2f GB, budget %d GB\n", total / 1e9, budget
+                if (total > budget * 1e9) {
+                    print "dev.sh: over the disk budget, see ./dev.sh clean" > "/dev/stderr"
+                    exit 1
+                }
+            }'
+}
+
+# Removes the build volume; with --all also the registry volume and the images.
+clean() {
+    case ${1:-} in
+        '' | --all) ;;
+        *) die "usage: clean [--all]" ;;
+    esac
+    remove_volume "$target_volume"
+    [ "${1:-}" = --all ] || return 0
+    remove_volume "$cargo_volume"
+    for image in "$nightly_image" "$stable_image" "$samples_image"; do
+        if docker image inspect "$image" >/dev/null 2>&1; then
+            docker image rm "$image"
+        fi
+    done
+}
+
+# Removes one volume if it exists.
+remove_volume() {
+    if docker volume inspect "$1" >/dev/null 2>&1; then
+        docker volume rm "$1"
+    fi
+}
+
+command=${1:-help}
+case $command in
+    images | fetch | run | nightly | samples | disk | clean | help) [ $# -eq 0 ] || shift ;;
+    -h | --help) command=help ;;
+    -*) die "unknown option $command" ;;
+    *) command=run ;;
+esac
+
+case $command in
+    images) build_images ;;
+    fetch) fetch "$@" ;;
+    run) offline "$stable_image" "$@" ;;
+    nightly) offline "$nightly_image" "$@" ;;
+    samples)
+        [ $# -gt 0 ] || die "no command given"
+        require_image "$samples_image"
+        sandbox --network=none "$samples_image" "$@"
+        ;;
+    disk) disk ;;
+    clean) clean "$@" ;;
+    help) usage ;;
+esac

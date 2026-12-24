@@ -12,5 +12,6 @@ Decisions that shape tailjump, written in the [MADR](https://adr.github.io/madr/
 | [0006](0006-own-elf-parser-that-accepts-what-the-kernel-loads.md) | Parse ELF with an own parser that accepts what the Linux kernel loads |
 | [0007](0007-documentation-tags-inside-rustdoc.md) | Document code with explicit tags inside rustdoc comments |
 | [0008](0008-one-platform-now-seams-for-the-others.md) | Support Linux only in 1.0 and keep the seams open for other platforms |
+| [0009](0009-development-tools-in-containers-without-network.md) | Run every development tool in a container without network access |
 
 A record is not edited once accepted, except to fix errors. A decision that changes gets a new record that supersedes the old one.
