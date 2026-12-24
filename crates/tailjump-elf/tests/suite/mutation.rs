@@ -98,6 +98,10 @@ struct Tally {
 }
 
 /// @brief Name of an enum variant, from its `Debug` form.
+///
+/// @param value The enum.
+///
+/// @return The name, without the fields.
 fn variant(value: &impl std::fmt::Debug) -> String {
     format!("{value:?}")
         .chars()
@@ -107,6 +111,8 @@ fn variant(value: &impl std::fmt::Debug) -> String {
 
 impl Tally {
     /// @brief Parses one file, checks what must always hold and counts.
+    ///
+    /// @param file Contents of the file.
     fn observe(&mut self, file: &[u8]) {
         let elf = match parse(file) {
             Ok(elf) => elf,
@@ -171,6 +177,12 @@ impl Tally {
 }
 
 /// @brief Writes the low bytes of a value, if the place is in the file.
+///
+/// @param file Contents of the file.
+///
+/// @param place Offset and size of the field.
+///
+/// @param value The value, stored as little-endian.
 fn write(file: &mut [u8], (at, size): (usize, usize), value: u64) {
     if let Some(slot) = file.get_mut(at..at + size) {
         slot.copy_from_slice(&value.to_le_bytes()[..size]);
@@ -178,6 +190,12 @@ fn write(file: &mut [u8], (at, size): (usize, usize), value: u64) {
 }
 
 /// @brief Applies one random change.
+///
+/// @param file Contents of the file.
+///
+/// @param random Source of the change.
+///
+/// @param segments Number of program headers, which follow the file header.
 fn mutate(file: &mut Vec<u8>, random: &mut Random, segments: usize) {
     // Most changes go to the headers, because the rest is never read.
     let headers = 64 + segments * Segment::SIZE;

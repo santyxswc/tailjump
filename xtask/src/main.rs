@@ -9,13 +9,20 @@
 
 //! @brief Development tasks of the workspace, run as `cargo xtask <subcommand>`.
 
+mod doc_style;
 mod kernel_diff;
+mod layers;
+mod workspace;
 
 use std::process::ExitCode;
 
 /// @brief Text printed when no known subcommand is given.
 const USAGE: &str = "usage: cargo xtask <subcommand> [arguments]
 
+  layers
+      check the dependency rule between the crates
+  doc-style
+      check the file headers and the documentation tags
   kernel-diff [--mutants N] [--seed S] [--keep DIR]
       compare the verdicts of tailjump-elf with the running kernel";
 
@@ -29,6 +36,8 @@ type Subcommand = fn(&[String]) -> Result<(), String>;
 /// @return Its function, or `None` if there is no such subcommand.
 fn subcommand(name: &str) -> Option<Subcommand> {
     match name {
+        "layers" => Some(layers::run),
+        "doc-style" => Some(doc_style::run),
         "kernel-diff" => Some(kernel_diff::run),
         _ => None,
     }

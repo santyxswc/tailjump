@@ -4,6 +4,6 @@
 [registry]
 global-min-publish-age = "7 days"
 
-# Development tasks of the workspace, implemented in xtask/.
+# The project's own checks and development tasks, implemented in xtask/.
 [alias]
 xtask = "run --quiet --package xtask --"

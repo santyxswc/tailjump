@@ -26,6 +26,23 @@ missing_errors_doc = "allow"
 # same convention writes `@param name` without them.
 doc_markdown = "allow"
 
+# The dependency rule of docs/adr/0004 and 0008, checked by `cargo xtask layers`.
+# Every member of the workspace has an entry:
+#   layer       "guest": interprets bytes of the sample. "host": everything
+#               else that is shipped. "tool": not shipped.
+#   depends-on  members it may depend on.
+#   external    third-party crates it may depend on directly.
+# Both lists are about normal and build dependencies.
+[workspace.metadata.layers.tailjump-elf]
+layer = "guest"
+depends-on = []
+external = []
+
+[workspace.metadata.layers.xtask]
+layer = "tool"
+depends-on = ["tailjump-elf"]
+external = ["proc-macro2", "serde_json", "syn"]
+
 [profile.dev]
 debug = "line-tables-only"
 

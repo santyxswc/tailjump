@@ -35,6 +35,7 @@ The crates that interpret the sample take no third-party dependency without a de
 ./dev.sh cargo deny --frozen check      # the admission rules, offline
 ./dev.sh cargo vet --locked             # every dependency is vetted
 ./dev.sh fetch --audits                 # refresh the imported audit sets
+./dev.sh fetch --exempt                 # record what no audit covers as exemptions
 ```
 
 ## Samples

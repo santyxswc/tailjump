@@ -41,6 +41,13 @@ jobs:
         run: cargo fmt --all --check
       - name: Run clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # The rules of this repository that no existing tool checks: which crate
+      # may depend on which (docs/adr/0004 and 0008), and the documentation
+      # convention (docs/adr/0007).
+      - name: Check the dependency rule between the crates
+        run: cargo xtask layers
+      - name: Check file headers and documentation tags
+        run: cargo xtask doc-style
 
   test:
     name: Tests

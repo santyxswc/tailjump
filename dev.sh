@@ -36,6 +36,9 @@ usage: ./dev.sh <command> [arguments]
                          --unlocked allows Cargo.lock to be created or updated
   fetch --audits         download the audit sets that cargo-vet imports and
                          rewrite supply-chain/imports.lock
+  fetch --exempt         record as exemptions, in supply-chain/config.toml,
+                         the dependencies that no audit covers, and drop the
+                         exemptions that are no longer needed
   run CMD...             run a command in the stable image, without network
   CMD...                 same as run
   nightly CMD...         run a command in the nightly image, without network
@@ -152,6 +155,13 @@ fetch() {
     if [ "${1:-}" = --audits ]; then
         [ $# -eq 1 ] || die "usage: fetch --audits"
         cargo_sandbox "$stable_image" "$stable_image" cargo vet regenerate imports
+        return
+    fi
+    # An exemption admits a crate that nobody trusted has audited. It is
+    # written to a reviewed file, so the pull request shows each one.
+    if [ "${1:-}" = --exempt ]; then
+        [ $# -eq 1 ] || die "usage: fetch --exempt"
+        cargo_sandbox "$stable_image" "$stable_image" cargo vet regenerate exemptions
         return
     fi
     locked=--locked
