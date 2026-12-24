@@ -26,6 +26,10 @@ enum Outcome {
 }
 
 /// @brief The outcome that the parser predicts.
+///
+/// @param file Contents of the file.
+///
+/// @return The outcome with the default limits.
 fn outcome(file: &[u8]) -> Outcome {
     match parse(file) {
         Err(refusal) => Outcome::Refused(refusal.errno()),
@@ -37,6 +41,14 @@ fn outcome(file: &[u8]) -> Outcome {
 }
 
 /// @brief A program header that the kernel ignores.
+///
+/// @param kind Type of the program header.
+///
+/// @param offset Offset in the file.
+///
+/// @param size Size in the file.
+///
+/// @return The program header.
 fn ignored(kind: SegmentKind, offset: u64, size: u64) -> Segment {
     Segment {
         p_type: kind.to_raw(),

@@ -17,12 +17,20 @@ use crate::build::{BASE, Image, R, RW, RWX, RX, accept, load};
 const NO_SECTIONS: Anomaly = Anomaly::NoSectionTable { offset: 0 };
 
 /// @brief Anomalies of a file that must be accepted and must load.
+///
+/// @param image The file.
+///
+/// @return The anomalies in the order of the parser.
 fn anomalies(image: &Image) -> Vec<Anomaly> {
     assert_eq!(image.load(), Ok(()));
     accept(&image.bytes()).anomalies().to_vec()
 }
 
 /// @brief Anomalies of the well-formed program after a change.
+///
+/// @param change Edits the program.
+///
+/// @return The anomalies, without the one that every test file has.
 fn after(change: impl FnOnce(&mut Image)) -> Vec<Anomaly> {
     let mut image = Image::program();
     change(&mut image);
@@ -101,6 +109,10 @@ fn short_header() {
 }
 
 /// @brief Anomalies of a file whose table starts at offset 4, cut to a size.
+///
+/// @param size Size of the file in bytes.
+///
+/// @return The anomalies in the order of the parser.
 fn accept_overlapped(size: usize) -> Vec<Anomaly> {
     let mut image = Image::new(vec![]);
     image.header.e_phoff = 4;

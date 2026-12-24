@@ -14,6 +14,10 @@ use tailjump_elf::{LoadFailure, LoadLimits, Segment};
 use crate::build::{BASE, Image, PAGE, R, RW, RX, TASK, accept, load};
 
 /// @brief A fixed-address file with one segment and an entry point of zero.
+///
+/// @param segment The segment.
+///
+/// @return The image.
 fn single(segment: Segment) -> Image {
     let mut image = Image::new(vec![segment]);
     image.header.e_entry = 0;
@@ -21,6 +25,10 @@ fn single(segment: Segment) -> Image {
 }
 
 /// @brief The same as `ET_DYN`, without an interpreter.
+///
+/// @param segment The segment.
+///
+/// @return The image.
 fn single_dynamic(segment: Segment) -> Image {
     let mut image = single(segment);
     image.header.e_type = 3;
@@ -28,6 +36,12 @@ fn single_dynamic(segment: Segment) -> Image {
 }
 
 /// @brief A segment that has memory and no file contents.
+///
+/// @param address Virtual address.
+///
+/// @param size Size in memory.
+///
+/// @return The program header.
 fn zeroes(address: u64, size: u64) -> Segment {
     Segment {
         p_filesz: 0,

@@ -41,6 +41,10 @@ pub struct Image {
 
 impl Image {
     /// @brief A file of two pages with the given program headers.
+    ///
+    /// @param segments The program headers.
+    ///
+    /// @return The image, with `e_phnum` set to their number.
     pub fn new(segments: Vec<Segment>) -> Self {
         let count = u16::try_from(segments.len()).expect("too many segments");
         let header = Header {
@@ -57,6 +61,8 @@ impl Image {
     }
 
     /// @brief A well-formed static program: headers, then code that exits.
+    ///
+    /// @return The image.
     pub fn program() -> Self {
         let mut image = Self::new(vec![
             load(0, BASE, 0x200, R),
@@ -71,6 +77,10 @@ impl Image {
     }
 
     /// @brief The same program with an interpreter path at offset 0x800.
+    ///
+    /// @param path Contents of `PT_INTERP`, with the final NUL if it has one.
+    ///
+    /// @return The image.
     pub fn with_interpreter(path: &[u8]) -> Self {
         let mut image = Self::program();
         image.push(Segment {
@@ -87,12 +97,16 @@ impl Image {
     }
 
     /// @brief Adds a program header and counts it.
+    ///
+    /// @param segment The program header.
     pub fn push(&mut self, segment: Segment) {
         self.segments.push(segment);
         self.header.e_phnum += 1;
     }
 
     /// @brief Turns the file into `ET_DYN`, moving everything down to address 0.
+    ///
+    /// @return The changed image.
     pub fn into_dynamic(mut self) -> Self {
         self.header.e_type = Header::ET_DYN;
         self.header.e_entry -= BASE;
@@ -107,6 +121,8 @@ impl Image {
     }
 
     /// @brief Encodes the file. Parts that do not fit are cut.
+    ///
+    /// @return Contents of the file, `size` bytes long.
     pub fn bytes(&self) -> Vec<u8> {
         let mut file = vec![0; self.size];
         let mut write = |at: usize, bytes: &[u8]| {
@@ -130,17 +146,35 @@ impl Image {
     }
 
     /// @brief Parses the file, which must be accepted, and checks its loading.
+    ///
+    /// @return Nothing if the file loads.
+    ///
+    /// @retval `Err(_)` The kernel would kill the process while mapping.
     pub fn load(&self) -> Result<(), LoadFailure> {
         accept(&self.bytes()).load_check(&LoadLimits::default())
     }
 }
 
 /// @brief Parses a file that must not be refused.
+///
+/// @param file Contents of the file.
+///
+/// @return The parsed headers.
 pub fn accept(file: &[u8]) -> Elf<'_> {
     parse(file).expect("the file should be accepted")
 }
 
 /// @brief A page-aligned `PT_LOAD` whose sizes in the file and in memory agree.
+///
+/// @param offset Offset in the file.
+///
+/// @param address Virtual address.
+///
+/// @param size Size in bytes.
+///
+/// @param flags Value of `p_flags`.
+///
+/// @return The program header.
 pub fn load(offset: u64, address: u64, size: u64, flags: u32) -> Segment {
     Segment {
         p_type: SegmentKind::Load.to_raw(),

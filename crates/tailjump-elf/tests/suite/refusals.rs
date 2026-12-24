@@ -14,6 +14,12 @@ use tailjump_elf::{Errno, Header, Refusal, Segment, parse};
 use crate::build::{Image, accept};
 
 /// @brief Parses a file that must be refused, and checks the error number.
+///
+/// @param image The file.
+///
+/// @param errno The error number that is expected.
+///
+/// @return The refusal.
 fn refuse(image: &Image, errno: Errno) -> Refusal {
     let refusal = parse(&image.bytes()).expect_err("the file should be refused");
     assert_eq!(refusal.errno(), errno, "{refusal}");
