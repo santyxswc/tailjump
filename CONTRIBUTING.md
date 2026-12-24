@@ -2,6 +2,22 @@
 
 The project is at an early stage. This file grows with it: how to build and test is added together with the code it describes.
 
+## Development environment
+
+Nothing is installed on your machine except Docker. The compiler and every tool run in containers built from pinned images, without network access. The reasons are in [ADR 0009](docs/adr/0009-development-tools-in-containers-without-network.md).
+
+```sh
+./dev.sh images                 # build the images once (about 3 GB)
+./dev.sh fetch                  # download dependencies: the only step with network
+./dev.sh cargo test             # any command runs offline, as your user
+./dev.sh nightly cargo fuzz ... # the pinned nightly toolchain
+./dev.sh samples make ...       # the sample compilers and the UPX releases
+./dev.sh disk                   # what the environment takes on disk
+./dev.sh clean                  # give the build volume back; --all removes everything
+```
+
+Tool versions and their checksums live in `builder/tools.lock`. CI installs from the same file.
+
 ## Samples
 
 Every sample in this repository is a program written for it, kept as source and built in CI. No compiled binary is committed, and no real malware is ever added, attached to an issue or linked from one. To report a problem found with a live sample, give its SHA-256.

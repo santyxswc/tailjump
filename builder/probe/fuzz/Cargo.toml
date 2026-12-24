@@ -1,0 +1,23 @@
+# Fuzz crate of the probe: proves that libFuzzer builds and runs in the nightly image.
+[package]
+name = "probe-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+probe = { path = ".." }
+
+[[bin]]
+name = "probe"
+path = "fuzz_targets/probe.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
