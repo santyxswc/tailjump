@@ -1,0 +1,40 @@
+/*
+ * @file lib.rs
+ * @brief Crate root: lints and module list.
+ * @author Santiago Caicedo
+ * @date 2026-12-25
+ * @since 0.2.0
+ * @copyright Apache-2.0
+ */
+
+//! @brief The domain of the tailjump emulator: what an x86-64 machine is,
+//! without any file format or operating system.
+//!
+//! * [`mem`]: the address space of a program.
+//!
+//! The sample is assumed to be hostile, and it decides the arguments of almost
+//! every operation. The crate has no dependencies and does not use the standard
+//! library, and its lints deny panics, unchecked indexing, unchecked arithmetic
+//! and `as` conversions.
+
+#![no_std]
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::unreachable,
+    clippy::todo,
+    clippy::unimplemented,
+    clippy::as_conversions
+)]
+
+extern crate alloc;
+
+pub mod mem;
+
+/// @brief Makes the example of the README a doctest.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;

@@ -157,6 +157,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "tailjump-core"
+version = "0.1.0"
+
+[[package]]
 name = "tailjump-elf"
 version = "0.1.0"
 

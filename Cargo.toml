@@ -41,6 +41,11 @@ doc_markdown = "allow"
 #   depends-on  members it may depend on.
 #   external    third-party crates it may depend on directly.
 # Both lists are about normal and build dependencies.
+[workspace.metadata.layers.tailjump-core]
+layer = "guest"
+depends-on = []
+external = []
+
 [workspace.metadata.layers.tailjump-elf]
 layer = "guest"
 depends-on = []
