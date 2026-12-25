@@ -20,6 +20,7 @@ on:
       - "builder/install-tool.sh"
       - "builder/release.sh"
       - "builder/tools.lock"
+      - "CHANGELOG.md"
 
 permissions: {}
 
@@ -41,6 +42,7 @@ jobs:
       contents: read
     outputs:
       version: ${{ steps.version.outputs.version }}
+      notes: ${{ steps.notes.outputs.notes }}
     steps:
       - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
@@ -54,6 +56,20 @@ jobs:
         run: |
           version=$(builder/release.sh version)
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      # A version without notes stops here, before anything is built. The
+      # delimiter is random, so no line of the text can end the output early.
+      - name: Read the changes of that version from the changelog
+        id: notes
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          notes=$(builder/release.sh notes "$VERSION")
+          delimiter=notes-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+          {
+            echo "notes<<$delimiter"
+            printf '%s\n' "$notes"
+            echo "$delimiter"
+          } >> "$GITHUB_OUTPUT"
       - name: Check that the tag is that version and is in main
         if: github.event_name == 'push'
         env:
@@ -103,9 +119,14 @@ jobs:
           for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
             sha256sum "tailjump-$VERSION-$target.tar.gz" "tailjump-$VERSION-$target.cdx.json"
           done | tee SHA256SUMS
-      - name: Write the fixed part of the notes
+      # The text of the changelog comes through the environment and is written
+      # as data: the shell does not expand anything inside it.
+      - name: Write the notes
+        env:
+          CHANGES: ${{ needs.check.outputs.notes }}
         run: |
-          cat > notes.md <<NOTES
+          printf '## Changes\n\n%s\n\n' "$CHANGES" > notes.md
+          cat >> notes.md <<NOTES
           ## Verify the download
 
           With the [GitHub CLI](https://cli.github.com), logged in. For arm64, write \`aarch64\` instead of \`x86_64\`.

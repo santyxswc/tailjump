@@ -1,0 +1,21 @@
+# Changelog
+
+All notable changes to tailjump are recorded in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-25
+
+The first release. tailjump inspects x86-64 ELF files for Linux. It does not emulate or unpack anything yet.
+
+### Added
+
+- `tailjump-elf`, a `no_std` ELF64 parser that accepts what the Linux kernel loads. It keeps apart the files that the kernel refuses, those it kills while loading them, and the malformed fields it ignores. It is compared with the kernel that runs the tests, and fuzzed.
+- `tailjump info`, a command that describes an ELF file without executing it: its headers, what the kernel would do with it, the malformed fields and evidence of packing. It writes text or JSON (`--format json`), escapes every byte that comes from the file, limits the input size (`--max-size`, 256 MiB by default) and has documented exit codes.
+- `tailjump`, the library behind the command.
+- A static binary for Linux on x86-64 and on arm64. Each archive has a CycloneDX bill of materials and signed provenance, and the build is reproducible.
+
+[Unreleased]: https://github.com/santyxswc/tailjump/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/santyxswc/tailjump/releases/tag/v0.1.0
