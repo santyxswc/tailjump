@@ -74,6 +74,9 @@ pub struct Recorded {
     pub start_code: u64,
     /// @brief `end_code`.
     pub end_code: u64,
+    /// @brief `start_stack`, where the kernel wrote the arguments of the
+    /// program.
+    pub start_stack: u64,
     /// @brief `start_data`.
     pub start_data: u64,
     /// @brief `end_data`.
@@ -98,6 +101,7 @@ fn parse_stat(text: &str) -> Option<Recorded> {
     Some(Recorded {
         start_code: field(26)?,
         end_code: field(27)?,
+        start_stack: field(28)?,
         start_data: field(45)?,
         end_data: field(46)?,
         start_brk: field(47)?,
@@ -277,6 +281,7 @@ mod tests {
         let expected = Recorded {
             start_code: 26,
             end_code: 27,
+            start_stack: 28,
             start_data: 45,
             end_data: 46,
             start_brk: 47,
