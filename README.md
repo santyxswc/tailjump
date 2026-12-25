@@ -6,7 +6,7 @@ An x86-64 user-mode emulator and a generic ELF unpacker, written in Rust. A pack
 
 The name is the reverse-engineering term for the last jump of a packer's stub: the one that hands control to the program it was hiding.
 
-> **Status: early.** Nothing is released yet. Two pieces exist: [`tailjump-elf`](crates/tailjump-elf), a parser that accepts what the Linux kernel loads ([how it follows the loader](docs/elf-loading.md)), and the [`tailjump info`](crates/tailjump-cli) command, which describes an ELF file without executing it. The decisions the project starts from are recorded in [`docs/adr`](docs/adr/README.md) and the threats it has to withstand in [`docs/threat-model.md`](docs/threat-model.md). The first release, v0.1, will only inspect ELF files.
+> **Status: early.** Version 0.1 is the first release, and it only inspects ELF files. Two pieces exist: [`tailjump-elf`](crates/tailjump-elf), a parser that accepts what the Linux kernel loads ([how it follows the loader](docs/elf-loading.md)), and the [`tailjump info`](crates/tailjump-cli) command, which describes an ELF file without executing it. The decisions the project starts from are recorded in [`docs/adr`](docs/adr/README.md) and the threats it has to withstand in [`docs/threat-model.md`](docs/threat-model.md). Nothing is emulated or unpacked yet.
 
 ## Try it
 
@@ -33,6 +33,21 @@ indicators (evidence of packing, not proof)
 ```
 
 That is part of the output. `info` shows the headers, what the Linux kernel would do with the file, the malformed fields the kernel ignores, and evidence of packing. It never executes the file, and it escapes every byte of the file before printing it. `--format json` writes the same report for programs. The exit codes are in the [README of the command](crates/tailjump-cli/README.md).
+
+## Install and verify
+
+Each [release](https://github.com/santyxswc/tailjump/releases) has a static binary for Linux on x86-64 and on arm64. It needs no installation and no libraries. With the [GitHub CLI](https://cli.github.com), logged in:
+
+```sh
+archive=tailjump-0.1.0-x86_64-unknown-linux-musl.tar.gz   # or aarch64
+gh release download v0.1.0 --repo santyxswc/tailjump --pattern "$archive" --pattern SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
+gh attestation verify "$archive" --repo santyxswc/tailjump \
+  --signer-workflow santyxswc/tailjump/.github/workflows/build-release.yml
+tar -xzf "$archive"
+```
+
+`gh attestation verify` fails unless the archive was built by the release workflow of this repository. Next to the binary, `licenses/` has the license files of the third-party crates it is built with. [`docs/supply-chain.md`](docs/supply-chain.md) explains how to verify without a connection, how to check the bill of materials, how to build the same archive yourself, and what these checks do not cover.
 
 ## Why another emulator
 

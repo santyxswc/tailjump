@@ -17,10 +17,10 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 RUN rustup component add rustfmt clippy llvm-tools \
-    && rustup target add x86_64-unknown-none
+    && rustup target add x86_64-unknown-none x86_64-unknown-linux-musl
 
 COPY install-tool.sh tools.lock /opt/tailjump/
-RUN /opt/tailjump/install-tool.sh cargo-nextest cargo-deny cargo-vet cargo-llvm-cov
+RUN /opt/tailjump/install-tool.sh cargo-nextest cargo-deny cargo-vet cargo-llvm-cov cargo-auditable
 
 # Containers run as an arbitrary uid on a read-only root: the registry lives in
 # a volume and anything written to HOME goes to the tmpfs.

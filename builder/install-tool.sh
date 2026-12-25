@@ -10,6 +10,7 @@ set -eu
 
 lock="$(dirname -- "$0")/tools.lock"
 dest=/usr/local/bin
+machine=$(uname -m)
 
 # Prints an error and stops.
 die() {
@@ -17,18 +18,21 @@ die() {
     exit 1
 }
 
-# Prints the lock line of one tool; fails unless there is exactly one, with four fields.
+# Prints the lock line of one tool for this architecture; fails unless there is
+# exactly one, with four fields or five.
 entry() {
-    awk -v name="$1" '
-        $1 == name { found++; fields = NF; line = $0 }
-        END { if (found != 1 || fields != 4) exit 1; print line }
+    awk -v name="$1" -v machine="$machine" '
+        $1 != name { next }
+        NF != 4 && NF != 5 { malformed = 1 }
+        (NF == 5 ? $5 : "x86_64") == machine { found++; line = $0 }
+        END { if (malformed || found != 1) exit 1; print line }
     ' "$lock"
 }
 
 # Downloads, verifies and installs one tool.
 install_one() {
     line=$(entry "$1")
-    read -r name version sha256 url <<LINE
+    read -r name version sha256 url _ <<LINE
 $line
 LINE
     case $name in
@@ -69,7 +73,7 @@ fi
 
 # Every name is checked before the first download.
 for tool in "$@"; do
-    entry "$tool" >/dev/null || die "unknown or malformed entry in tools.lock: $tool"
+    entry "$tool" >/dev/null || die "unknown or malformed entry in tools.lock for $machine: $tool"
 done
 
 work=$(mktemp -d)

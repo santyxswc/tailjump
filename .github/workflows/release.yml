@@ -1,0 +1,206 @@
+# Publishes a release when a version tag is pushed, and then checks it as a user would.
+# A pull request that changes the pipeline runs its build, and publishes nothing.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+  pull_request:
+    paths:
+      - ".github/workflows/build-release.yml"
+      - ".github/workflows/release.yml"
+      - "builder/install-tool.sh"
+      - "builder/release.sh"
+      - "builder/tools.lock"
+
+permissions: {}
+
+# A release that has started is never cancelled halfway.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: Check the version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the history of main, to look for the tagged commit in it
+          persist-credentials: false
+      - name: Read the version of the workspace
+        id: version
+        run: |
+          version=$(builder/release.sh version)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Check that the tag is that version and is in main
+        if: github.event_name == 'push'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: builder/release.sh check-tag "$TAG"
+
+  build:
+    name: Build
+    needs: check
+    permissions:
+      contents: read
+      id-token: write # used only by the job that attests, which only runs for a tag
+      attestations: write # the same
+    uses: $/.github/workflows/build-release.yml
+    with:
+      attest: ${{ github.event_name == 'push' }}
+      version: ${{ needs.check.outputs.version }}
+
+  publish:
+    name: Publish
+    needs: [check, build]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the release and upload its files
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      # No checkout: the job that can write to the repository runs no code from it.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "{release,signature}-*"
+          path: dist
+          merge-multiple: true
+      # The signatures are not in the list: they are checked with the archives.
+      - name: Write the checksums
+        working-directory: dist
+        run: |
+          sha256sum --check --strict ./*.sha256
+          for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+            sha256sum "tailjump-$VERSION-$target.tar.gz" "tailjump-$VERSION-$target.cdx.json"
+          done | tee SHA256SUMS
+      - name: Write the fixed part of the notes
+        run: |
+          cat > notes.md <<NOTES
+          ## Verify the download
+
+          With the [GitHub CLI](https://cli.github.com), logged in. For arm64, write \`aarch64\` instead of \`x86_64\`.
+
+          \`\`\`sh
+          archive=tailjump-$VERSION-x86_64-unknown-linux-musl.tar.gz
+          gh release download $TAG --repo $GH_REPO --pattern "\$archive" --pattern SHA256SUMS
+          sha256sum --check --ignore-missing SHA256SUMS
+          gh attestation verify "\$archive" --repo $GH_REPO \\
+            --signer-workflow $GH_REPO/.github/workflows/build-release.yml \\
+            --source-ref refs/tags/$TAG --deny-self-hosted-runners
+          gh release verify $TAG --repo $GH_REPO
+          \`\`\`
+
+          What each command proves, and how to build the same archive yourself: [docs/supply-chain.md](https://github.com/$GH_REPO/blob/$TAG/docs/supply-chain.md).
+          NOTES
+      # A published release is immutable and its version cannot be used again,
+      # so everything is uploaded to a draft and publishing is the last step.
+      # If a run stops in between, delete the draft before running it again.
+      - name: Create the draft
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "::error::a release or a draft for $TAG already exists"
+            exit 1
+          fi
+          gh release create "$TAG" --draft --verify-tag --title "$TAG" \
+            --generate-notes --notes-file notes.md \
+            dist/SHA256SUMS dist/*.tar.gz dist/*.cdx.json dist/*.sigstore.json
+      - name: Publish it
+        run: |
+          uploaded=$(gh release view "$TAG" --json assets --jq '.assets | length')
+          if [ "$uploaded" -ne 7 ]; then
+            echo "::error::the draft has $uploaded files and not 7"
+            exit 1
+          fi
+          gh release edit "$TAG" --draft=false
+
+  # If this job fails, the release is not what the README promises.
+  verify:
+    name: Verify what was published
+    needs: [check, publish]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      attestations: read # fetch the attestations to verify
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.check.outputs.version }}
+      SIGNER: santyxswc/tailjump/.github/workflows/build-release.yml
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - name: Download the published files
+        run: gh release download "$TAG" --dir published
+      - name: Check the checksums
+        working-directory: published
+        run: sha256sum --check --strict SHA256SUMS
+      - name: Verify the provenance of each archive
+        working-directory: published
+        run: |
+          for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+            gh attestation verify "tailjump-$VERSION-$target.tar.gz" --repo "$GH_REPO" \
+              --signer-workflow "$SIGNER" --source-ref "refs/tags/$TAG" \
+              --deny-self-hosted-runners
+          done
+      # The same check with the signature that was published next to the archive.
+      - name: Verify the provenance of each archive with the downloaded signature
+        working-directory: published
+        run: |
+          for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+            archive=tailjump-$VERSION-$target.tar.gz
+            gh attestation verify "$archive" --bundle "$archive.sigstore.json" \
+              --repo "$GH_REPO" --signer-workflow "$SIGNER" \
+              --source-ref "refs/tags/$TAG" --deny-self-hosted-runners
+          done
+      # The attestation contains the bill of materials, so the file published
+      # next to the archive has to be the one that was signed.
+      - name: Verify the bill of materials of each archive
+        working-directory: published
+        run: |
+          for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+            name=tailjump-$VERSION-$target
+            gh attestation verify "$name.tar.gz" --repo "$GH_REPO" \
+              --signer-workflow "$SIGNER" --source-ref "refs/tags/$TAG" \
+              --deny-self-hosted-runners \
+              --predicate-type https://cyclonedx.org/bom --format json > signed.json
+            jq --exit-status --slurpfile sbom "$name.cdx.json" \
+              'any(.[]; .verificationResult.statement.predicate == $sbom[0])' signed.json
+          done
+      # GitHub signs the release when it is published, which can take a moment.
+      - name: Verify that the release is immutable and signed
+        run: |
+          for attempt in 1 2 3 4 5 6; do
+            if gh release verify "$TAG"; then
+              exit 0
+            fi
+            echo "attempt $attempt failed"
+            sleep 10
+          done
+          exit 1

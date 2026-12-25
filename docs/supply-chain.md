@@ -1,0 +1,155 @@
+# Supply chain
+
+tailjump is meant to be run on files that someone wrote to attack whoever opens them. The tool itself should not be one more thing to take on trust. This document says how to check a release, which controls stand behind it and where each one lives, and what they do not cover.
+
+## Verify a release
+
+Each release has seven files. For each architecture there is an archive, its bill of materials (`.cdx.json`) and its signature (`.sigstore.json`), and `SHA256SUMS` covers the archives and the bills of materials. The commands need the [GitHub CLI](https://cli.github.com), logged in to any account.
+
+```sh
+tag=v0.1.0
+archive=tailjump-0.1.0-x86_64-unknown-linux-musl.tar.gz   # or aarch64
+gh release download "$tag" --repo santyxswc/tailjump
+sha256sum --check SHA256SUMS
+```
+
+The checksums show that the download is complete. They say nothing about who made the files, because whoever could replace an archive could replace `SHA256SUMS` too. The next commands are the ones that answer that. The signatures are not in `SHA256SUMS` because they need no checksum: a signature that was altered, or that belongs to another archive, does not verify.
+
+**Who built it, and from what.** This passes only if the archive was built by the release workflow of this repository, from that tag, on a machine of GitHub:
+
+```sh
+gh attestation verify "$archive" --repo santyxswc/tailjump \
+  --signer-workflow santyxswc/tailjump/.github/workflows/build-release.yml \
+  --source-ref "refs/tags/$tag" --deny-self-hosted-runners
+```
+
+The same check works without a connection, with the signature that comes next to the archive. On a machine with network, save the keys that signatures are checked against with `gh attestation trusted-root > trusted_root.jsonl`. Then, on the isolated one:
+
+```sh
+gh attestation verify "$archive" --bundle "$archive.sigstore.json" \
+  --custom-trusted-root trusted_root.jsonl --repo santyxswc/tailjump \
+  --signer-workflow santyxswc/tailjump/.github/workflows/build-release.yml \
+  --source-ref "refs/tags/$tag" --deny-self-hosted-runners
+```
+
+**What is inside.** The bill of materials is signed as well, by the same workflow. This checks the signature and that the file next to the archive is the one that was signed. It prints `true`:
+
+```sh
+gh attestation verify "$archive" --repo santyxswc/tailjump \
+  --signer-workflow santyxswc/tailjump/.github/workflows/build-release.yml \
+  --source-ref "refs/tags/$tag" --deny-self-hosted-runners \
+  --predicate-type https://cyclonedx.org/bom --format json |
+  jq --slurpfile sbom "${archive%.tar.gz}.cdx.json" \
+    'any(.[]; .verificationResult.statement.predicate == $sbom[0])'
+```
+
+**That the release has not changed since it was published:**
+
+```sh
+gh release verify "$tag" --repo santyxswc/tailjump
+gh release verify-asset "$tag" "$archive" --repo santyxswc/tailjump
+```
+
+The release workflow runs these checks on the published files after every release. If its last job is red, do not use that release.
+
+### Build it yourself
+
+Signatures say who built a binary. Building it again says whether it matches the source, without trusting the builder. With Docker, for x86-64:
+
+```sh
+git clone --branch v0.1.0 https://github.com/santyxswc/tailjump && cd tailjump
+./dev.sh images stable && ./dev.sh fetch
+./dev.sh builder/release.sh build x86_64-unknown-linux-musl dist
+sha256sum dist/*.tar.gz
+```
+
+The result should be the line of that archive in `SHA256SUMS`. If only the archive differs, compare the `tailjump` binary inside: another version of `gzip` can compress the same content differently. The development image does not include the arm64 target. That archive is built with the same script on an arm64 machine, after `rustup target add aarch64-unknown-linux-musl` and with `cargo-auditable` installed.
+
+One thing outside the sources takes part in the result: the path of `cargo-auditable`. Cargo mixes the path of a program that wraps the compiler into the symbol names of the crates of the workspace, so the same sources give a slightly different binary when the tool is installed somewhere else. The script refuses to build unless it is at `/usr/local/bin/cargo-auditable`, which is where the development image and the release workflow have it. This was found by comparing the first build of the workflow with a local one.
+
+The archive also has a `licenses/` directory, with the license files of every third-party crate that takes part in the build. The script stops if a crate has none. The notices of the Rust standard library and of musl, which are linked in too, are not there yet.
+
+The binary carries the list of the crates it was compiled from, so tools such as `cargo audit bin` can check it for known vulnerabilities long after the release.
+
+## What stands behind it
+
+| Control | What it does | Where it lives |
+| --- | --- | --- |
+| Pinned actions | Every third-party action is named by its full commit SHA. The repository refuses to run one that is not | `.github/workflows/` |
+| Pinned tools and images | The compiler has a fixed version, base images a digest, and each downloaded tool a SHA-256 that is checked before it is installed | `rust-toolchain.toml`, `builder/` |
+| Waiting period | A new version of a dependency or an action is not proposed or resolved until a week after it was published | `.cargo/config.toml`, `.github/dependabot.yml` |
+| Admission of dependencies | Allowed licenses, one registry, no C code, no open advisories, and an audit or a recorded exemption for each crate | `deny.toml`, `supply-chain/` |
+| Builds without network | On a developer's machine, build scripts and macros of dependencies run in a container with no network and no access to the user's files | `dev.sh`, [ADR 0009](adr/0009-development-tools-in-containers-without-network.md) |
+| Signed commits | `main` only accepts signed commits, through a pull request with its checks green | Branch protection |
+| Workflow permissions | Tokens start with read access or none. Only the job that publishes can write to the repository, and it runs no code from it. Workflows are linted by actionlint and zizmor | `.github/workflows/` |
+| Reproducible build | Each target is compiled twice, from different directories and with different registry paths, and one different byte stops the release. The linker is the one of the pinned toolchain and the tools are at fixed paths, so the machine does not take part | `builder/release.sh` |
+| Bill of materials | CycloneDX, read from the crate list inside the binary: what was compiled and not what the manifests allow. Crates that only run during the build, such as macros, are not in it | `builder/release.sh` |
+| Signed provenance | A record of the commit, the workflow and the run that produced each archive, signed with a short-lived certificate issued to the workflow. There is no signing key to steal | `.github/workflows/build-release.yml` |
+| Isolated signing | The job that compiles cannot sign. Another one, which runs no code of the project, checks the files and signs them | `.github/workflows/build-release.yml` |
+| Immutable releases | Once published, the files cannot be replaced and the tag cannot be moved | Repository settings, `.github/workflows/release.yml` |
+
+### The dependencies in numbers
+
+`Cargo.lock` names 17 third-party crates. `cargo vet` compares them with the audits published by six organizations: Bytecode Alliance, Embark Studios, Google, ISRG, Mozilla and Zcash.
+
+| State | Crates |
+| --- | --- |
+| Fully audited | 2 (`heck` and `quote`) |
+| Audited from an exempted version onward | 1 (`serde_json`) |
+| Exempted | 14 |
+
+That makes 15 exemptions in `supply-chain/config.toml`. **An exemption is not an audit:** it records that the crate was accepted without one. The two audited crates only run during the build. Ten of the 17 end up in the binary, and none of those ten is fully audited.
+
+## Against known frameworks
+
+These are the author's own readings and not certifications.
+
+### SLSA
+
+The releases are built to meet **Build Level 2** of [SLSA](https://slsa.dev/spec/v1.2/build-track-basics): a hosted platform builds them, and it generates and signs the provenance.
+
+Building and signing are separate jobs because compiling runs code of the dependencies, in build scripts and macros, and in a shared job that code could ask for the signing identity and sign anything. The job that compiles has no permission to sign, and the one that signs executes nothing it receives.
+
+**Level 3 is not claimed.** It asks for strong isolation between builds and for provenance that the project's own build cannot falsify. The separation above goes in that direction, but the workflow that builds and signs lives in this same repository, so whoever can change the project can change it too. A claim would need a build workflow kept outside the project's control, and somebody other than the author to assess it.
+
+### NIST SSDF
+
+Practices of [SP 800-218](https://csrc.nist.gov/pubs/sp/800/218/final) version 1.1 that these controls address, in whole or in part:
+
+| Practice | Here |
+| --- | --- |
+| PO.3 Implement supporting toolchains | Pinned compiler, tools and actions |
+| PO.5 Secure environments for development | Containers without network, short-lived runners |
+| PS.1 Protect code from unauthorized access and tampering | Signed commits, protected branch |
+| PS.2 Verify the integrity of releases | Checksums, signed provenance, immutable releases, the commands above |
+| PS.3 Archive and protect each release | Bill of materials and provenance kept with each release |
+| PW.4 Reuse well-secured software | Admission rules, audits, waiting period |
+| PW.6 Configure the build to improve security | `unsafe` forbidden, overflow checks in release builds, position-independent static binary |
+| PW.7 and PW.8 Review and test the code | CodeQL, clippy, tests with a coverage threshold, fuzzing, and a comparison of the parser with the running kernel |
+| RV.1 Identify vulnerabilities on an ongoing basis | Weekly check of advisories, [private reports](../SECURITY.md) |
+
+### OpenSSF Scorecard
+
+The [published result](https://scorecard.dev/viewer/?uri=github.com/santyxswc/tailjump) is recalculated every week. How the checks relate to this project:
+
+| Checks | State |
+| --- | --- |
+| Binary-Artifacts, Dangerous-Workflow, Dependency-Update-Tool, License, Pinned-Dependencies, SAST, Security-Policy, Token-Permissions, Vulnerabilities, CI-Tests | Covered by the controls above or by the CI |
+| SBOM, Signed-Releases | Covered by the files of each release. Scorecard looks for signature files and does not verify them |
+| Fuzzing | The parser is fuzzed in CI with cargo-fuzz (`fuzz/`) |
+| Branch-Protection | `main` is protected. Scorecard cannot read every setting with the token of a workflow, so its score can be lower than the settings deserve |
+| Code-Review, Contributors | Low, and accurate: one person maintains the project, and nobody else approves the changes |
+| Maintained | Low until the repository is 90 days old |
+| CII-Best-Practices, Packaging | Not addressed: there is no badge and no package in a registry |
+
+## What is not covered
+
+- **Most dependencies are unaudited.** See the numbers above.
+- **The fuzz targets are outside part of the admission rules.** They are a workspace of their own, `fuzz/`. Its lock file is checked for advisories, licenses and sources, but `cargo vet` does not read it, and the ban on C code does not apply there, because libFuzzer is C++. Nothing in it reaches a release.
+- **Outgoing connections of the CI are recorded and not blocked.** harden-runner is in audit mode: it would show a strange connection afterwards.
+- **There is no publication on crates.io yet.** The archives on the GitHub releases page are the only published form.
+- **GitHub is trusted.** It hosts the source, runs the build and signs the result. The reproducible build is the only check that does not depend on it.
+- **Two builds on one machine share its flaws.** They find differences caused by paths and by chance, and not a compiler that is itself compromised.
+- **One person can change anything.** No second person has to approve a change to the code or to this pipeline.
+
+How the project handles the files it analyzes is in the [threat model](threat-model.md).

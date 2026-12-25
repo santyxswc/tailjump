@@ -6,7 +6,7 @@ Un emulador de x86-64 en modo usuario y un desempaquetador genérico de ELF, esc
 
 El nombre es el término de ingeniería inversa para el último salto del stub de un packer: el que entrega el control al programa que escondía.
 
-> **Estado: inicial.** Todavía no hay ninguna versión publicada. Existen dos piezas: [`tailjump-elf`](crates/tailjump-elf), un parser que acepta lo que carga el kernel de Linux ([cómo sigue al cargador](docs/elf-loading.md)), y el comando [`tailjump info`](crates/tailjump-cli), que describe un archivo ELF sin ejecutarlo. Las decisiones de las que parte el proyecto están en [`docs/adr`](docs/adr/README.md) y las amenazas que tiene que resistir en [`docs/threat-model.md`](docs/threat-model.md). La primera versión, la 0.1, solo inspeccionará archivos ELF.
+> **Estado: inicial.** La 0.1 es la primera versión publicada, y solo inspecciona archivos ELF. Existen dos piezas: [`tailjump-elf`](crates/tailjump-elf), un parser que acepta lo que carga el kernel de Linux ([cómo sigue al cargador](docs/elf-loading.md)), y el comando [`tailjump info`](crates/tailjump-cli), que describe un archivo ELF sin ejecutarlo. Las decisiones de las que parte el proyecto están en [`docs/adr`](docs/adr/README.md) y las amenazas que tiene que resistir en [`docs/threat-model.md`](docs/threat-model.md). Todavía no se emula ni se desempaqueta nada.
 
 ## Pruébalo
 
@@ -33,6 +33,21 @@ indicators (evidence of packing, not proof)
 ```
 
 Eso es parte de la salida. `info` muestra las cabeceras, qué haría el kernel de Linux con el archivo, los campos mal formados que el kernel ignora y los indicios de empaquetado. Nunca ejecuta el archivo, y escapa cada byte del archivo antes de imprimirlo. `--format json` escribe el mismo informe para otros programas. Los códigos de salida están en el [README del comando](crates/tailjump-cli/README.md).
+
+## Instalar y verificar
+
+Cada [versión publicada](https://github.com/santyxswc/tailjump/releases) trae un binario estático para Linux en x86-64 y en arm64. No hay que instalarlo ni necesita bibliotecas. Con la [CLI de GitHub](https://cli.github.com) y la sesión iniciada:
+
+```sh
+archive=tailjump-0.1.0-x86_64-unknown-linux-musl.tar.gz   # o aarch64
+gh release download v0.1.0 --repo santyxswc/tailjump --pattern "$archive" --pattern SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
+gh attestation verify "$archive" --repo santyxswc/tailjump \
+  --signer-workflow santyxswc/tailjump/.github/workflows/build-release.yml
+tar -xzf "$archive"
+```
+
+`gh attestation verify` falla si el archivo no lo construyó el workflow de release de este repositorio. Junto al binario, `licenses/` trae las licencias de los crates de terceros con los que se construye. En [`docs/supply-chain.md`](docs/supply-chain.md) (en inglés) se explica cómo verificar sin conexión, cómo comprobar la lista de materiales, cómo construir tú mismo el mismo archivo y qué no cubren estas comprobaciones.
 
 ## Por qué otro emulador
 
