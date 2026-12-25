@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-25
+
+tailjump now loads an ELF file as the Linux kernel does, lists its instructions and says whether it looks packed. It still executes nothing.
+
 ### Added
 
 - `tailjump info` says whether a file looks packed: `packed`, `inconclusive` or `not_packed`, with the signs it found and, apart from the answer, the packer whose marks the file carries. The answer does not depend on those marks, which anybody can erase. `docs/triage.md` has what was measured and how the answer fails. In the JSON report it is the new object `packing`.
@@ -14,6 +18,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - In `tailjump-core`, the instructions the emulator will execute: the 42 mnemonics that the UPX stubs and the assembly samples were measured to use, with their operands, and the trait of a decoder.
 - `tailjump-decode-iced`, a `no_std` crate that decodes with iced-x86 into those instructions. It gives the text of every instruction it can decode and says which ones the emulator does not support.
 - `tailjump-linux`, a `no_std` crate that maps an ELF file into that memory as the Linux kernel does, without its interpreter and its stack. The memory is compared byte by byte with that of a real process.
+
+### Changed
+
+- The released program now has three more third-party crates compiled in: iced-x86, lazy_static and spin. Their license texts are in `licenses/`, next to the binary.
+- `tailjump` has a new exit code, 5, for a listing that stopped at a limit. The codes of `info` are the same.
 
 ## [0.1.0] - 2026-12-25
 
@@ -26,5 +35,6 @@ The first release. tailjump inspects x86-64 ELF files for Linux. It does not emu
 - `tailjump`, the library behind the command.
 - A static binary for Linux on x86-64 and on arm64. Each archive has a CycloneDX bill of materials and signed provenance, and the build is reproducible.
 
-[Unreleased]: https://github.com/santyxswc/tailjump/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/santyxswc/tailjump/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/santyxswc/tailjump/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/santyxswc/tailjump/releases/tag/v0.1.0

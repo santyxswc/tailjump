@@ -162,7 +162,7 @@ dependencies = [
 
 [[package]]
 name = "tailjump"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -174,7 +174,7 @@ dependencies = [
 
 [[package]]
 name = "tailjump-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "serde",
@@ -185,11 +185,11 @@ dependencies = [
 
 [[package]]
 name = "tailjump-core"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "tailjump-decode-iced"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "iced-x86",
  "tailjump-core",
@@ -197,11 +197,11 @@ dependencies = [
 
 [[package]]
 name = "tailjump-elf"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "tailjump-linux"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "tailjump-core",
  "tailjump-elf",
@@ -215,7 +215,7 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "proc-macro2",
  "serde_json",
