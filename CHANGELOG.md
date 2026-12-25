@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `tailjump-core`, a `no_std` crate with the memory of the emulated program: mappings with permissions over shared objects, copy on write, snapshots that cost tables and not memory, and limits that a hostile program cannot exceed. Nothing uses it yet.
+
 ## [0.1.0] - 2026-12-25
 
 The first release. tailjump inspects x86-64 ELF files for Linux. It does not emulate or unpack anything yet.

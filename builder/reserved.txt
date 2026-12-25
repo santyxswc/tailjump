@@ -1,7 +1,8 @@
 # Crates of tailjump that are planned and not written yet. builder/publish.sh
 # publishes an empty version 0.0.0 of each one, so that the name is still free
 # when its first version is ready and so that the registry already knows which
-# workflow may publish it. A line is removed when the crate joins the workspace.
+# workflow may publish it. A line is removed once the crate has been published
+# with code.
 #
 # name|first tailjump version with code|what the crate is
 tailjump-core|0.2|the processor state, the memory, the instruction representation and the execution loop of the emulator.

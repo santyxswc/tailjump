@@ -1,0 +1,15 @@
+[package]
+name = "tailjump-core"
+description = "Memory model of an x86-64 user-mode emulator for malware analysis: mappings, shared objects, snapshots"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme = "README.md"
+keywords = ["emulator", "x86-64", "malware", "memory", "no-std"]
+categories = ["no-std", "emulators"]
+
+[lints]
+workspace = true
