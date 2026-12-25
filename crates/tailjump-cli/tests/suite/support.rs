@@ -49,8 +49,21 @@ pub fn tailjump() -> Command {
 ///
 /// @return The exit status and everything that was written.
 pub fn info(path: &PathBuf, arguments: &[&str]) -> Output {
+    command("info", path, arguments)
+}
+
+/// @brief Runs a command of the program with a file and more arguments.
+///
+/// @param name Name of the command.
+///
+/// @param path The file.
+///
+/// @param arguments What follows the path.
+///
+/// @return The exit status and everything that was written.
+pub fn command(name: &str, path: &PathBuf, arguments: &[&str]) -> Output {
     tailjump()
-        .arg("info")
+        .arg(name)
         .arg(path)
         .args(arguments)
         .output()

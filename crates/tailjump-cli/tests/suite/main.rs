@@ -9,6 +9,7 @@
 
 //! @brief Tests that run the `tailjump` program.
 
+mod disasm;
 mod errors;
 mod hostile;
 mod mutation;

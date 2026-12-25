@@ -67,7 +67,7 @@ The result should be the line of that archive in `SHA256SUMS`. If only the archi
 
 One thing outside the sources takes part in the result: the path of `cargo-auditable`. Cargo mixes the path of a program that wraps the compiler into the symbol names of the crates of the workspace, so the same sources give a slightly different binary when the tool is installed somewhere else. The script refuses to build unless it is at `/usr/local/bin/cargo-auditable`, which is where the development image and the release workflow have it. This was found by comparing the first build of the workflow with a local one.
 
-The archive also has a `licenses/` directory, with the license files of every third-party crate that takes part in the build. The script stops if a crate has none. The notices of the Rust standard library and of musl, which are linked in too, are not there yet.
+The archive also has a `licenses/` directory, with the license files of every third-party crate that takes part in the build. The script stops if a crate has none. The package of `iced-x86` declares the MIT license and carries no file with its text, so that text is kept in [`builder/licenses/`](../builder/licenses/README.md), taken from the repository of the crate at the commit its package was built from, and only used for that exact version. The notices of the Rust standard library and of musl, which are linked in too, are not there yet.
 
 The binary carries the list of the crates it was compiled from, so tools such as `cargo audit bin` can check it for known vulnerabilities long after the release.
 
@@ -99,7 +99,7 @@ The binary carries the list of the crates it was compiled from, so tools such as
 | Audited from an exempted version onward | 2 (`serde_json` and `spin`) |
 | Exempted | 16 |
 
-That makes 18 exemptions in `supply-chain/config.toml`. **An exemption is not an audit:** it records that the crate was accepted without one. The two audited crates only run during the build. Ten of the 20 end up in the binary, and none of those ten is fully audited. The instruction decoder, `iced-x86`, and the two crates it needs, `lazy_static` and `spin`, are not among them yet, because no command uses the decoder.
+That makes 18 exemptions in `supply-chain/config.toml`. **An exemption is not an audit:** it records that the crate was accepted without one. The two audited crates only run during the build. In version 0.1, ten of the 20 end up in the binary. From the next one there are 13, because `tailjump disasm` brings the instruction decoder, `iced-x86`, and the two crates it needs, `lazy_static` and `spin`. None of the 13 is fully audited.
 
 ## Against known frameworks
 
@@ -137,7 +137,7 @@ The [published result](https://scorecard.dev/viewer/?uri=github.com/santyxswc/ta
 | --- | --- |
 | Binary-Artifacts, Dangerous-Workflow, Dependency-Update-Tool, License, Pinned-Dependencies, SAST, Security-Policy, Token-Permissions, Vulnerabilities, CI-Tests | Covered by the controls above or by the CI |
 | SBOM, Signed-Releases | Covered by the files of each release. Scorecard looks for signature files and does not verify them |
-| Fuzzing | The parser and the instruction decoder are fuzzed in CI with cargo-fuzz (`fuzz/`) |
+| Fuzzing | The parser, the loader, the instruction decoder and the disassembly are fuzzed in CI with cargo-fuzz (`fuzz/`) |
 | Branch-Protection | `main` is protected. Scorecard cannot read every setting with the token of a workflow, so its score can be lower than the settings deserve |
 | Code-Review, Contributors | Low, and accurate: one person maintains the project, and nobody else approves the changes |
 | Maintained | Low until the repository is 90 days old |

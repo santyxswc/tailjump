@@ -519,6 +519,42 @@ impl Reference {
                 .count()
     }
 
+    /// @brief Tells whether a page of the window takes memory.
+    ///
+    /// @param number Number of the page.
+    ///
+    /// @return `false` also if nothing is mapped there.
+    fn is_stored(&self, number: usize) -> bool {
+        self.table[number].as_ref().is_some_and(|page| {
+            let written = page.backing.object().is_some_and(|(object, offset)| {
+                let written = &self.objects[&object].written;
+                written.get(index(offset) / SIZE) == Some(&true)
+            });
+            page.copy.is_some() || written
+        })
+    }
+
+    /// @brief Compares the search for pages that take memory, from every page
+    /// of the window to its end and to a few pages further on.
+    ///
+    /// @param space The address space.
+    fn compare_stored(&self, space: &AddressSpace) {
+        let address = |number: usize| FIRST + number as u64 * PAGE;
+        for start in 0..WINDOW {
+            for count in [1, 3, WINDOW - start] {
+                let end = (start + count).min(WINDOW);
+                let range = PageRange::new(address(start), (end - start) as u64 * PAGE)
+                    .expect("it is not empty");
+                let expected = (start..end).find(|number| self.is_stored(*number));
+                assert_eq!(
+                    space.first_stored(range),
+                    expected.map(address),
+                    "first page stored in {range}"
+                );
+            }
+        }
+    }
+
     /// @brief Compares everything that can be seen of an address space.
     ///
     /// Besides the content it checks the identities: two pages have the same
@@ -528,6 +564,7 @@ impl Reference {
     /// @param space The address space.
     pub fn compare(&mut self, space: &AddressSpace) {
         assert!(space.mappings().eq(&runs(&self.plan())), "mappings");
+        self.compare_stored(space);
         for number in 0..WINDOW {
             let address = FIRST + number as u64 * PAGE;
             let mut bytes = vec![0xee; SIZE];

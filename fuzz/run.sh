@@ -27,7 +27,7 @@ case $seconds in
 esac
 # libFuzzer reads 0 as no limit.
 [ "$seconds" -gt 0 ] || usage
-[ $# -gt 0 ] || set -- parse headers truncate decode load
+[ $# -gt 0 ] || set -- parse headers truncate decode load disassemble
 
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT

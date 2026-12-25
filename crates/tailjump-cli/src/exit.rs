@@ -24,9 +24,14 @@ pub enum Exit {
     /// @brief The arguments are wrong.
     Usage = 2,
     /// @brief The input is not a program that Linux would execute on x86-64.
+    /// For a command that needs the memory of the program, also one that is
+    /// killed while loading or whose entry point cannot be executed.
     Refused = 3,
     /// @brief The input is larger than `--max-size`.
     LimitExceeded = 4,
+    /// @brief The listing ended at a limit, such as `--max-instructions`. What
+    /// was written is correct and incomplete.
+    Truncated = 5,
 }
 
 impl From<Exit> for ExitCode {

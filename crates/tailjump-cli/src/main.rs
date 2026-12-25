@@ -28,6 +28,7 @@
 )]
 
 mod args;
+mod disasm;
 mod exit;
 mod info;
 mod input;
@@ -49,6 +50,7 @@ fn main() -> ExitCode {
     let exit = match Arguments::try_parse() {
         Ok(arguments) => match arguments.command {
             Command::Info(options) => info::run(&options),
+            Command::Disasm(options) => disasm::run(&options),
         },
         Err(error) => explain(&error),
     };

@@ -12,12 +12,16 @@
 //! The texts of the help are given in attributes. Without them clap would take
 //! the documentation comments, tags included.
 
+use std::num::ParseIntError;
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 /// @brief Default of `--max-size`: 256 MiB.
 const DEFAULT_MAX_SIZE: u64 = 256 << 20;
+
+/// @brief Default of `--max-instructions`: ten million.
+const DEFAULT_MAX_INSTRUCTIONS: u64 = 10_000_000;
 
 /// @brief The arguments of the program.
 #[derive(Debug, Parser)]
@@ -40,6 +44,9 @@ pub enum Command {
         about = "Describe an ELF file: headers, what Linux would do with it, signs of packing"
     )]
     Info(InfoOptions),
+    /// @brief `tailjump disasm`.
+    #[command(about = "Disassemble the executable memory of an ELF file, as Linux would map it")]
+    Disasm(DisasmOptions),
 }
 
 /// @brief The arguments of `tailjump info`.
@@ -61,13 +68,77 @@ pub struct InfoOptions {
     pub max_size: u64,
 }
 
+/// @brief The arguments of `tailjump disasm`.
+#[derive(Debug, Args)]
+pub struct DisasmOptions {
+    /// @brief The file to disassemble.
+    #[arg(value_name = "FILE", help = "File to disassemble")]
+    pub file: PathBuf,
+    /// @brief How to write the listing.
+    #[arg(long, value_enum, default_value_t = Format::Text, help = "Format of the output")]
+    pub format: Format,
+    /// @brief First address of the listing.
+    #[arg(
+        long,
+        value_name = "ADDR",
+        value_parser = address,
+        help = "Start at this address in memory (decimal, or hexadecimal with 0x)"
+    )]
+    pub start_address: Option<u64>,
+    /// @brief First address after the listing.
+    #[arg(
+        long,
+        value_name = "ADDR",
+        value_parser = address,
+        help = "Stop before this address in memory"
+    )]
+    pub stop_address: Option<u64>,
+    /// @brief Whether to start at the entry point.
+    #[arg(
+        long,
+        conflicts_with = "start_address",
+        help = "Start at the entry point of the file"
+    )]
+    pub entry: bool,
+    /// @brief Largest number of instructions and undecodable bytes listed.
+    #[arg(
+        long,
+        value_name = "COUNT",
+        default_value_t = DEFAULT_MAX_INSTRUCTIONS,
+        help = "End the listing after this many instructions"
+    )]
+    pub max_instructions: u64,
+    /// @brief Largest input that is read, in bytes.
+    #[arg(
+        long,
+        value_name = "BYTES",
+        default_value_t = DEFAULT_MAX_SIZE,
+        help = "Refuse to read files larger than this"
+    )]
+    pub max_size: u64,
+}
+
+/// @brief Reads an address of the command line.
+///
+/// @param text The argument.
+///
+/// @return The address.
+///
+/// @retval `Err(ParseIntError)` It is not a 64-bit number.
+fn address(text: &str) -> Result<u64, ParseIntError> {
+    match text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        Some(digits) => u64::from_str_radix(digits, 16),
+        None => text.parse(),
+    }
+}
+
 /// @brief Formats of the output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Format {
     /// @brief Aligned text for people.
     #[value(help = "Text for people")]
     Text,
-    /// @brief One JSON object.
-    #[value(help = "One JSON object for programs")]
+    /// @brief One JSON object, or one in each line for a listing.
+    #[value(help = "JSON for programs")]
     Json,
 }

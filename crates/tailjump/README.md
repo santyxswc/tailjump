@@ -1,8 +1,8 @@
 # tailjump
 
-Inspects x86-64 ELF files the way the Linux kernel sees them, and looks for signs that they are packed. It never executes the file.
+Inspects x86-64 ELF files the way the Linux kernel sees them, looks for signs that they are packed, and disassembles them. It never executes the file.
 
-This is the library behind the [`tailjump`](https://github.com/santyxswc/tailjump) command. It has one operation:
+This is the library behind the [`tailjump`](https://github.com/santyxswc/tailjump) command. It has two operations. `inspect` describes a file:
 
 ```rust
 use tailjump::{Rejected, Verdict, inspect};
@@ -25,6 +25,44 @@ fn describe(file: &[u8]) -> Result<(), Rejected> {
 * 64-bit values of the file are strings in hexadecimal, because many JSON readers round large numbers. Counts, indexes and the size of the file are numbers.
 * Text that comes from the file is escaped: every byte that is not printable, and the backslash, appears as `\xNN`.
 * `kind` is stable and meant for programs. `message` is meant for people and can change.
+
+`Program` maps a file as the kernel does and disassembles its executable memory. The lines come one at a time and are not stored:
+
+```rust
+use tailjump::{Line, NoListing, Program, SweepOptions};
+
+fn list(file: &[u8]) -> Result<(), NoListing> {
+    let program = Program::load(file)?;
+    let options = SweepOptions {
+        start: Some(program.executable_entry()?),
+        max_instructions: 100,
+        ..SweepOptions::default()
+    };
+    let mut sweep = program.sweep(&options);
+    for line in &mut sweep {
+        if let Line::Instruction { address, text, .. } = line {
+            println!("{address} {text}");
+        }
+    }
+    if sweep.summary().stopped_by.is_some() {
+        println!("there is more");
+    }
+    Ok(())
+}
+```
+
+It is a linear sweep. What that means, and how it compares with `objdump`, is in [the disassembly document](https://github.com/santyxswc/tailjump/blob/main/docs/disassembly.md).
+
+`ImageSummary`, `Line` and `Summary` serialize to the records of the schema `tailjump.disasm/1`. Each one is an object with a field `record`:
+
+| `record` | Fields |
+| --- | --- |
+| `image` | `schema`, `entry` and `load_bias`. It is the first one |
+| `mapping` | `start`, `end`, `permissions`, `file_offset` (`null` if it is not from the file) and `file_size`, the bytes that come from the file |
+| `instruction` | `address`, `bytes`, `text`, and `supported`, which says whether the emulator represents it |
+| `data` | `address` and `bytes`: one byte that does not start an instruction |
+| `skipped` | `address`, `size` and `reason`: `zeros`, at least 16 up to the end of a page or of the range, or whole pages; or `beyond_file`, past the end of the file |
+| `summary` | `instructions`, `unsupported`, `undecodable`, `skipped`, `unsupported_mnemonics` and `stopped_by`: `null`, `max_instructions` or `zero_pages`. It is the last one |
 
 ## Packing
 

@@ -264,3 +264,62 @@ fn an_access_tells_the_pages_it_reached() {
         assert!(new.version.generation > old.version.generation);
     }
 }
+
+#[test]
+fn pages_that_take_memory_are_found_without_visiting_the_rest() {
+    let mut space = space();
+    // A terabyte with two pages in use.
+    let count = 1 << 28;
+    map_anonymous(&mut space, BASE, count, RW);
+    let all = pages(BASE, count);
+    assert_eq!(space.first_stored(all), None);
+    let far = BASE + (count - 1) * PAGE;
+    space.write(far + 5, &[0]).expect("it is writable");
+    assert_eq!(space.first_stored(all), Some(far));
+    space.write(BASE + 7 * PAGE, &[1]).expect("it is writable");
+    assert_eq!(space.first_stored(all), Some(BASE + 7 * PAGE));
+    // Ranges that start and end in the middle of the mapping.
+    assert_eq!(
+        space.first_stored(pages(BASE + 7 * PAGE, 1)),
+        Some(BASE + 7 * PAGE)
+    );
+    assert_eq!(space.first_stored(pages(BASE + 8 * PAGE, 100)), None);
+    assert_eq!(space.first_stored(pages(BASE, 7)), None);
+}
+
+#[test]
+fn a_page_that_takes_memory_is_a_copy_or_belongs_to_the_object() {
+    let mut space = space();
+    // An object of six pages where only the pages 3 and 4 were written.
+    let object = space.create_object(&[]).expect("there is room");
+    space.resize_object(object, 6 * PAGE).expect("it fits");
+    space
+        .write_object(object, 3 * PAGE, &[1; 8192])
+        .expect("there is room");
+    let mut map = |start, count, backing| {
+        space
+            .map(pages(start, count), RW, backing, Overlap::Refuse)
+            .expect("the range is free");
+    };
+    // The mappings go past the end of the object, and there is a hole.
+    let other = BASE + 0x10_0000;
+    map(BASE, 8, private(object, 1));
+    map(other, 8, shared(object, 1));
+    assert_eq!(space.first_stored(pages(BASE, 8)), Some(BASE + 2 * PAGE));
+    assert_eq!(space.first_stored(pages(BASE + 4 * PAGE, 4)), None);
+    assert_eq!(
+        space.first_stored(pages(BASE + 4 * PAGE, 0x200)),
+        Some(other + 2 * PAGE)
+    );
+
+    // A private copy comes before the page of the object, and only there.
+    space.write(BASE + PAGE, &[1]).expect("it is writable");
+    assert_eq!(space.first_stored(pages(BASE, 8)), Some(BASE + PAGE));
+    assert_eq!(space.first_stored(pages(other, 8)), Some(other + 2 * PAGE));
+    // A write through the shared mapping goes to the object, so both see it.
+    space.write(other, &[1]).expect("it is writable");
+    assert_eq!(space.first_stored(pages(other, 8)), Some(other));
+    assert_eq!(space.first_stored(pages(BASE, 8)), Some(BASE));
+    // Nothing is mapped there.
+    assert_eq!(space.first_stored(pages(BASE - 4 * PAGE, 4)), None);
+}

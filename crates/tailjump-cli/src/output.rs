@@ -9,7 +9,7 @@
 
 //! @brief Writes to the terminal without letting control sequences through.
 
-use std::io::{self, ErrorKind, Write};
+use std::io::{self, BufWriter, ErrorKind, Write};
 
 use tailjump::escape_text;
 
@@ -76,6 +76,27 @@ impl<W: Write> Write for EscapingWriter<W> {
 pub fn print(text: &str) -> io::Result<()> {
     let mut out = EscapingWriter::new(io::stdout().lock());
     match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Err(error) if error.kind() == ErrorKind::BrokenPipe => Ok(()),
+        result => result,
+    }
+}
+
+/// @brief Size of the buffer of [`stream`] in bytes.
+const BUFFER: usize = 1 << 16;
+
+/// @brief Writes to the standard output little by little, for what is too long
+/// to be kept in memory.
+///
+/// A closed pipe is not an error, as in [`print`], and it ends the writing.
+///
+/// @param write Writes everything. It must return the first error it gets.
+///
+/// @return Nothing.
+///
+/// @retval `Err(io::Error)` The output cannot be written.
+pub fn stream(write: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> io::Result<()> {
+    let mut out = BufWriter::with_capacity(BUFFER, EscapingWriter::new(io::stdout().lock()));
+    match write(&mut out).and_then(|()| out.flush()) {
         Err(error) if error.kind() == ErrorKind::BrokenPipe => Ok(()),
         result => result,
     }

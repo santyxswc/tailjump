@@ -214,6 +214,13 @@ jobs:
         run: ./dev.sh cargo build --release --locked -p tailjump-cli
       - name: Check what info reports about each sample
         run: ./dev.sh sh samples/e2e.sh | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Compare the disassembly of each sample with that of objdump
+        run: |
+          {
+            echo '```text'
+            ./dev.sh sh samples/disasm.sh
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       # Without the system call filter, as in the job above and for the same
       # reason.
       - name: Load each sample and compare the memory with that of the kernel
