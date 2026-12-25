@@ -11,9 +11,9 @@
 //! @brief Executes the generated files through `runner.c`, which traces them.
 
 use std::fs;
-use std::io::Write as _;
+use std::io::{BufRead, BufReader, Lines, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, ChildStdout, Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// @brief Source of the runner.
@@ -96,6 +96,55 @@ fn parse_line(line: &str) -> Option<(&str, Measurement)> {
         _ => return None,
     };
     fields.next().is_none().then_some((name, measured))
+}
+
+/// @brief A process that has completed its exec and has not run an instruction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Held {
+    /// @brief Process id. It is valid until the inspection ends.
+    pub pid: u32,
+    /// @brief Address of the first instruction.
+    pub rip: u64,
+}
+
+/// @brief Parses the line about a held process: name, `pid:N` and `rip:N`,
+/// separated by tabs.
+///
+/// @param line The line.
+///
+/// @return The name and the process.
+///
+/// @retval `None` The line does not have that form.
+fn parse_held(line: &str) -> Option<(&str, Held)> {
+    let mut fields = line.split('\t');
+    let name = fields.next()?;
+    let pid = fields.next()?.strip_prefix("pid:")?.parse().ok()?;
+    let rip = fields.next()?.strip_prefix("rip:")?.parse().ok()?;
+    fields.next().is_none().then_some((name, Held { pid, rip }))
+}
+
+/// @brief What [`Runner::hold`] found.
+pub struct Holding<T> {
+    /// @brief Whether the kernel chose addresses at random, because it was not
+    /// allowed to disable that.
+    pub randomized: bool,
+    /// @brief What happened to each file, with the result of the inspection if
+    /// its exec completed.
+    pub files: Vec<(Measurement, Option<T>)>,
+}
+
+/// @brief Reads one line of the runner.
+///
+/// @param lines Its standard output.
+///
+/// @return The line.
+///
+/// @retval `Err` There are no more lines, or it cannot be read.
+fn next_line(lines: &mut Lines<BufReader<ChildStdout>>) -> Result<String, String> {
+    lines
+        .next()
+        .ok_or("the runner ended early: ptrace denied?")?
+        .map_err(|e| format!("cannot read from the runner: {e}"))
 }
 
 /// @brief Parses the output of a batch and checks that no file is missing.
@@ -203,6 +252,55 @@ impl Drop for WorkDir {
     }
 }
 
+/// @brief Talks to a runner in `hold` mode about one batch.
+///
+/// @param runner The runner, with its input and output connected.
+///
+/// @param batch The files.
+///
+/// @param holding Receives the results.
+///
+/// @param inspect Inspects a process, as in [`Runner::hold`].
+///
+/// @return Nothing.
+///
+/// @retval `Err` A line is unexpected or missing, or an inspection fails.
+fn hold_batch<T>(
+    runner: &mut Child,
+    batch: &[&str],
+    holding: &mut Holding<T>,
+    inspect: &mut impl FnMut(usize, bool, Held) -> Result<T, String>,
+) -> Result<(), String> {
+    let mut input = runner.stdin.take().ok_or("the runner has no input")?;
+    let output = runner.stdout.take().ok_or("the runner has no output")?;
+    let mut lines = BufReader::new(output).lines();
+    holding.randomized = match next_line(&mut lines)?.as_str() {
+        "randomize=0" => false,
+        "randomize=1" => true,
+        line => return Err(format!("unexpected line from the runner: {line:?}")),
+    };
+    for name in batch {
+        let mut line = next_line(&mut lines)?;
+        let mut inspected = None;
+        if let Some((found, held)) = parse_held(&line)
+            && found == *name
+        {
+            inspected = Some(inspect(holding.files.len(), holding.randomized, held)?);
+            input
+                .write_all(b"\n")
+                .map_err(|e| format!("cannot write to the runner: {e}"))?;
+            line = next_line(&mut lines)?;
+        }
+        match parse_line(&line) {
+            Some((found, measured)) if found == *name => {
+                holding.files.push((measured, inspected));
+            }
+            _ => return Err(format!("unexpected line from the runner: {line:?}")),
+        }
+    }
+    Ok(())
+}
+
 /// @brief The compiled runner.
 pub struct Runner {
     /// @brief Directory of the runner and of the files it executes.
@@ -281,6 +379,51 @@ impl Runner {
         }
         Ok(measured)
     }
+
+    /// @brief Executes files up to the end of their exec, and inspects each
+    /// process there. None of their instructions is executed.
+    ///
+    /// @param names The files.
+    ///
+    /// @param inspect Receives the position of the file, whether addresses are
+    /// random, and the process, which is killed when it returns.
+    ///
+    /// @return What happened to each file, in order.
+    ///
+    /// @retval `Err` The runner fails, or an inspection does.
+    pub fn hold<T>(
+        &self,
+        names: &[&str],
+        mut inspect: impl FnMut(usize, bool, Held) -> Result<T, String>,
+    ) -> Result<Holding<T>, String> {
+        let mut holding = Holding {
+            randomized: false,
+            files: Vec::with_capacity(names.len()),
+        };
+        for batch in names.chunks(BATCH) {
+            let mut runner = Command::new(&self.program)
+                .arg("hold")
+                .args(batch)
+                .current_dir(&self.directory)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .map_err(|e| format!("cannot run the runner: {e}"))?;
+            let result = hold_batch(&mut runner, batch, &mut holding, &mut inspect);
+            if result.is_err() {
+                // The tracer takes the stopped process with it.
+                let _ = runner.kill();
+            }
+            let status = runner
+                .wait()
+                .map_err(|e| format!("cannot wait for the runner: {e}"))?;
+            result?;
+            if !status.success() {
+                return Err(format!("the runner failed ({status})"));
+            }
+        }
+        Ok(holding)
+    }
 }
 
 #[cfg(test)]
@@ -329,6 +472,21 @@ mod tests {
             "a\texec=1\texit:0\tmore",
         ] {
             assert_eq!(parse_line(line), None, "{line:?}");
+        }
+    }
+
+    /// @brief The line about a held process is read, and nothing else is.
+    #[test]
+    fn held_lines_are_parsed() {
+        let held = Held { pid: 12, rip: 99 };
+        assert_eq!(parse_held("a\tpid:12\trip:99"), Some(("a", held)));
+        for line in [
+            "a\texec=1\tsig:9",
+            "a\tpid:1",
+            "a\tpid:1\trip:2\t3",
+            "a\tpid:-1\trip:2",
+        ] {
+            assert_eq!(parse_held(line), None, "{line:?}");
         }
     }
 

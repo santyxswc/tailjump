@@ -12,12 +12,12 @@
 //! each, executes each one on the running kernel and fails if the kernel
 //! contradicts the crate.
 
-mod cases;
+pub mod cases;
 mod compare;
-mod explain;
-mod limits;
-mod mutate;
-mod runner;
+pub mod explain;
+pub mod limits;
+pub mod mutate;
+pub mod runner;
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -33,11 +33,11 @@ use mutate::Rng;
 use runner::{Measurement, Mode, Runner, WorkDir};
 
 /// @brief Environment variable that must be 1 for the subcommand to run.
-const GUARD: &str = "TAILJUMP_KERNEL_DIFF";
+pub const GUARD: &str = "TAILJUMP_KERNEL_DIFF";
 /// @brief Number of mutants without `--mutants`.
 const DEFAULT_MUTANTS: u32 = 4000;
 /// @brief Seed without `--seed`.
-const DEFAULT_SEED: u64 = 20_261_224;
+pub const DEFAULT_SEED: u64 = 20_261_224;
 /// @brief Fewest distinct refusal errnos for a run to mean something.
 const MINIMUM_ERRNOS: usize = 3;
 
@@ -86,10 +86,12 @@ fn options(args: &[String]) -> Result<Options, String> {
 ///
 /// @param status Contents of `/proc/self/status`.
 ///
+/// @param command Name of the subcommand, for the message.
+///
 /// @return Nothing if the run may go on.
 ///
 /// @retval `Err` The variable is not 1, a user id is 0 or cannot be read.
-fn permitted(guard: Option<&str>, status: &str) -> Result<(), String> {
+pub fn permitted(guard: Option<&str>, status: &str, command: &str) -> Result<(), String> {
     let ids: Vec<&str> = status
         .lines()
         .find_map(|line| line.strip_prefix("Uid:"))
@@ -102,20 +104,20 @@ fn permitted(guard: Option<&str>, status: &str) -> Result<(), String> {
     if guard != Some("1") {
         return Err(format!(
             "this subcommand executes generated files on this kernel. Run it in the \
-             container: ./dev.sh sh -c '{GUARD}=1 cargo xtask kernel-diff'"
+             container: ./dev.sh sh -c '{GUARD}=1 cargo xtask {command}'"
         ));
     }
     Ok(())
 }
 
 /// @brief One generated file and what is known about it.
-struct Subject {
+pub struct Subject {
     /// @brief File name inside the case directory.
-    name: String,
+    pub name: String,
     /// @brief Contents of the file.
-    data: Vec<u8>,
+    pub data: Vec<u8>,
     /// @brief Outcome predicted by hand, for the hand-written cases.
-    expected: Option<Expected>,
+    pub expected: Option<Expected>,
 }
 
 /// @brief Builds the hand-written cases followed by the mutants.
@@ -129,7 +131,7 @@ struct Subject {
 /// @param limits Address space of the machine that runs the files.
 ///
 /// @return The files, and the number of hand-written ones at the front.
-fn subjects(
+pub fn subjects(
     directory: &str,
     mutants: u32,
     seed: u64,
@@ -288,7 +290,7 @@ impl Report {
 /// @param data Contents of the file.
 ///
 /// @return The fields that decide how the file is loaded.
-fn describe(data: &[u8]) -> String {
+pub fn describe(data: &[u8]) -> String {
     let Ok(elf) = parse(data) else {
         return "refused".into();
     };
@@ -350,7 +352,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let options = options(args)?;
     let status = fs::read_to_string("/proc/self/status")
         .map_err(|e| format!("this subcommand needs Linux: /proc/self/status: {e}"))?;
-    permitted(std::env::var(GUARD).ok().as_deref(), &status)?;
+    permitted(std::env::var(GUARD).ok().as_deref(), &status, "kernel-diff")?;
     let release = fs::read_to_string("/proc/sys/kernel/osrelease")
         .map_err(|e| format!("/proc/sys/kernel/osrelease: {e}"))?;
     let limits = limits::detect()?;
@@ -450,11 +452,11 @@ mod tests {
     #[test]
     fn guards_refuse() {
         let user = "Name:\tx\nUid:\t1000\t1000\t1000\t1000\n";
-        assert_eq!(permitted(Some("1"), user), Ok(()));
-        assert!(permitted(None, user).is_err());
-        assert!(permitted(Some("yes"), user).is_err());
-        assert!(permitted(Some("1"), "Uid:\t1000\t0\t0\t0\n").is_err());
-        assert!(permitted(Some("1"), "").is_err());
+        assert_eq!(permitted(Some("1"), user, "x"), Ok(()));
+        assert!(permitted(None, user, "x").is_err());
+        assert!(permitted(Some("yes"), user, "x").is_err());
+        assert!(permitted(Some("1"), "Uid:\t1000\t0\t0\t0\n", "x").is_err());
+        assert!(permitted(Some("1"), "", "x").is_err());
     }
 
     /// @brief A run that exercised nothing does not count as a success.

@@ -58,6 +58,11 @@ layer = "guest"
 depends-on = []
 external = []
 
+[workspace.metadata.layers.tailjump-linux]
+layer = "guest"
+depends-on = ["tailjump-core", "tailjump-elf"]
+external = []
+
 [workspace.metadata.layers.tailjump]
 layer = "host"
 depends-on = ["tailjump-elf"]
@@ -70,7 +75,7 @@ external = ["clap", "serde", "serde_json"]
 
 [workspace.metadata.layers.xtask]
 layer = "tool"
-depends-on = ["tailjump-elf"]
+depends-on = ["tailjump-core", "tailjump-elf", "tailjump-linux"]
 external = ["proc-macro2", "serde_json", "syn"]
 
 [profile.dev]

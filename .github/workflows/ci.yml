@@ -134,7 +134,7 @@ jobs:
       - name: Build the crates that interpret the sample for x86_64-unknown-none
         run: >-
           cargo build --locked --target x86_64-unknown-none
-          -p tailjump-core -p tailjump-decode-iced -p tailjump-elf
+          -p tailjump-core -p tailjump-decode-iced -p tailjump-elf -p tailjump-linux
 
   other-hosts:
     name: Type-check for Windows and macOS
@@ -178,6 +178,17 @@ jobs:
       # unprivileged user.
       - name: Run generated ELF files and compare
         run: ./dev.sh sh -c 'TAILJUMP_KERNEL_DIFF=1 cargo xtask kernel-diff' | tee -a "$GITHUB_STEP_SUMMARY"
+      # The same with tailjump-linux: every byte of the memory that the kernel
+      # makes of each file is compared with what the loader makes.
+      # Docker's system call filter does not let a program switch address
+      # randomization off, and without that the addresses of position-independent
+      # files cannot be compared exactly. This machine is thrown away after the
+      # job, so the filter is removed for this step; --exact fails the step if
+      # randomization stayed on.
+      - name: Load generated ELF files and compare the memory
+        env:
+          TAILJUMP_SECCOMP: unconfined
+        run: ./dev.sh sh -c 'TAILJUMP_KERNEL_DIFF=1 cargo xtask load-diff --exact' | tee -a "$GITHUB_STEP_SUMMARY"
 
   samples:
     name: Describe real programs, plain and packed
@@ -203,6 +214,15 @@ jobs:
         run: ./dev.sh cargo build --release --locked -p tailjump-cli
       - name: Check what info reports about each sample
         run: ./dev.sh sh samples/e2e.sh | tee -a "$GITHUB_STEP_SUMMARY"
+      # Without the system call filter, as in the job above and for the same
+      # reason.
+      - name: Load each sample and compare the memory with that of the kernel
+        env:
+          TAILJUMP_SECCOMP: unconfined
+        run: >-
+          ./dev.sh sh -c 'TAILJUMP_KERNEL_DIFF=1
+          cargo xtask load-diff --exact --mutants 0 --programs samples/out' |
+          tee -a "$GITHUB_STEP_SUMMARY"
 
   dependencies:
     name: Dependencies

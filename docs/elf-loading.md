@@ -1,6 +1,6 @@
 # How the ELF parser follows the Linux loader
 
-`tailjump-elf` accepts what the Linux kernel loads. This page maps every check of the kernel to what the crate returns.
+`tailjump-elf` accepts what the Linux kernel loads. This page maps every check of the kernel to what the crate returns, and then says how `tailjump-linux` puts the file in memory.
 
 > The behavior of the kernel was read from its source at the tags `v6.18` and `v7.3`. The tests of the crate assert what that reading predicts. A differential test checks that reading against a running kernel, as described below.
 
@@ -125,6 +125,98 @@ Details that are easy to get wrong:
 * everything about the interpreter file: missing, not ELF (`ELIBBAD`), or not loadable;
 * permissions, `noexec` mounts, resource limits, memory accounting (`vm.overcommit_memory`) and security modules;
 * collisions that depend on the layout, such as an `ET_EXEC` segment on top of the stack (`EEXIST`) or an `ET_DYN` file whose distances do not fit around the chosen base address.
+
+## How the image is mapped
+
+`tailjump-linux` does in the memory of the emulator what `load_elf_binary` does after the checks above, up to the initial stack. It goes through the `PT_LOAD`s in table order. Each one is up to two mappings: the pages with file contents, and the pages of zeros after them.
+
+| Rule | Kernel function |
+| --- | --- |
+| The contents are a private mapping of the file from the page of `p_vaddr` to the page where `p_filesz` ends. The rest of the first and of the last page is what the file has there | `elf_map` |
+| If `p_memsz` is larger than `p_filesz` and the segment is writable, everything after the contents in their last page is cleared, also what is past `p_memsz` | `elf_load`, `padzero` |
+| If the segment is not writable, clearing that page faults and the kernel ignores it, so the bytes of the file stay visible | `elf_load`, `padzero` |
+| The following pages, up to the end of `p_memsz`, are anonymous. They are readable and writable whatever `p_flags` says, and executable if the segment is | `elf_load`, `vm_brk_flags` (`mm/mmap.c`) |
+| Pages completely past the end of the file are mapped, and access raises `SIGBUS` | `filemap_fault` (`mm/filemap.c`) |
+| The contents of the first segment do not replace anything (`MAP_FIXED_NOREPLACE`) if the image has a fixed place. Those of the others replace what is there, even the stack, and so do all the zeros | `load_elf_binary` |
+| `ET_DYN`: the range of the whole image has to be free, and what lies between the segments is unmapped again | `elf_map`, `total_mapping_size` |
+| `ET_DYN` with an interpreter: the base is `ELF_ET_DYN_BASE`, rounded down to the largest `p_align` that is a power of two | `load_elf_binary`, `maximum_alignment` |
+| `ET_DYN` without one: the highest free range below `mmap_base`, rounded down in the same way if the alignment is above a page | `load_elf_binary`, `arch_get_unmapped_area_topdown` (`arch/x86/kernel/sys_x86_64.c`) |
+| `ET_DYN` without one, and no contents in the first segment: the base is 0 | `load_elf_binary` |
+| The bias is `ELF_PAGESTART(base - p_vaddr)` of the first segment | `load_elf_binary` |
+| `AT_PHDR` is where the last segment that contains `e_phoff` puts it, or the bias if none does | `load_elf_binary` |
+| The program break is the page after the highest end. For an `ET_DYN` without interpreter it is the page after `ELF_ET_DYN_BASE` | `load_elf_binary` |
+| The last `PT_GNU_STACK` says whether the stack is executable. Without one it is not | `load_elf_binary` |
+
+The addresses are those of a process without address randomization ([ADR 0012](adr/0012-addresses-without-randomization.md)). `Layout` has the numbers, for four-level and for five-level page tables.
+
+Four things are different on purpose:
+
+* A mapping that is writable or executable is readable too. The page tables of x86-64 cannot express less. The kernel keeps the flags of the file in `/proc/<pid>/maps`, for example `-w-p`. On processors with protection keys, Linux does make a mapping that is only executable unreadable for the program, and the emulator lets it be read.
+* A file larger than 2 MiB can get another address if its file system aligns mappings to huge pages, as `ext4` and a `tmpfs` mounted with `huge=` do. The layout follows the general search.
+* The memory policy of the machine and its security modules are not modeled.
+* A limit of the emulator that is exceeded is an error of its own, `LoadError::Limit`, and says nothing about Linux.
+
+### Compared with the memory of a real process
+
+`cargo xtask load-diff` executes each file under `ptrace` and stops it when its exec completes, before the first instruction. It reads `/proc/<pid>/maps`, `mem`, `auxv` and `stat`, loads the same file with the crate, and fails if anything differs:
+
+* the list of mappings: addresses, permissions and offset in the file;
+* every byte of them, whether the program can read it or not;
+* the entry point, `AT_PHDR`, the program break, the start and the end of code and data, and the permission to execute the stack;
+* whether the process is killed while it is loaded.
+
+```sh
+./dev.sh sh -c 'TAILJUMP_KERNEL_DIFF=1 cargo xtask load-diff'
+./dev.sh samples sh samples/build.sh
+./dev.sh sh -c 'TAILJUMP_KERNEL_DIFF=1 cargo xtask load-diff --programs samples/out'
+```
+
+The files are those of `kernel-diff`, others that stress the mapping (zeros in every position, shared pages, overlaps, alignments up to 64 TiB, segments out of order or empty) and mutants of both. `--programs` adds real programs. Of each real program and each file that stresses the mapping there are two more copies, with the fields of the file header that describe the section table set to zeros and to `0xff`. The image of a copy has to be that of the original, except for those 14 bytes, which are part of the file and are mapped with it. A real program with an interpreter gets the path of a small one written over its own, because the container does not have the original.
+
+Run of 2026-12-25 on the machine described above, with address randomization disabled, seed 20261224, 4000 mutants and the 519 programs of `samples/`, of which 455 are packed with UPX and 238 of those were edited afterwards. 5862 files:
+
+| Count | What |
+| ---: | --- |
+| 4165 | files loaded on both sides, no difference |
+| 941 | killed while loading, both |
+| 737 | refused by the parser and the kernel |
+| 18 | depends on the interpreter file (not compared) |
+| 1 | killed by the kernel alone, because it met the stack of that process, which the crate does not make yet |
+| 1196 | copies without section table whose image is that of the original |
+| 9595 | mappings compared |
+| 939585536 | bytes compared |
+| 1760562499915776 | bytes of zeroed mappings above 16 MiB, in which the kernel has no page |
+| 4275 | pages past the end of the file, inaccessible on both sides |
+| 407373 | pages past the end of the file, not tried |
+| 23 | areas of the kernel joined with the one before |
+| 78 | areas to which `READ` was added |
+| 0 | differences |
+
+What does not come from the file is left out by name. An area with any other name is a difference.
+
+| Areas | Left out | Reason |
+| ---: | --- | --- |
+| 4165 | `[stack]` | The kernel makes it before the file is mapped. Only its permission to execute is compared |
+| 4165 | `[vdso]` | Code of the kernel |
+| 8330 | `[vvar]`, `[vvar_vclock]` | Data of the kernel |
+| 4165 | `[vsyscall]` | A fixed page of the kernel |
+| 772 | the interpreter | Another file, which the crate does not load yet |
+
+Zeroed mappings above 16 MiB are not read. `/proc/<pid>/smaps` says that the kernel has no page for them, and the page count of the emulator says the same. In a mapping that goes past the end of the file by more than 4096 pages, only those and the last one are tried.
+
+To see that the comparison detects errors, 15 faults were put in the loader one at a time, such as clearing the last page of a read-only segment or taking the first `PT_GNU_STACK`. The hand-written files detected all of them.
+
+**Address randomization.** The numbers of `Layout` are those of a process without randomization, so the comparison is exact only if it can disable it, with `personality(ADDR_NO_RANDOMIZE)`. Docker's system call filter refuses that call. Without the filter the run is exact, and that is the run above:
+
+```sh
+TAILJUMP_SECCOMP=unconfined ./dev.sh sh -c 'TAILJUMP_KERNEL_DIFF=1 cargo xtask load-diff --exact --programs samples/out'
+```
+
+`--exact` makes the command fail if randomization stayed on. CI runs it like this, on a machine that is thrown away after the job. The container keeps the rest of its limits: no network, no capability, an unprivileged user and a read-only root.
+
+With the filter, which is the default, the kernel places every `ET_DYN` file at random. The comparison then takes one number from the process, `mmap_base` or `ELF_ET_DYN_BASE`, checks that randomization can produce it, and compares everything else exactly. The program break is checked to be on a page boundary and at most 1 GiB and a page above its place. Addresses of `ET_EXEC` files are exact in both modes. The output says which of the two happened.
+
+**What this does not show.** In the run above the temporary directory aligns large files to huge pages, so for the 183 static position-independent files of 2 MiB or more the base was still taken from the process: it was between 0 and 2 MiB less a page away from the number of `Layout`. The layout does not model that alignment. Five-level page tables have not been tried with this command, and neither has any kernel other than those of this machine and of the CI runner.
 
 ## Ignored: the program runs
 

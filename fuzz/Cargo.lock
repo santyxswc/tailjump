@@ -129,4 +129,13 @@ dependencies = [
  "tailjump-core",
  "tailjump-decode-iced",
  "tailjump-elf",
+ "tailjump-linux",
+]
+
+[[package]]
+name = "tailjump-linux"
+version = "0.1.0"
+dependencies = [
+ "tailjump-core",
+ "tailjump-elf",
 ]
