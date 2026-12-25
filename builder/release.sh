@@ -1,8 +1,9 @@
 #!/bin/sh
 # @file release.sh
 # @brief Builds what a release publishes: a static binary compiled twice and
-#        compared, its archive and its bill of materials. The release workflow
-#        runs it, and so can anybody who wants to reproduce an archive.
+#        compared, its archive, its bill of materials and the text of its
+#        notes. The release workflow runs it, and so can anybody who wants to
+#        reproduce an archive.
 # @author Santiago Caicedo
 # @date 2026-12-24
 # @since 0.1.0
@@ -27,6 +28,8 @@ usage() {
 usage: builder/release.sh <command> [arguments]
 
   version            print the version of the workspace
+  notes VERSION      print the section of VERSION in CHANGELOG.md, and fail if
+                     it is missing or empty
   check-tag TAG      fail unless TAG is the version of the workspace and its
                      commit is in origin/main
   build TARGET DIR   build and package TARGET twice, compare, check the
@@ -51,6 +54,34 @@ read_version() {
         section == "[workspace.package]" && /^version = "/ { print $2; found = 1 }
         END { exit !found }
     ' Cargo.toml || die "no version in Cargo.toml"
+}
+
+# Prints what CHANGELOG.md says about one version: the lines below its heading,
+# up to the next version or the links at the end, without the blank lines
+# around them. Subheadings alone do not count as a description.
+notes() {
+    [ -f CHANGELOG.md ] || die "CHANGELOG.md does not exist"
+    # The version is compared as text and never as a pattern.
+    WANTED="## [$1]" awk '
+        /^## / || /^\[(Unreleased|[0-9]+\.[0-9]+\.[0-9]+)\]: / {
+            inside = index($0 " ", ENVIRON["WANTED"] " ") == 1
+            next
+        }
+        !inside { next }
+        /^[[:space:]]*$/ {
+            if (body != "") blank = blank "\n"
+            next
+        }
+        {
+            body = body blank $0 "\n"
+            blank = ""
+            if ($0 !~ /^### /) found = 1
+        }
+        END {
+            if (!found) exit 1
+            printf "%s", body
+        }
+    ' CHANGELOG.md || die "CHANGELOG.md has no section for $1, or the section is empty"
 }
 
 # Checks that a tag names the version of the sources and a commit of main.
@@ -196,7 +227,8 @@ build() {
     trap 'exit 1' HUP INT TERM
     copy=$work/a-copy-in-another-directory
     mkdir "$copy" "$work/first" "$work/second" "$work/cargo"
-    cp -R .cargo Cargo.toml Cargo.lock rust-toolchain.toml crates xtask "$copy/"
+    # LICENSE is what the links named LICENSE in the crates point to.
+    cp -R .cargo Cargo.toml Cargo.lock LICENSE rust-toolchain.toml crates xtask "$copy/"
 
     echo "release: building $target, SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH"
     cargo_home=${CARGO_HOME:-$HOME/.cargo}
@@ -244,6 +276,7 @@ command=${1:-help}
 version=$(read_version)
 case $command:$# in
     version:0) echo "$version" ;;
+    notes:1) notes "$@" ;;
     check-tag:1) check_tag "$@" ;;
     build:2) build "$@" ;;
     sbom:2) sbom "$@" ;;
