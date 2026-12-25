@@ -65,6 +65,8 @@ sha256sum dist/*.tar.gz
 
 The result should be the line of that archive in `SHA256SUMS`. If only the archive differs, compare the `tailjump` binary inside: another version of `gzip` can compress the same content differently. The development image does not include the arm64 target. That archive is built with the same script on an arm64 machine, after `rustup target add aarch64-unknown-linux-musl` and with `cargo-auditable` installed.
 
+One thing outside the sources takes part in the result: the path of `cargo-auditable`. Cargo mixes the path of a program that wraps the compiler into the symbol names of the crates of the workspace, so the same sources give a slightly different binary when the tool is installed somewhere else. The script refuses to build unless it is at `/usr/local/bin/cargo-auditable`, which is where the development image and the release workflow have it. This was found by comparing the first build of the workflow with a local one.
+
 The archive also has a `licenses/` directory, with the license files of every third-party crate that takes part in the build. The script stops if a crate has none. The notices of the Rust standard library and of musl, which are linked in too, are not there yet.
 
 The binary carries the list of the crates it was compiled from, so tools such as `cargo audit bin` can check it for known vulnerabilities long after the release.
@@ -80,7 +82,7 @@ The binary carries the list of the crates it was compiled from, so tools such as
 | Builds without network | On a developer's machine, build scripts and macros of dependencies run in a container with no network and no access to the user's files | `dev.sh`, [ADR 0009](adr/0009-development-tools-in-containers-without-network.md) |
 | Signed commits | `main` only accepts signed commits, through a pull request with its checks green | Branch protection |
 | Workflow permissions | Tokens start with read access or none. Only the job that publishes can write to the repository, and it runs no code from it. Workflows are linted by actionlint and zizmor | `.github/workflows/` |
-| Reproducible build | Each target is compiled twice, from different directories and with different registry paths, and one different byte stops the release. The linker is the one of the pinned toolchain, so the machine does not take part | `builder/release.sh` |
+| Reproducible build | Each target is compiled twice, from different directories and with different registry paths, and one different byte stops the release. The linker is the one of the pinned toolchain and the tools are at fixed paths, so the machine does not take part | `builder/release.sh` |
 | Bill of materials | CycloneDX, read from the crate list inside the binary: what was compiled and not what the manifests allow. Crates that only run during the build, such as macros, are not in it | `builder/release.sh` |
 | Signed provenance | A record of the commit, the workflow and the run that produced each archive, signed with a short-lived certificate issued to the workflow. There is no signing key to steal | `.github/workflows/build-release.yml` |
 | Isolated signing | The job that compiles cannot sign. Another one, which runs no code of the project, checks the files and signs them | `.github/workflows/build-release.yml` |

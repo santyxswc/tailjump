@@ -173,8 +173,16 @@ package() {
 }
 
 # Builds one target twice, from different directories, and packages it.
+# Where cargo-auditable has to be. Cargo mixes the path of the program that
+# wraps the compiler into the names of the symbols of the workspace crates, so
+# the same sources give another binary when the tool is somewhere else.
+auditable=/usr/local/bin/cargo-auditable
+
 build() {
     target=$1
+    found=$(command -v cargo-auditable) || die "cargo-auditable is not installed"
+    [ "$found" = "$auditable" ] ||
+        die "cargo-auditable is at $found; it must be at $auditable, because its path changes the binary"
     mkdir -p -- "$2"
     out=$(CDPATH='' cd -- "$2" && pwd)
     if [ -z "${SOURCE_DATE_EPOCH:-}" ]; then

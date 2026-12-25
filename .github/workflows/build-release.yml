@@ -53,9 +53,15 @@ jobs:
         run: |
           rustup toolchain install
           rustup target add "$TARGET"
+      # cargo-auditable goes to the path it has in the development image.
+      # Cargo mixes the path of the program that wraps the compiler into the
+      # symbol names, so another path would give another binary than the one
+      # a user builds with `./dev.sh builder/release.sh build`.
       - name: Install cargo-auditable and syft
         run: |
-          builder/install-tool.sh --dest "$RUNNER_TEMP/bin" cargo-auditable syft
+          builder/install-tool.sh --dest "$RUNNER_TEMP/staging" cargo-auditable
+          sudo install -m 0755 "$RUNNER_TEMP/staging/cargo-auditable" /usr/local/bin/cargo-auditable
+          builder/install-tool.sh --dest "$RUNNER_TEMP/bin" syft
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       # Compiles from two different directories and fails if one byte differs,
       # then checks that the binary is static and that it runs.
