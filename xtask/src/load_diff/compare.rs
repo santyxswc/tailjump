@@ -153,6 +153,9 @@ pub struct Findings {
     /// @brief Numbers that randomization moved: how many, and the smallest and
     /// the largest distance from the place without it.
     pub random: BTreeMap<&'static str, (usize, u64, u64)>,
+    /// @brief Whether the file took the place of the top of the stack, and
+    /// nothing was compared.
+    pub stack_replaced: bool,
     /// @brief What differs.
     pub differences: Vec<String>,
 }
@@ -446,6 +449,30 @@ impl Comparison<'_> {
     }
 }
 
+/// @brief Tells whether a segment of the file took the place of the top of the
+/// stack.
+///
+/// The kernel makes the stack before it maps the file, and writes the
+/// arguments of the program there after it. A segment with an address of its
+/// own can replace those pages in between. The process then has the arguments
+/// inside the pages of the file, and what is left of the stack below has lost
+/// its name. The loader does not make the stack yet, so there is nothing to
+/// compare such a process with.
+///
+/// @param areas The memory map of the process.
+///
+/// @param top `start_stack`, where the kernel wrote the arguments.
+///
+/// @param program Path of the program.
+///
+/// @return `true` if that address is in a mapping of the file.
+fn replaces_stack(areas: &[Area], top: u64, program: &str) -> bool {
+    areas
+        .iter()
+        .find(|area| area.start <= top && top < area.end)
+        .is_some_and(|area| area.name == program)
+}
+
 /// @brief Compares a process that has completed its exec with the loader.
 ///
 /// @param process The process.
@@ -469,6 +496,10 @@ pub fn compare(
     policy: &Policy,
 ) -> Result<Findings, String> {
     let mut findings = Findings::default();
+    if replaces_stack(&process.areas, process.recorded.start_stack, program) {
+        findings.stack_replaced = true;
+        return Ok(findings);
+    }
     let failed = |mut findings: Findings, text: String| {
         findings.differ(text);
         Ok(findings)
@@ -649,6 +680,28 @@ ffffffffff600000-ffffffffff601000 --xp 00000000 00:00 0 [vsyscall]
             ["interpreter", "stack", "vdso", "vsyscall", "vvar"]
         );
         assert_eq!(findings.differences.len(), 0);
+    }
+
+    /// @brief A file is in the place of the stack only if the address of the
+    /// arguments is in one of its mappings.
+    #[test]
+    fn a_replaced_stack_is_recognized() {
+        let areas = parse_maps(MAPS).unwrap();
+        assert!(!replaces_stack(&areas, 0x7fff_ffff_ee30, "/tmp/d/prog"));
+        assert!(!replaces_stack(&areas, 0x1000, "/tmp/d/prog"));
+        // What CI saw on a machine with five-level page tables: a segment at
+        // the last page below the map window, and the rest of the stack
+        // without its name.
+        let replaced = "\
+400000-402000 r-xp 00000000 00:2a 1 /tmp/d/prog
+7ffffffde000-7fffffffe000 rw-p 00000000 00:00 0 
+7fffffffe000-7ffffffff000 rwxp 00002000 00:2a 1 /tmp/d/prog
+7ffffffff000-800000001000 rwxp 00000000 00:00 0 
+";
+        let areas = parse_maps(replaced).unwrap();
+        assert!(replaces_stack(&areas, 0x7fff_ffff_ee30, "/tmp/d/prog"));
+        assert!(!replaces_stack(&areas, 0x7fff_ffff_ee30, "/tmp/d/other"));
+        assert!(!replaces_stack(&areas, 0x7fff_fffd_f000, "/tmp/d/prog"));
     }
 
     /// @brief An area that nobody expects is a difference, not an exclusion.

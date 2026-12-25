@@ -215,6 +215,9 @@ struct Report {
     killed: usize,
     /// @brief Files with an interpreter that did not complete the exec.
     interpreter: usize,
+    /// @brief Files with a segment in the place of the top of the stack, by
+    /// name.
+    stack_replaced: Vec<String>,
     /// @brief Files that the kernel kills for a reason that can be named, by
     /// that name.
     explained: Vec<(String, Explanation)>,
@@ -255,6 +258,10 @@ impl Report {
         machine: &Machine,
     ) {
         if let Some(findings) = findings {
+            if findings.stack_replaced {
+                self.stack_replaced.push(subject.name.clone());
+                return;
+            }
             self.findings.add(&findings);
             if findings.differences.is_empty() {
                 self.loaded += 1;
@@ -319,6 +326,10 @@ impl Report {
                 self.interpreter as u64,
                 "files that depend on the interpreter file (not compared)".into(),
             ),
+            (
+                self.stack_replaced.len() as u64,
+                "files with a segment over the top of the stack (not compared)".into(),
+            ),
         ];
         for wanted in Explanation::ALL {
             let count = self
@@ -382,6 +393,9 @@ impl Report {
         }
         for (name, why) in &self.explained {
             println!("killed by the kernel ({}): {name}", why.name());
+        }
+        for name in &self.stack_replaced {
+            println!("a segment over the top of the stack: {name}");
         }
     }
 
