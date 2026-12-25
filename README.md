@@ -90,6 +90,10 @@ tailjump is an emulator with declared limits, not a malware sandbox. That a samp
 
 Analyze only binaries you are authorised to analyze, and handle real malware only in an isolated virtual machine without network access. The output of unpacking malware is malware. Reverse engineering software can breach its licence, and accessing systems without permission is a crime in most places; in Colombia, Ley 1273 de 2009.
 
+## Feedback and contributing
+
+Questions, bug reports and feature requests go to the [issue tracker](https://github.com/santyxswc/tailjump/issues). [`CONTRIBUTING.md`](CONTRIBUTING.md) explains [what a bug report needs](CONTRIBUTING.md#reporting-bugs) and how to send a change. Never report a security problem in a public issue: use the private form described in [`SECURITY.md`](SECURITY.md). Changes between versions are in [`CHANGELOG.md`](CHANGELOG.md).
+
 ## License
 
 [Apache-2.0](LICENSE).

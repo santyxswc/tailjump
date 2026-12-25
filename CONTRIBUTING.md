@@ -2,6 +2,18 @@
 
 The project is at an early stage. This file grows with it: how to build and test is added together with the code it describes.
 
+## Reporting bugs
+
+Open an issue in the [issue tracker](https://github.com/santyxswc/tailjump/issues). Questions and feature requests go there too. For a bug, include:
+
+- the output of `tailjump --version`, or the commit you built;
+- the exact command line and the output;
+- the smallest input that reproduces the problem. If it is a live malware sample, give its SHA-256 and never the file.
+
+A security problem is not reported in an issue. [`SECURITY.md`](SECURITY.md#scope) says what counts as one and how to report it privately.
+
+This is a personal project maintained on a best-effort basis. Expect an answer within about a week.
+
 ## Development environment
 
 Nothing is installed on your machine except Docker. The compiler and every tool run in containers built from pinned images, without network access. The reasons are in [ADR 0009](docs/adr/0009-development-tools-in-containers-without-network.md).
@@ -20,12 +32,29 @@ Tool versions and their checksums live in `builder/tools.lock`. CI installs from
 
 Each checkout, including a git worktree, builds into its own volume, so two of them never share compiled output.
 
-## Documenting code
+## Coding standard
+
+Rust code is formatted with `rustfmt` and passes Clippy with the pedantic lints of the workspace, whose few exceptions are listed with their reasons in `Cargo.toml`. CI treats every warning as an error.
+
+```sh
+./dev.sh cargo fmt --all --check
+./dev.sh cargo clippy --workspace --all-targets --locked -- -D warnings
+```
+
+### Documenting code
 
 Every code file starts with a header that has `@file`, `@brief`, `@author`, `@date` (creation), `@since` and `@copyright`, in that order, in the comment syntax of its language. Code means Rust, C, assembly, shell, Python, Dockerfiles and the GitHub workflows. Markdown files do not carry the header, and neither do configuration and data files; they keep plain comments. In Rust, items are also documented with tags. The convention is described in [ADR 0007](docs/adr/0007-documentation-tags-inside-rustdoc.md), and CI enforces it:
 
 ```sh
 ./dev.sh cargo xtask doc-style
+```
+
+## Tests
+
+A change that adds or changes behaviour MUST come with automated tests for it. A bug fix MUST come with a regression test: one that fails without the fix. CI runs the tests on every pull request and fails when line coverage of the shipped crates is below 95%.
+
+```sh
+./dev.sh cargo test --workspace --locked
 ```
 
 ## Dependencies
@@ -73,7 +102,7 @@ To turn a reproducer into a regression test:
 
 ## Samples
 
-Every sample in this repository is a program written for it, kept as source and built in CI. No compiled binary is committed, and no real malware is ever added, attached to an issue or linked from one. To report a problem found with a live sample, give its SHA-256.
+Every sample in this repository is a program written for it, kept as source and built in CI. No compiled binary is committed, and no real malware is ever added, attached to an issue or linked from one.
 
 Analyze real malware **only in an isolated virtual machine without network access**. tailjump does not run the sample, but it is not a sandbox, and the output of unpacking malware is malware.
 
@@ -92,7 +121,6 @@ To build them and check what `tailjump info` reports about each one:
 - Use [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `ci:`, ...), with the part of the project as scope when there is one, as in `feat(elf): ...`.
 - Sign your commits.
 - Open pull requests against `main`. CI must be green before merging.
-- Keep a pull request focused on one change and include tests for it.
+- Keep a pull request focused on one change, with its [tests](#tests).
+- A change that a user would notice gets an entry under `Unreleased` in [`CHANGELOG.md`](CHANGELOG.md). A release takes its notes from there: before the tag, the entries move under a heading for the version, or the release workflow fails.
 - A design decision that changes gets a new [decision record](docs/adr/README.md) that supersedes the old one.
-
-Report security problems privately as described in `SECURITY.md`.
