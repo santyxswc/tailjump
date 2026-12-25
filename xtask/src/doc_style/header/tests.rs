@@ -47,6 +47,13 @@ fn the_kind_of_a_file() {
         ("Makefile", Some(Syntax::Hash)),
         ("b.asm", Some(Syntax::Semicolon)),
         ("b.s", Some(Syntax::Semicolon)),
+        ("b.S", Some(Syntax::C)),
+        (".github/workflows/ci.yml", Some(Syntax::Hash)),
+        (".github/workflows/ci.yaml", Some(Syntax::Hash)),
+        (".github/dependabot.yml", None),
+        (".github/actionlint.yaml", None),
+        ("a/.github/workflows.yml", None),
+        ("deny.toml", None),
         ("README.md", None),
         ("Cargo.lock", None),
         ("LICENSE", None),
@@ -72,6 +79,82 @@ fn correct_headers() {
     let mut tags = TAGS.to_vec();
     tags.insert(2, "@details\n *   More, on\n *   two lines.");
     assert_eq!(problems(&block(&tags), Syntax::Rust), none);
+}
+
+#[test]
+fn every_language_that_is_not_rust() {
+    for (path, before, open, marker, close, after) in [
+        ("a/run.sh", "#!/bin/sh\n", "", "# ", "", "set -eu\n"),
+        (
+            "a/tool.py",
+            "#!/usr/bin/env python3\n",
+            "",
+            "# ",
+            "",
+            "import os\n",
+        ),
+        ("a/dev.Dockerfile", "", "", "# ", "", "\nFROM scratch\n"),
+        (
+            ".github/workflows/ci.yml",
+            "",
+            "",
+            "# ",
+            "",
+            "\n# More.\nname: CI\n",
+        ),
+        ("a/hello.asm", "", "", "; ", "", "\nbits 64\n"),
+        (
+            "a/hello.c",
+            "",
+            "/*\n",
+            " * ",
+            " */\n",
+            "#include <stdio.h>\n",
+        ),
+        ("a/hello.h", "", "/*\n", " * ", " */\n", "#pragma once\n"),
+        ("a/start.S", "", "/*\n", " * ", " */\n", ".globl _start\n"),
+    ] {
+        let name = path.rsplit('/').next().unwrap();
+        let file = format!("@file {name}");
+        let mut tags = TAGS.to_vec();
+        tags[0] = &file;
+        let write = |tags: &[&str]| {
+            let lines: String = tags.iter().flat_map(|tag| [marker, tag, "\n"]).collect();
+            format!("{open}{lines}{close}")
+        };
+        let found = |text: &str| -> Vec<String> {
+            check(path, text, syntax(path, text.as_bytes()).unwrap())
+                .into_iter()
+                .map(|problem| problem.message)
+                .collect()
+        };
+        let header = write(&tags);
+        let none: [&str; 0] = [];
+        assert_eq!(found(&format!("{before}{header}{after}")), none, "{path}");
+        assert_eq!(
+            found(&format!("{before}{after}{header}")),
+            ["does not start with a header comment"],
+            "{path}"
+        );
+        assert_eq!(
+            found(&format!("{before}{}{after}", write(&tags[1..]))),
+            ["the header has no `@file`"],
+            "{path}"
+        );
+        tags[0] = "@file other";
+        assert_eq!(
+            found(&format!("{before}{}{after}", write(&tags))),
+            [format!("`@file` is `other` and the file is `{name}`")],
+            "{path}"
+        );
+        tags[0] = &file;
+        tags.insert(5, "@version 1.0.0");
+        assert_eq!(
+            found(&format!("{before}{}{after}", write(&tags))),
+            ["`@version` does not belong in a header"],
+            "{path}"
+        );
+    }
 }
 
 #[test]

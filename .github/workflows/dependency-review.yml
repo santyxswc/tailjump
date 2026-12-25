@@ -1,4 +1,11 @@
-# Refuses a pull request that adds a dependency with a known vulnerability.
+# @file dependency-review.yml
+# @brief Refuses a pull request that adds a dependency with a known
+#        vulnerability.
+# @author Santiago Caicedo
+# @date 2026-12-24
+# @since 0.1.0
+# @copyright Apache-2.0
+
 # Licenses are checked by cargo-deny, which reads them from the crates themselves.
 name: Dependency review
 

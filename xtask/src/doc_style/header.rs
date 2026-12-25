@@ -35,6 +35,10 @@ const TAGS: [(&str, bool); 7] = [
     ("copyright", true),
 ];
 
+/// @brief Directory whose YAML files are programs that GitHub runs, not
+/// configuration.
+const WORKFLOWS: &str = ".github/workflows/";
+
 /// @brief Extensions of documentation, configuration and data.
 const NOT_CODE: [&str; 8] = ["md", "toml", "yml", "yaml", "json", "lock", "txt", "csv"];
 
@@ -53,9 +57,11 @@ pub fn syntax(path: &str, bytes: &[u8]) -> Option<Syntax> {
     let extension = name.rsplit_once('.').map_or("", |(_, extension)| extension);
     match extension {
         "rs" => Some(Syntax::Rust),
-        "c" | "h" => Some(Syntax::C),
+        // Assembly with the capital letter goes through the C preprocessor.
+        "c" | "h" | "S" => Some(Syntax::C),
         "sh" | "py" | "mk" | "Dockerfile" => Some(Syntax::Hash),
         "asm" | "s" => Some(Syntax::Semicolon),
+        "yml" | "yaml" if path.starts_with(WORKFLOWS) => Some(Syntax::Hash),
         _ if NOT_CODE.contains(&extension) => None,
         _ => bytes.starts_with(b"#!").then_some(Syntax::Hash),
     }

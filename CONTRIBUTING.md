@@ -20,6 +20,14 @@ Tool versions and their checksums live in `builder/tools.lock`. CI installs from
 
 Each checkout, including a git worktree, builds into its own volume, so two of them never share compiled output.
 
+## Documenting code
+
+Every code file starts with a header that has `@file`, `@brief`, `@author`, `@date` (creation), `@since` and `@copyright`, in that order, in the comment syntax of its language. Code means Rust, C, assembly, shell, Python, Dockerfiles and the GitHub workflows. Markdown files do not carry the header, and neither do configuration and data files; they keep plain comments. In Rust, items are also documented with tags. The convention is described in [ADR 0007](docs/adr/0007-documentation-tags-inside-rustdoc.md), and CI enforces it:
+
+```sh
+./dev.sh cargo xtask doc-style
+```
+
 ## Dependencies
 
 A third-party crate is admitted, not just added. CI refuses a change unless:

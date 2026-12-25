@@ -1,4 +1,11 @@
-# Scores the repository against the OpenSSF Scorecard checks and publishes the result.
+# @file scorecard.yml
+# @brief Scores the repository against the OpenSSF Scorecard checks and
+#        publishes the result.
+# @author Santiago Caicedo
+# @date 2026-12-24
+# @since 0.1.0
+# @copyright Apache-2.0
+
 name: Scorecard
 
 on:

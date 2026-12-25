@@ -1,5 +1,11 @@
-# Builds the binaries of a release, and is the only workflow that does. Its
-# path is the signer identity that users check with `gh attestation verify`:
+# @file build-release.yml
+# @brief Builds the binaries of a release, and is the only workflow that does.
+# @author Santiago Caicedo
+# @date 2026-12-24
+# @since 0.1.0
+# @copyright Apache-2.0
+
+# Its path is the signer identity that users check with `gh attestation verify`:
 # moving or renaming this file breaks the commands in docs/supply-chain.md.
 name: Build release
 

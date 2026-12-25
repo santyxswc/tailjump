@@ -1,4 +1,11 @@
-# Fuzzes the parsers of hostile input: briefly on every change to them, longer once a week.
+# @file fuzz.yml
+# @brief Fuzzes the parsers of hostile input: briefly on every change to them,
+#        longer once a week.
+# @author Santiago Caicedo
+# @date 2026-12-24
+# @since 0.1.0
+# @copyright Apache-2.0
+
 name: Fuzz
 
 on:
