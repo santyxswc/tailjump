@@ -1,0 +1,52 @@
+# Fuzz targets of the parsers that read hostile input. A workspace of its own,
+# because it needs the nightly toolchain and links libFuzzer.
+[package]
+name = "tailjump-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+tailjump-elf = { path = "../crates/tailjump-elf" }
+
+[[bin]]
+name = "parse"
+path = "fuzz_targets/parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "headers"
+path = "fuzz_targets/headers.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "truncate"
+path = "fuzz_targets/truncate.rs"
+test = false
+doc = false
+bench = false
+
+[profile.release]
+debug = "line-tables-only"
+
+[lints.rust]
+missing_docs = "deny"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# The documentation convention writes `@param name` without backticks.
+doc_markdown = "allow"
+# Panicking is how a fuzz target reports, and an `# Panics` heading is not one
+# of the tags.
+missing_panics_doc = "allow"
+
+[workspace]
