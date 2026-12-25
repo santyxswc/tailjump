@@ -50,6 +50,8 @@ usage: ./dev.sh <command> [arguments]
   help                   show this text
 
 TAILJUMP_CPUS (default 4) and TAILJUMP_MEMORY (default 6g) limit each container.
+TAILJUMP_SECCOMP=unconfined removes the system call filter of the container,
+which only load-diff --exact needs.
 USAGE
 }
 
@@ -93,9 +95,19 @@ sandbox() {
     if [ -e "$root/.git" ]; then
         git_dir="$root/.git:/work/.git:ro"
     fi
+    # Docker's system call filter refuses personality(2) with the flag that
+    # switches address randomization off, which the comparison of the loader
+    # with the kernel needs to compare addresses exactly. CI removes the filter
+    # for that step, on a machine that is thrown away. It stays on otherwise.
+    seccomp=
+    case ${TAILJUMP_SECCOMP:-} in
+        '') ;;
+        unconfined) seccomp=--security-opt=seccomp=unconfined ;;
+        *) die "TAILJUMP_SECCOMP can only be unconfined" ;;
+    esac
     docker run --rm --init --interactive ${tty:+"$tty"} --pull=never \
         --user "$(id -u):$(id -g)" --read-only --cap-drop=ALL \
-        --security-opt=no-new-privileges --pids-limit 4096 \
+        --security-opt=no-new-privileges ${seccomp:+"$seccomp"} --pids-limit 4096 \
         --tmpfs /tmp:rw,exec,nosuid,nodev,size=1g,mode=1777 \
         --cpus "${TAILJUMP_CPUS:-4}" --memory "${TAILJUMP_MEMORY:-6g}" \
         --volume "$root:/work" ${git_dir:+--volume "$git_dir"} --workdir /work \

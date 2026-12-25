@@ -1,0 +1,19 @@
+[package]
+name = "tailjump-linux"
+description = "What the Linux kernel does for a process, in an x86-64 user-mode emulator for malware analysis: loading an ELF file"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme = "README.md"
+keywords = ["emulator", "elf", "linux", "malware", "no-std"]
+categories = ["no-std", "emulators"]
+
+[dependencies]
+tailjump-core = { workspace = true }
+tailjump-elf = { workspace = true }
+
+[lints]
+workspace = true

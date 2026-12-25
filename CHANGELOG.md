@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `tailjump-core`, a `no_std` crate with the memory of the emulated program: mappings with permissions over shared objects, copy on write, snapshots that cost tables and not memory, and limits that a hostile program cannot exceed. Nothing uses it yet.
 - In `tailjump-core`, the instructions the emulator will execute: the 42 mnemonics that the UPX stubs and the assembly samples were measured to use, with their operands, and the trait of a decoder.
 - `tailjump-decode-iced`, a `no_std` crate that decodes with iced-x86 into those instructions. It gives the text of every instruction it can decode and says which ones the emulator does not support.
+- `tailjump-linux`, a `no_std` crate that maps an ELF file into that memory as the Linux kernel does, without its interpreter and its stack. The memory is compared byte by byte with that of a real process.
 
 ## [0.1.0] - 2026-12-25
 

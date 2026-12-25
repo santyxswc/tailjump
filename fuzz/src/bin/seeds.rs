@@ -201,6 +201,25 @@ fn seeds() -> Vec<(&'static str, Vec<u8>)> {
             "only-zeroes",
             program().with(load(0, BASE + PAGE, 0, PAGE)).bytes(),
         ),
+        ("overlapping-segments", {
+            let mut image = zero_filled();
+            image.segments[1].p_vaddr = BASE;
+            image.bytes()
+        }),
+        ("descending-segments-pie", {
+            let mut image = zero_filled().into_dynamic();
+            image.segments.swap(0, 1);
+            image.bytes()
+        }),
+        ("only-zeroes-first-pie", {
+            let mut image = program().into_dynamic();
+            image.segments.insert(0, load(0, 0, 0, 0));
+            image.segments[1].p_vaddr = BASE;
+            image.header.e_phnum = 2;
+            image.segments[1].p_filesz = 176;
+            image.segments[1].p_memsz = 176;
+            image.bytes()
+        }),
         ("largest-table", table_of(1170).bytes()),
         ("table-too-large", table_of(1171).bytes()),
         ("short-file", short.to_bytes()[..58].to_vec()),

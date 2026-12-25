@@ -197,6 +197,14 @@ name = "tailjump-elf"
 version = "0.1.0"
 
 [[package]]
+name = "tailjump-linux"
+version = "0.1.0"
+dependencies = [
+ "tailjump-core",
+ "tailjump-elf",
+]
+
+[[package]]
 name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -209,7 +217,9 @@ dependencies = [
  "proc-macro2",
  "serde_json",
  "syn",
+ "tailjump-core",
  "tailjump-elf",
+ "tailjump-linux",
 ]
 
 [[package]]

@@ -12,6 +12,7 @@
 mod doc_style;
 mod kernel_diff;
 mod layers;
+mod load_diff;
 mod workspace;
 
 use std::process::ExitCode;
@@ -24,7 +25,10 @@ const USAGE: &str = "usage: cargo xtask <subcommand> [arguments]
   doc-style
       check the file headers and the documentation tags
   kernel-diff [--mutants N] [--seed S] [--keep DIR]
-      compare the verdicts of tailjump-elf with the running kernel";
+      compare the verdicts of tailjump-elf with the running kernel
+  load-diff [--mutants N] [--seed S] [--programs DIR] [--keep DIR] [--exact]
+      compare the memory that tailjump-linux makes with that of the running
+      kernel; --exact fails if address randomization could not be disabled";
 
 /// @brief A subcommand: takes the arguments after its name.
 type Subcommand = fn(&[String]) -> Result<(), String>;
@@ -39,6 +43,7 @@ fn subcommand(name: &str) -> Option<Subcommand> {
         "layers" => Some(layers::run),
         "doc-style" => Some(doc_style::run),
         "kernel-diff" => Some(kernel_diff::run),
+        "load-diff" => Some(load_diff::run),
         _ => None,
     }
 }
