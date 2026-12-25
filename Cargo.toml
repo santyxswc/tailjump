@@ -4,7 +4,7 @@ members = ["crates/*", "xtask"]
 exclude = ["fuzz"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.100"
 license = "Apache-2.0"
@@ -12,11 +12,11 @@ repository = "https://github.com/santyxswc/tailjump"
 authors = ["Santiago Caicedo"]
 
 [workspace.dependencies]
-tailjump = { path = "crates/tailjump", version = "0.1.0" }
-tailjump-core = { path = "crates/tailjump-core", version = "0.1.0" }
-tailjump-decode-iced = { path = "crates/tailjump-decode-iced", version = "0.1.0" }
-tailjump-elf = { path = "crates/tailjump-elf", version = "0.1.0" }
-tailjump-linux = { path = "crates/tailjump-linux", version = "0.1.0" }
+tailjump = { path = "crates/tailjump", version = "0.2.0" }
+tailjump-core = { path = "crates/tailjump-core", version = "0.2.0" }
+tailjump-decode-iced = { path = "crates/tailjump-decode-iced", version = "0.2.0" }
+tailjump-elf = { path = "crates/tailjump-elf", version = "0.2.0" }
+tailjump-linux = { path = "crates/tailjump-linux", version = "0.2.0" }
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
 iced-x86 = { version = "1.22", default-features = false, features = ["no_std", "decoder", "intel"] }
 serde = { version = "1", default-features = false, features = ["std", "derive"] }
