@@ -1,0 +1,13 @@
+# Crates of tailjump that are planned and not written yet. builder/publish.sh
+# publishes an empty version 0.0.0 of each one, so that the name is still free
+# when its first version is ready and so that the registry already knows which
+# workflow may publish it. A line is removed when the crate joins the workspace.
+#
+# name|first tailjump version with code|what the crate is
+tailjump-core|0.2|the processor state, the memory, the instruction representation and the execution loop of the emulator.
+tailjump-decode-iced|0.2|the decoder that translates iced-x86 into the instruction representation of tailjump.
+tailjump-linux|0.2|what the Linux kernel does for a process: loading an ELF file, the initial stack, system calls and a virtual file system.
+tailjump-unpack|0.4|the unpacking engine: tracking of written code, layers, candidates for the original entry point and the dump.
+tailjump-unpack-elf|0.4|the ELF side of the unpacker: evidence for the original entry point and the rebuilt file.
+tailjump-trace|0.5|execution events, traces in JSON Lines and coverage in the drcov format.
+tailjump-sandbox|0.7|confinement of the tailjump process itself with Landlock and seccomp.
