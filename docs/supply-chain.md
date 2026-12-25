@@ -83,6 +83,7 @@ The binary carries the list of the crates it was compiled from, so tools such as
 | Signed commits | `main` only accepts signed commits, through a pull request with its checks green | Branch protection |
 | Workflow permissions | Tokens start with read access or none. Only the job that publishes can write to the repository, and it runs no code from it. Workflows are linted by actionlint and zizmor | `.github/workflows/` |
 | Reproducible build | Each target is compiled twice, from different directories and with different registry paths, and one different byte stops the release. The linker is the one of the pinned toolchain and the tools are at fixed paths, so the machine does not take part | `builder/release.sh` |
+| Publication on crates.io | A workflow started by hand and approved in a protected environment. The crates are packaged and built in a job without credentials, the job that publishes compiles nothing and checks that its packages are the ones that were built, and a last job compares the checksums that the registry serves with them. The first publication of a name needs a token; after it the registry is told to accept only the identity of that workflow, and the token is revoked | `.github/workflows/publish-crates.yml`, `builder/publish.sh` |
 | Bill of materials | CycloneDX, read from the crate list inside the binary: what was compiled and not what the manifests allow. Crates that only run during the build, such as macros, are not in it | `builder/release.sh` |
 | Signed provenance | A record of the commit, the workflow and the run that produced each archive, signed with a short-lived certificate issued to the workflow. There is no signing key to steal | `.github/workflows/build-release.yml` |
 | Isolated signing | The job that compiles cannot sign. Another one, which runs no code of the project, checks the files and signs them | `.github/workflows/build-release.yml` |
@@ -147,7 +148,7 @@ The [published result](https://scorecard.dev/viewer/?uri=github.com/santyxswc/ta
 - **Most dependencies are unaudited.** See the numbers above.
 - **The fuzz targets are outside part of the admission rules.** They are a workspace of their own, `fuzz/`. Its lock file is checked for advisories, licenses and sources, but `cargo vet` does not read it, and the ban on C code does not apply there, because libFuzzer is C++. Nothing in it reaches a release.
 - **Outgoing connections of the CI are recorded and not blocked.** harden-runner is in audit mode: it would show a strange connection afterwards.
-- **There is no publication on crates.io yet.** The archives on the GitHub releases page are the only published form.
+- **Nothing is on crates.io yet.** The workflow that publishes there exists and has not run. Until it does, the archives on the GitHub releases page are the only published form.
 - **GitHub is trusted.** It hosts the source, runs the build and signs the result. The reproducible build is the only check that does not depend on it.
 - **Two builds on one machine share its flaws.** They find differences caused by paths and by chance, and not a compiler that is itself compromised.
 - **One person can change anything.** No second person has to approve a change to the code or to this pipeline.
