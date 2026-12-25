@@ -123,7 +123,7 @@ Practices of [SP 800-218](https://csrc.nist.gov/pubs/sp/800/218/final) version 1
 | PS.3 Archive and protect each release | Bill of materials and provenance kept with each release |
 | PW.4 Reuse well-secured software | Admission rules, audits, waiting period |
 | PW.6 Configure the build to improve security | `unsafe` forbidden, overflow checks in release builds, position-independent static binary |
-| PW.7 and PW.8 Review and test the code | CodeQL, clippy, tests with a coverage threshold |
+| PW.7 and PW.8 Review and test the code | CodeQL, clippy, tests with a coverage threshold, fuzzing, and a comparison of the parser with the running kernel |
 | RV.1 Identify vulnerabilities on an ongoing basis | Weekly check of advisories, [private reports](../SECURITY.md) |
 
 ### OpenSSF Scorecard
@@ -134,6 +134,8 @@ The [published result](https://scorecard.dev/viewer/?uri=github.com/santyxswc/ta
 | --- | --- |
 | Binary-Artifacts, Dangerous-Workflow, Dependency-Update-Tool, License, Pinned-Dependencies, SAST, Security-Policy, Token-Permissions, Vulnerabilities, CI-Tests | Covered by the controls above or by the CI |
 | SBOM, Signed-Releases | Covered by the files of each release. Scorecard looks for signature files and does not verify them |
+| Fuzzing | The parser is fuzzed in CI with cargo-fuzz (`fuzz/`) |
+| Branch-Protection | `main` is protected. Scorecard cannot read every setting with the token of a workflow, so its score can be lower than the settings deserve |
 | Code-Review, Contributors | Low, and accurate: one person maintains the project, and nobody else approves the changes |
 | Maintained | Low until the repository is 90 days old |
 | CII-Best-Practices, Packaging | Not addressed: there is no badge and no package in a registry |
@@ -141,7 +143,7 @@ The [published result](https://scorecard.dev/viewer/?uri=github.com/santyxswc/ta
 ## What is not covered
 
 - **Most dependencies are unaudited.** See the numbers above.
-- **The fuzzing projects are outside the admission rules.** They are separate workspaces with their own lock files, which `cargo deny` and `cargo vet` do not read. Nothing in them reaches a release.
+- **The fuzz targets are outside part of the admission rules.** They are a workspace of their own, `fuzz/`. Its lock file is checked for advisories, licenses and sources, but `cargo vet` does not read it, and the ban on C code does not apply there, because libFuzzer is C++. Nothing in it reaches a release.
 - **Outgoing connections of the CI are recorded and not blocked.** harden-runner is in audit mode: it would show a strange connection afterwards.
 - **There is no publication on crates.io yet.** The archives on the GitHub releases page are the only published form.
 - **GitHub is trusted.** It hosts the source, runs the build and signs the result. The reproducible build is the only check that does not depend on it.

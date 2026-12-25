@@ -6,7 +6,7 @@ An x86-64 user-mode emulator and a generic ELF unpacker, written in Rust. A pack
 
 The name is the reverse-engineering term for the last jump of a packer's stub: the one that hands control to the program it was hiding.
 
-> **Status: early.** Nothing is released yet. Two pieces exist: [`tailjump-elf`](crates/tailjump-elf), a parser that accepts what the Linux kernel loads ([how it follows the loader](docs/elf-loading.md)), and the [`tailjump info`](crates/tailjump-cli) command, which describes an ELF file without executing it. The decisions the project starts from are recorded in [`docs/adr`](docs/adr/README.md) and the threats it has to withstand in [`docs/threat-model.md`](docs/threat-model.md). The first release, v0.1, will only inspect ELF files.
+> **Status: early.** Version 0.1 is the first release, and it only inspects ELF files. Two pieces exist: [`tailjump-elf`](crates/tailjump-elf), a parser that accepts what the Linux kernel loads ([how it follows the loader](docs/elf-loading.md)), and the [`tailjump info`](crates/tailjump-cli) command, which describes an ELF file without executing it. The decisions the project starts from are recorded in [`docs/adr`](docs/adr/README.md) and the threats it has to withstand in [`docs/threat-model.md`](docs/threat-model.md). Nothing is emulated or unpacked yet.
 
 ## Try it
 
