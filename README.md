@@ -25,14 +25,15 @@ type         ET_EXEC
 entry        0x407660
 headers      5 program, 0 section
 verdict      runs: the kernel would load the file and start it; whether the program works is not known
+packing      packed: there is compressed data next to code, and a place in memory to unpack it
+packer       UPX 5.31, by marks that anybody can forge or erase
 
-indicators (evidence of packing, not proof)
-  no_section_table       the file declares no sections, as packed files usually do
-  upx_magic              the bytes UPX! are in the file, first at offset 0x1b0
-  entry_in_last_segment  the entry point 0x407660 is in segment 1, the loadable one with the highest address, where packers put their code
+signs of packing (what the answer is based on)
+  compressed_code  2816 of the 9008 bytes in executable segments look compressed or encrypted, in one run that starts at offset 0x1800
+  reserved_memory  segment 0 has 0x47f0 bytes of memory without contents, and no bytes of the file that are only its own, as the place where a program is unpacked
 ```
 
-That is part of the output. `info` shows the headers, what the Linux kernel would do with the file, the malformed fields the kernel ignores, and evidence of packing. It never executes the file, and it escapes every byte of the file before printing it. `--format json` writes the same report for programs. The exit codes are in the [README of the command](crates/tailjump-cli/README.md).
+That is part of the output. `info` shows the headers, what the Linux kernel would do with the file, the malformed fields the kernel ignores, and whether the file looks packed. That last answer is a heuristic, and [its limits are written down](docs/triage.md). It never executes the file, and it escapes every byte of the file before printing it. `--format json` writes the same report for programs. The exit codes are in the [README of the command](crates/tailjump-cli/README.md).
 
 ## Install and verify
 

@@ -11,6 +11,8 @@
 
 use std::process::Stdio;
 
+use tailjump_elf::Segment;
+
 use crate::support::{info, json, program, stdout, tailjump, write};
 
 #[test]
@@ -36,6 +38,7 @@ entry        0x400100
 headers      2 program, 0 section
 interpreter  /lib/ld.so
 verdict      runs: the kernel would load the file and start it; whether the program works is not known
+packing      not packed: there is neither compressed data next to code nor a place to unpack it; a packer that avoids both is not detected
 
 segments
   #  kind       flags  offset   address   file  memory   align  entropy
@@ -44,6 +47,9 @@ segments
 
 anomalies (malformed or unusual, ignored by the kernel)
   no_section_table  there is no section table (e_shnum is 0, e_shoff is 0x0)
+
+signs of packing (what the answer is based on)
+  none
 
 indicators (evidence of packing, not proof)
   no_section_table  the file declares no sections, as packed files usually do
@@ -56,6 +62,98 @@ indicators (evidence of packing, not proof)
         .and_then(|line| line.split_whitespace().last())
         .expect("the segment is listed");
     assert_eq!(rest, expected.replace("ENTROPY", entropy));
+}
+
+/// @brief Appends a segment of memory without contents and compressed data to
+/// the program, as UPX does, with a hostile version.
+///
+/// @param mark Text to add at the end of the code.
+///
+/// @return The bytes of the file.
+fn packed(mark: &[u8]) -> Vec<u8> {
+    let mut file = program(Some(b"/\0"));
+    // The second program header becomes a PT_LOAD of a page without contents.
+    let reserved = Segment {
+        p_type: 1,
+        p_flags: 6,
+        p_vaddr: 0x40_1000,
+        p_memsz: 0x1000,
+        p_align: 4096,
+        ..Segment::default()
+    };
+    file[64 + 56..64 + 112].copy_from_slice(&reserved.to_bytes());
+    file.truncate(0x200);
+    let mut state = 1_u32;
+    file.extend(
+        std::iter::repeat_with(|| {
+            state = state.wrapping_mul(0x915f_77f5).wrapping_add(1);
+            state.to_be_bytes()[0]
+        })
+        .take(0x800),
+    );
+    file.extend(mark);
+    let size = file.len() as u64;
+    // p_filesz and p_memsz of the first segment.
+    file[64 + 32..64 + 40].copy_from_slice(&size.to_le_bytes());
+    file[64 + 40..64 + 48].copy_from_slice(&size.to_le_bytes());
+    file
+}
+
+#[test]
+fn a_packed_program_is_described_with_its_reasons() {
+    let path = write("report-packed", &packed(b"UPX!$Id: UPX 4.24 Copyright"));
+    let text = stdout(info(&path, &[]), 0);
+    let lines: Vec<_> = text
+        .lines()
+        .filter(|line| line.starts_with("pack"))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "packing      packed: there is compressed data next to code, and a place in memory to unpack it",
+            "packer       UPX 4.24, by marks that anybody can forge or erase",
+        ]
+    );
+    let (_, signs) = text
+        .split_once("\nsigns of packing (what the answer is based on)\n")
+        .expect("there is a list of signs");
+    let mut signs = signs.lines();
+    let code = signs.next().expect("there are signs");
+    assert!(code.starts_with("  compressed_code  "), "{code}");
+    assert!(
+        code.contains("of the 2587 bytes in executable segments"),
+        "{code}"
+    );
+    assert_eq!(
+        signs.next(),
+        Some(
+            "  reserved_memory  segment 1 has 0x1000 bytes of memory without contents, and no bytes of the file that are only its own, as the place where a program is unpacked"
+        )
+    );
+    assert_eq!(signs.next(), Some(""));
+
+    let report = json(&stdout(info(&path, &["--format", "json"]), 0));
+    assert_eq!(report["packing"]["verdict"], "packed");
+    assert_eq!(report["packing"]["attribution"]["packer"], "UPX");
+    assert_eq!(report["packing"]["attribution"]["version"], "4.24");
+}
+
+#[test]
+fn the_name_of_the_packer_can_come_without_a_version() {
+    // What follows the text is not a version, and must not be shown.
+    let path = write("report-packed-2", &packed(b"UPX!$Id: UPX \x1b[31m9"));
+    let text = stdout(info(&path, &[]), 0);
+    assert!(text.contains("\npacker       UPX, by marks"), "{text}");
+    let mut file = packed(b"");
+    // The segment without contents is no longer loaded.
+    file[64 + 56] = 0;
+    let path = write("report-inconclusive", &file);
+    let text = stdout(info(&path, &[]), 0);
+    assert!(
+        text.contains("\npacking      inconclusive: there is either"),
+        "{text}"
+    );
+    assert!(!text.contains("\npacker "), "{text}");
 }
 
 #[test]

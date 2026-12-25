@@ -11,7 +11,7 @@
 
 use std::fmt;
 
-use tailjump::{Finding, Inspection, SegmentSummary, Verdict};
+use tailjump::{Attribution, Finding, Inspection, PackingVerdict, SegmentSummary, Verdict};
 
 /// @brief The text form of an inspection.
 pub struct Report<'a> {
@@ -39,6 +39,7 @@ impl fmt::Display for Report<'_> {
             verdict,
             anomalies,
             indicators,
+            packing,
             ..
         } = self.inspection;
         writeln!(f, "file         {}", self.name)?;
@@ -61,6 +62,16 @@ impl fmt::Display for Report<'_> {
                 writeln!(f, "verdict      killed while loading: {}", reason.message)?;
             }
         }
+        let answer = match packing.verdict {
+            PackingVerdict::Packed => "packed",
+            PackingVerdict::NotPacked => "not packed",
+            // The enum is open. An answer without a name here decides nothing.
+            _ => "inconclusive",
+        };
+        writeln!(f, "packing      {answer}: {}", packing.message)?;
+        if let Some(attribution) = &packing.attribution {
+            write_attribution(f, attribution)?;
+        }
         writeln!(f, "\nsegments")?;
         write_segments(f, segments)?;
         writeln!(
@@ -68,9 +79,28 @@ impl fmt::Display for Report<'_> {
             "\nanomalies (malformed or unusual, ignored by the kernel)"
         )?;
         write_findings(f, anomalies)?;
+        writeln!(f, "\nsigns of packing (what the answer is based on)")?;
+        write_findings(f, &packing.evidence)?;
         writeln!(f, "\nindicators (evidence of packing, not proof)")?;
         write_findings(f, indicators)
     }
+}
+
+/// @brief Writes the packer that the marks in the file name.
+///
+/// @param f Destination.
+///
+/// @param attribution The packer.
+///
+/// @return The result of writing.
+///
+/// @retval `Err(fmt::Error)` The destination failed.
+fn write_attribution(f: &mut fmt::Formatter<'_>, attribution: &Attribution) -> fmt::Result {
+    write!(f, "packer       {}", attribution.packer)?;
+    if let Some(version) = &attribution.version {
+        write!(f, " {version}")?;
+    }
+    writeln!(f, ", by marks that anybody can forge or erase")
 }
 
 /// @brief Writes the program headers as an aligned table.

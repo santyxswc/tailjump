@@ -1,9 +1,22 @@
 #!/bin/sh
 # @file build.sh
-# @brief Compiles the sample programs and packs them with every UPX release.
+# @brief Compiles the sample programs, packs them with every UPX release and
+#        tampers with the packed files.
 # @details Runs inside the samples image: ./dev.sh samples sh samples/build.sh.
-#          The results go to samples/out, with a MANIFEST that says what was
-#          built, which combinations UPX refused and whether each result runs.
+#          The results go to samples/out. Its MANIFEST has a line for each one,
+#          with the name, the state and a remark. The states are:
+#          plain      a program that is not packed;
+#          lookalike  a program that is not packed and shares one sign with
+#                     packed files;
+#          mistaken   a program that is not packed and shares both signs;
+#          packed     the output of UPX;
+#          tampered   the output of UPX with an edit that hides it;
+#          evasive    the output of UPX with an edit that removes one sign;
+#          refused    UPX did not pack that program, so there is no file;
+#          broken     UPX packed that library and it does not work any more, so it
+#                     was not kept;
+#          same       equal to another packed file, so it was not kept.
+#          Every file that is kept was run and printed what its source says.
 # @author Santiago Caicedo
 # @date 2026-12-24
 # @since 0.1.0
@@ -13,7 +26,14 @@ set -eu
 cd "$(dirname -- "$0")"
 out=out
 manifest=$out/MANIFEST
+tools=/tmp/tailjump-tools
 upx_versions='3.96 4.2.4 5.0.0 5.3.1'
+# Options of UPX. The first one is what it chooses by itself.
+methods='default best lzma nrv2b nrv2d nrv2e'
+# Edits that tamper knows, each applied alone. The last sample has all of them, in
+# an order that does not erase what a later one looks for.
+edits='mark-first mark-last mark-all sizes-zero sizes-random tail-zero append strings sections dilute'
+all_edits='sizes-random strings tail-zero mark-all append sections'
 
 # Prints an error and stops.
 die() {
@@ -23,37 +43,34 @@ die() {
 
 # Adds a line to the manifest: the sample, its state and a remark.
 record() {
-    printf '%-32s %-8s %s\n' "$1" "$2" "$3" >>"$manifest"
+    printf '%-44s %-9s %s\n' "$1" "$2" "$3" >>"$manifest"
 }
 
-# Stops unless a sample runs and prints the line of its source.
-check_runs() {
+# Tells whether a sample runs and prints the line of its source. The reason why
+# it does not is in $problem.
+runs() {
     case $1 in
         table-*) expected='the table adds up to 10' ;;
+        upx-*)
+            # The version is between "upx-" and the first suffix that is a word.
+            expected="upx $(printf '%s\n' "$1" | sed 's/^upx-\([0-9.]*[0-9]\).*/\1/')"
+            ;;
         *) expected='hello from tailjump' ;;
     esac
-    output=$("$out/$1") || die "$1 does not run"
-    [ "$output" = "$expected" ] || die "$1 prints something else: $output"
+    problem="$1 does not run"
+    case $1 in
+        library*) output=$({ "$tools/load" "$out/$1"; } 2>/dev/null) || return 1 ;;
+        # Only the programs of UPX take the argument into account.
+        *) output=$("$out/$1" --version) || return 1 ;;
+    esac
+    output=$(printf '%s\n' "$output" | head -n 1)
+    problem="$1 prints something else: $output"
+    [ "$output" = "$expected" ]
 }
 
-# Records a plain sample after checking that it runs.
-add_plain() {
-    check_runs "$1"
-    record "$1" built "$2"
-}
-
-# Packs a sample with one UPX release; a refusal is recorded and is not an error.
-pack() {
-    packed=$1.upx-$2
-    if log=$("/opt/upx/$2/upx" -qq -o "$out/$packed" "$out/$1" 2>&1); then
-        check_runs "$packed"
-        record "$packed" packed "upx $2"
-    else
-        rm -f "$out/$packed"
-        reason=$(printf '%s\n' "$log" | sed -n 's/^upx: [^:]*: //p' | head -n 1)
-        [ -n "$reason" ] || die "upx $2 failed on $1 without a reason: $log"
-        record "$packed" refused "upx $2: $reason"
-    fi
+# Stops unless a sample runs.
+check_runs() {
+    runs "$1" || die "$problem"
 }
 
 # Overwrites bytes of a file with zeros: file, offset and count.
@@ -61,42 +78,194 @@ zero() {
     dd if=/dev/zero of="$1" bs=1 seek="$2" count="$3" conv=notrunc 2>/dev/null
 }
 
-# Copies a sample and destroys the fields that locate its section table.
-strip_section_table() {
+# Records a program that is not packed, and two copies of it: one without
+# symbols, and one whose section table cannot be located. The arguments are the
+# program, its state and a remark.
+add_program() {
+    check_runs "$1"
+    record "$1" "$2" "$3"
+
+    strip -o "$out/$1.stripped" "$out/$1"
+    check_runs "$1.stripped"
+    record "$1.stripped" "$2" 'without symbols'
+
     cp "$out/$1" "$out/$1.nosections"
     zero "$out/$1.nosections" 40 8 # e_shoff
     zero "$out/$1.nosections" 58 6 # e_shentsize, e_shnum, e_shstrndx
-    add_plain "$1.nosections" 'section table fields set to zero'
+    check_runs "$1.nosections"
+    record "$1.nosections" "$2" 'section table fields set to zero'
+}
+
+# Packs a program with one UPX release and one method. A refusal is recorded
+# and is not an error.
+pack() {
+    packed=$1.upx-$2
+    option=
+    if [ "$3" != default ]; then
+        packed=$packed-$3
+        option=--$3
+    fi
+    if ! log=$("/opt/upx/$2/upx" -qq ${option:+"$option"} -o "$out/$packed" "$out/$1" 2>&1); then
+        rm -f "$out/$packed"
+        reason=$(printf '%s\n' "$log" | sed -n 's/^upx: [^:]*: //p' | head -n 1)
+        [ -n "$reason" ] || die "upx $2 failed on $1 without a reason: $log"
+        record "$packed" refused "upx $2 $3: $reason"
+        return
+    fi
+    for other in "$out/$1.upx-$2" "$out/$1.upx-$2"-*; do
+        if [ "$other" != "$out/$packed" ] && cmp -s "$other" "$out/$packed"; then
+            rm "$out/$packed"
+            record "$packed" same "upx $2 $3: equal to ${other#"$out/"}"
+            return
+        fi
+    done
+    # UPX supports the libraries of glibc, and some of its releases do not
+    # start with the loader of musl. Programs always work.
+    if ! runs "$packed"; then
+        case $1 in
+            library*) ;;
+            *) die "$problem" ;;
+        esac
+        rm "$out/$packed"
+        record "$packed" broken "upx $2 $3"
+        return
+    fi
+    record "$packed" packed "upx $2 $3"
+}
+
+# Copies a packed file and applies edits to the copy: the packed file, a name
+# for the result, its state and the edits.
+tamper() {
+    source=$1
+    result=$1.$2
+    state=$3
+    shift 3
+    cp "$out/$source" "$out/$result"
+    "$tools/tamper" "$out/$result" "$@"
+    check_runs "$result"
+    record "$result" "$state" "$*"
 }
 
 [ -d /opt/upx ] || die 'run it with ./dev.sh samples sh samples/build.sh'
 rm -rf "$out"
-mkdir -p "$out"
-
-nasm -f elf64 -o "$out/hello.o" src/hello.asm
-ld -o "$out/hello-asm" "$out/hello.o"
-rm "$out/hello.o"
-add_plain hello-asm 'nasm, static, no libc'
+mkdir -p "$out" "$tools"
 
 cflags='-std=c11 -O2 -Wall -Wextra -Werror'
+static='-static -no-pie'
+static_pie='-static-pie -fPIE'
+dynamic='-pie -fPIE'
+# One loadable segment for the headers, the code and the constants, which was
+# the usual layout until 2018.
+joined='-Wl,-z,noseparate-code'
+in_constants='-DBLOB_SECTION=".rodata"'
+# The linker puts this section before the rest of the code, so the entry point
+# comes after the data, as in a packed file.
+in_code='-DBLOB_SECTION=".text.unlikely"'
+zeroed='-DZEROED=4194304'
+
+# Compiles one C program: its name, its source and the options.
+compile() {
+    program=$1
+    source=$2
+    shift 2
+    # shellcheck disable=SC2086 # the flags are separate words
+    gcc $cflags -Wa,-I,"$tools" "$@" -o "$out/$program" "src/$source.c"
+}
+
+gcc -std=c11 -O2 -Wall -Wextra -Werror -o "$tools/tamper" src/tamper.c
+gcc -std=c11 -O2 -Wall -Wextra -Werror -o "$tools/noise" src/noise.c
+gcc -std=c11 -O2 -Wall -Wextra -Werror -o "$tools/load" src/load.c
+"$tools/noise" 65536 >"$tools/noise.bin"
+
+nasm -f elf64 -o "$tools/hello.o" src/hello.asm
+nasm -f elf64 -o "$tools/bss.o" src/bss.asm
+nasm -f elf64 -DBLOB -i "$tools/" -o "$tools/blob.o" src/bss.asm
+ld -o "$out/hello-asm" "$tools/hello.o"
+ld -N --no-warn-rwx-segments -o "$out/hello-asm-writable" "$tools/hello.o"
+ld -o "$out/bss-asm" "$tools/bss.o"
+ld -o "$out/blob-bss-asm" "$tools/blob.o"
 # shellcheck disable=SC2086 # the flags are separate words
 {
-    gcc $cflags -static -no-pie -o "$out/hello-static" src/hello.c
-    gcc $cflags -static-pie -fPIE -o "$out/hello-static-pie" src/hello.c
-    gcc $cflags -pie -fPIE -o "$out/hello-dynamic" src/hello.c
-    gcc $cflags -static -no-pie -o "$out/table-static" src/table.c
+    compile hello-static hello $static
+    compile hello-static-pie hello $static_pie
+    compile hello-dynamic hello $dynamic
+    compile table-static table $static
+    compile table-static-pie table $static_pie
+    compile table-dynamic table $dynamic
+    compile freestanding freestanding $static -nostdlib
+    compile freestanding-pie freestanding $static_pie -nostdlib
+    compile library library -shared -fPIC
+    compile bss-static blob $static $zeroed
+    compile blob-static blob $static "$in_constants"
+    compile blob-dynamic blob $dynamic "$in_constants"
+    compile blob-bss-static blob $static "$in_constants" $zeroed
+    compile blob-joined blob $static $joined "$in_constants"
+    compile blob-joined-bss blob $static $joined "$in_constants" $zeroed
+    compile blob-code blob $static "$in_code"
+    compile blob-code-bss blob $static $joined "$in_code" $zeroed
 }
-add_plain hello-static 'C, static, fixed address'
-add_plain hello-static-pie 'C, static, position independent'
-add_plain hello-dynamic 'C, dynamically linked'
-add_plain table-static 'C, static, large enough for every UPX release'
 
-for sample in hello-asm hello-static hello-static-pie hello-dynamic table-static; do
+add_program hello-asm plain 'nasm, static, no libc'
+add_program hello-asm-writable plain 'nasm, static, one segment that is writable and executable'
+add_program bss-asm lookalike 'nasm, static, a segment without contents in the file'
+add_program hello-static plain 'C, static, fixed address'
+add_program hello-static-pie plain 'C, static, position independent'
+add_program hello-dynamic plain 'C, dynamically linked'
+add_program table-static plain 'C, static, large enough for every UPX release'
+add_program table-static-pie plain 'C, static, position independent, large'
+add_program table-dynamic plain 'C, dynamically linked, large'
+add_program freestanding plain 'C, static, no libc'
+add_program freestanding-pie plain 'C, static, position independent, no libc'
+add_program library plain 'C, shared library'
+add_program bss-static plain 'C, static, 4 MiB of zeroed memory'
+add_program blob-static plain 'C, static, 64 KiB of noise in the constants'
+add_program blob-dynamic plain 'C, dynamically linked, noise in the constants'
+add_program blob-bss-static plain 'C, static, noise in the constants and zeroed memory'
+add_program blob-joined lookalike 'C, static, noise in the segment of the code'
+add_program blob-joined-bss lookalike 'C, static, noise in the segment of the code and zeroed memory'
+add_program blob-code lookalike 'C, static, noise in the code before the entry point'
+add_program blob-code-bss lookalike 'C, static, noise in the code before the entry point and zeroed memory'
+add_program blob-bss-asm mistaken 'nasm, static, noise in the code and a segment without contents'
+
+# The releases of UPX are packed with UPX. They are the only programs here that
+# were not written for this repository, and the image already has them.
+for version in $upx_versions; do
+    cp "/opt/upx/$version/upx" "$out/upx-$version"
+    check_runs "upx-$version"
+    record "upx-$version" packed "the program of upx $version, packed by its authors"
+done
+# Unpacked, it carries the marks of UPX and the compressed code of its stubs.
+"/opt/upx/$version/upx" -qq -d -o "$out/upx-$version.unpacked" "$out/upx-$version" >/dev/null
+check_runs "upx-$version.unpacked"
+record "upx-$version.unpacked" lookalike "the program of upx $version, unpacked"
+
+for program in hello-asm hello-static hello-static-pie hello-dynamic \
+    table-static table-static-pie table-dynamic freestanding freestanding-pie library \
+    bss-static blob-static blob-joined-bss; do
     for version in $upx_versions; do
-        pack "$sample" "$version"
+        for method in $methods; do
+            pack "$program" "$version" "$method"
+        done
     done
 done
 
-strip_section_table hello-static
+for program in hello-asm hello-static-pie hello-dynamic table-static freestanding; do
+    for version in $upx_versions; do
+        packed=$program.upx-$version
+        [ -f "$out/$packed" ] || continue
+        for edit in $edits; do
+            tamper "$packed" "$edit" tampered "$edit"
+        done
+        # shellcheck disable=SC2086 # the edits are separate words
+        tamper "$packed" all-edits tampered $all_edits
+        # With contents of its own, the reserved segment is like any other.
+        tamper "$packed" contents evasive contents
+        # shellcheck disable=SC2086
+        tamper "$packed" all-and-contents evasive $all_edits dilute contents
+        [ -f "$out/$packed-lzma" ] || continue
+        # shellcheck disable=SC2086
+        tamper "$packed-lzma" all-edits tampered $all_edits
+    done
+done
 
 cat "$manifest"

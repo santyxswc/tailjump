@@ -9,8 +9,8 @@
 
 //! @brief Inspects a hostile ELF file without executing it.
 //!
-//! This crate is the entry point of tailjump for other programs. Version 0.1
-//! has one operation, [`inspect`]: it takes the bytes of a file and returns an
+//! This crate is the entry point of tailjump for other programs. It has
+//! one operation, [`inspect`]: it takes the bytes of a file and returns an
 //! [`Inspection`], plain data that serializes to the report of `tailjump info`.
 //!
 //! The file is assumed to be hostile. The work is bounded by the size of the
@@ -40,12 +40,17 @@ mod entropy;
 mod finding;
 mod indicators;
 mod inspection;
+mod packing;
 mod rejected;
 mod text;
 
+pub use entropy::{COMPRESSED_ENTROPY, COMPRESSED_WINDOW};
 pub use finding::{Finding, Hex, Value};
 pub use indicators::{HIGH_ENTROPY, UPX_MAGIC};
 pub use inspection::{HeaderSummary, Inspection, SegmentSummary, Verdict, inspect};
+pub use packing::{
+    Attribution, COMPRESSED_RUN, Measured, Packing, PackingVerdict, RESERVED_MEMORY,
+};
 pub use rejected::Rejected;
 pub use tailjump_elf::{Errno, Refusal};
 pub use text::{FileText, escape_data, escape_text};

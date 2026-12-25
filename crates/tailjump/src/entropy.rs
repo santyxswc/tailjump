@@ -1,13 +1,13 @@
 /*
  * @file entropy.rs
- * @brief Measures the entropy of many parts of a file in one pass.
+ * @brief Measures the entropy of parts of a file, and finds compressed data.
  * @author Santiago Caicedo
  * @date 2026-12-24
  * @since 0.1.0
  * @copyright Apache-2.0
  */
 
-//! @brief Measures the entropy of many parts of a file in one pass.
+//! @brief Measures the entropy of parts of a file, and finds compressed data.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -83,4 +83,145 @@ fn entropy(histogram: &Histogram) -> Option<f64> {
         })
         .sum();
     Some((bits * 100.0).round() / 100.0)
+}
+
+/// @brief Size of the window that slides over the code, in bytes.
+///
+/// The entropy of a whole segment mixes the packed data with the code that
+/// unpacks it. A window is measured where the data is. With 512 bytes, data
+/// that does not compress gives about 7.6 bits per byte. Compiled code without
+/// embedded data stayed below 6.8 in every program that was measured.
+pub const COMPRESSED_WINDOW: usize = 512;
+
+/// @brief Entropy from which a window counts as compressed, in bits per byte.
+///
+/// It is not [`crate::HIGH_ENTROPY`], which is for whole segments: a short
+/// window reaches lower values than a long one with the same kind of data.
+pub const COMPRESSED_ENTROPY: f64 = 7.0;
+
+/// @brief Distance between the starts of two windows, in bytes.
+const STEP: usize = 64;
+
+/// @brief One, in the fixed-point numbers of [`compressed_run`].
+const SCALE: f64 = 1_048_576.0;
+
+/// @brief What the sliding window found.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) struct CompressedRun {
+    /// @brief Highest entropy of a window, rounded to two decimals. `None` if
+    /// there are fewer bytes than a window has.
+    pub highest: Option<f64>,
+    /// @brief Position of the first byte of the longest run.
+    pub start: usize,
+    /// @brief Size of the longest run of windows that are all compressed, or 0.
+    pub size: usize,
+}
+
+/// @brief Finds the longest stretch of bytes that looks compressed or encrypted.
+///
+/// The sums are kept in integers, so the result does not depend on the order of
+/// the additions, and each byte costs the same whatever the file holds.
+///
+/// @param bytes The bytes.
+///
+/// @return The highest entropy, and the longest run of consecutive windows with
+/// [`COMPRESSED_ENTROPY`] or more. On equal sizes it is the first one.
+pub(crate) fn compressed_run(bytes: &[u8]) -> CompressedRun {
+    let costs = costs();
+    let cost = |count: usize| costs.get(count).copied().unwrap_or_default();
+    // With n bytes in the window the entropy is log2(n) - sum / n, where the
+    // sum is that of count * log2(count): the lower the sum, the higher it is.
+    let limit = fixed((WINDOW_BITS - COMPRESSED_ENTROPY) * WINDOW_SIZE);
+    let mut counts = [0_usize; 256];
+    let mut sum = 0_u64;
+    let mut lowest = None;
+    let mut run: Option<usize> = None;
+    let mut found = CompressedRun::default();
+
+    for (at, byte) in bytes.iter().enumerate() {
+        if let Some(count) = counts.get_mut(usize::from(*byte)) {
+            let next = count.saturating_add(1);
+            sum = sum.saturating_add(cost(next)).saturating_sub(cost(*count));
+            *count = next;
+        }
+        let end = at.saturating_add(1);
+        let Some(start) = end.checked_sub(COMPRESSED_WINDOW) else {
+            continue;
+        };
+        if start.is_multiple_of(STEP) {
+            lowest = Some(lowest.map_or(sum, |least: u64| least.min(sum)));
+            if sum <= limit {
+                let first = *run.get_or_insert(start);
+                let size = end.saturating_sub(first);
+                if size > found.size {
+                    found.start = first;
+                    found.size = size;
+                }
+            } else {
+                run = None;
+            }
+        }
+        // The first byte of this window is not in the next one.
+        if let Some(count) = bytes
+            .get(start)
+            .and_then(|byte| counts.get_mut(usize::from(*byte)))
+        {
+            let next = count.saturating_sub(1);
+            sum = sum.saturating_add(cost(next)).saturating_sub(cost(*count));
+            *count = next;
+        }
+    }
+    found.highest = lowest.map(|sum| {
+        let bits = WINDOW_BITS - float(sum) / SCALE / WINDOW_SIZE;
+        (bits * 100.0).round() / 100.0
+    });
+    found
+}
+
+/// @brief [`COMPRESSED_WINDOW`] as a real number.
+const WINDOW_SIZE: f64 = 512.0;
+
+/// @brief Base-2 logarithm of [`COMPRESSED_WINDOW`].
+const WINDOW_BITS: f64 = 9.0;
+
+/// @brief Computes `count * log2(count)` for every count a window can have.
+///
+/// @return The values in fixed point, by count.
+fn costs() -> Vec<u64> {
+    let mut costs = vec![0];
+    let mut count = 0.0;
+    for _ in 0..COMPRESSED_WINDOW {
+        count += 1.0;
+        costs.push(fixed(count * f64::log2(count)));
+    }
+    costs
+}
+
+/// @brief Converts to fixed point.
+///
+/// @param value A number between 0 and a few thousand.
+///
+/// @return The number times [`SCALE`], rounded.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::as_conversions,
+    reason = "the values are positive and far below 2^53"
+)]
+fn fixed(value: f64) -> u64 {
+    (value * SCALE).round() as u64
+}
+
+/// @brief Converts an integer to a real number.
+///
+/// @param value An integer below 2^53.
+///
+/// @return The same value.
+#[expect(
+    clippy::cast_precision_loss,
+    clippy::as_conversions,
+    reason = "a sum is at most 9 * 512 * 2^20"
+)]
+const fn float(value: u64) -> f64 {
+    value as f64
 }

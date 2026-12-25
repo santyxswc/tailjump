@@ -70,6 +70,23 @@ pub fn file(header: Header, segments: &[Segment], data: &[u8]) -> Vec<u8> {
     file
 }
 
+/// @brief Bytes that do not compress, the same ones every time.
+///
+/// @param size How many.
+///
+/// @return The first bytes of a xorshift32 generator.
+pub fn noise(size: usize) -> Vec<u8> {
+    let mut state = 0x2545_f491_u32;
+    std::iter::repeat_with(|| {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        state.to_be_bytes()[0]
+    })
+    .take(size)
+    .collect()
+}
+
 /// @brief A header that declares a section table at the start of the file, so
 /// that no indicator is reported for it.
 ///

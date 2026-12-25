@@ -68,7 +68,19 @@ fn the_report_has_the_documented_form() {
                 "message": "the kernel would load the file and start it; whether the program works is not known"
             },
             "anomalies": [],
-            "indicators": []
+            "indicators": [],
+            "packing": {
+                "verdict": "not_packed",
+                "message": inspection.packing.message,
+                "evidence": [],
+                "measured": {
+                    "code_entropy": inspection.packing.measured.code_entropy,
+                    "compressed_run": 0,
+                    "reserved_memory": "0x0",
+                    "address_gap": "0x0"
+                },
+                "attribution": null
+            }
         })
     );
 }
