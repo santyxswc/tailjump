@@ -122,6 +122,44 @@ fn doc_style_accepts_and_rejects() {
 }
 
 #[test]
+fn doc_style_checks_workflows_and_not_other_configuration() {
+    let workflow = HEADER.replace("a.sh", "a.yml");
+    let good = Repository::new(
+        "workflow",
+        &[
+            (".github/workflows/a.yml", &workflow),
+            (".github/dependabot.yml", "version: 2\n"),
+        ],
+    );
+    let (code, output, errors) = good.run(&["doc-style"]);
+    assert_eq!((code, errors.as_str()), (Some(0), ""));
+    assert_eq!(output, "doc-style: 1 files checked\n");
+
+    let bad = Repository::new(
+        "bad-workflow",
+        &[
+            (
+                ".github/workflows/b.yaml",
+                "# Says what it does.\nname: B\n",
+            ),
+            (".github/workflows/c.yml", &workflow),
+        ],
+    );
+    let (code, _, errors) = bad.run(&["doc-style"]);
+    assert_eq!(code, Some(1));
+    let missing: String = ["author", "brief", "copyright", "date", "file", "since"]
+        .map(|tag| format!(".github/workflows/b.yaml:1: the header has no `@{tag}`\n"))
+        .concat();
+    assert_eq!(
+        errors,
+        format!(
+            "{missing}.github/workflows/c.yml:1: `@file` is `a.yml` and the file is `c.yml`\n\
+             xtask: doc-style: 7 violations\n"
+        )
+    );
+}
+
+#[test]
 fn doc_style_needs_files() {
     let empty = Repository::new("empty", &[("README.md", "text")]);
     let (code, _, errors) = empty.run(&["doc-style"]);

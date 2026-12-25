@@ -1,4 +1,10 @@
-# Builds, lints and tests the workspace on every change.
+# @file ci.yml
+# @brief Builds, lints and tests the workspace on every change.
+# @author Santiago Caicedo
+# @date 2026-12-24
+# @since 0.1.0
+# @copyright Apache-2.0
+
 name: CI
 
 on:

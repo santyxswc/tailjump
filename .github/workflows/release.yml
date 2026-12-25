@@ -1,4 +1,11 @@
-# Publishes a release when a version tag is pushed, and then checks it as a user would.
+# @file release.yml
+# @brief Publishes a release when a version tag is pushed, and then checks it as
+#        a user would.
+# @author Santiago Caicedo
+# @date 2026-12-24
+# @since 0.1.0
+# @copyright Apache-2.0
+
 # A pull request that changes the pipeline runs its build, and publishes nothing.
 name: Release
 

@@ -71,7 +71,7 @@ rustdoc and Rust force these adaptations:
 | `@see` with a plain name | `@see` with a rustdoc link | The link is checked when the documentation is built |
 | `@version` in each file | Not used | The version lives in the package manifest and in the releases, and a copy in each file would go out of date |
 
-The header goes on code: Rust, assembly, C, shell, Python and Dockerfiles, each with its own comment syntax. Markdown files do not carry it, because they are documentation already. Configuration and data files do not carry it either.
+The header goes on code: Rust, assembly, C, shell, Python, Dockerfiles and GitHub workflows, which are programs that run, each with its own comment syntax. Markdown files do not carry it, because they are documentation already. Configuration and data files do not carry it either.
 
 ### Consequences
 
@@ -84,7 +84,7 @@ The header goes on code: Rust, assembly, C, shell, Python and Dockerfiles, each 
 
 ### Confirmation
 
-A project check, run in CI, will verify that each code file has a complete header, that each public item has a `@brief`, that there is one `@param` per parameter, a `@return` when something is returned and a `@retval` when the function returns a `Result`, and that no direction is written with unescaped brackets. The compiler lint for missing documentation will be denied, rustdoc warnings will be errors, and doctests will run with the other tests.
+A project check, run in CI, will verify that each code file, in every one of those languages, has a complete header, that each public item has a `@brief`, that there is one `@param` per parameter, a `@return` when something is returned and a `@retval` when the function returns a `Result`, and that no direction is written with unescaped brackets. The compiler lint for missing documentation will be denied, rustdoc warnings will be errors, and doctests will run with the other tests.
 
 ## Pros and Cons of the Options
 

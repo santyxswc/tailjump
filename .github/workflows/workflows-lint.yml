@@ -1,4 +1,11 @@
-# Lints the workflows themselves: actionlint for mistakes, zizmor for the ways a workflow can be abused.
+# @file workflows-lint.yml
+# @brief Lints the workflows themselves: actionlint for mistakes, zizmor for the
+#        ways a workflow can be abused.
+# @author Santiago Caicedo
+# @date 2026-12-24
+# @since 0.1.0
+# @copyright Apache-2.0
+
 name: Lint workflows
 
 on:
