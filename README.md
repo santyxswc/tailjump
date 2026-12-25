@@ -6,7 +6,33 @@ An x86-64 user-mode emulator and a generic ELF unpacker, written in Rust. A pack
 
 The name is the reverse-engineering term for the last jump of a packer's stub: the one that hands control to the program it was hiding.
 
-> **Status: early.** Nothing is released yet. The first piece exists: [`tailjump-elf`](crates/tailjump-elf), a parser that accepts what the Linux kernel loads ([how it follows the loader](docs/elf-loading.md)). The decisions the project starts from are recorded in [`docs/adr`](docs/adr/README.md) and the threats it has to withstand in [`docs/threat-model.md`](docs/threat-model.md). The first release, v0.1, will only inspect ELF files.
+> **Status: early.** Nothing is released yet. Two pieces exist: [`tailjump-elf`](crates/tailjump-elf), a parser that accepts what the Linux kernel loads ([how it follows the loader](docs/elf-loading.md)), and the [`tailjump info`](crates/tailjump-cli) command, which describes an ELF file without executing it. The decisions the project starts from are recorded in [`docs/adr`](docs/adr/README.md) and the threats it has to withstand in [`docs/threat-model.md`](docs/threat-model.md). The first release, v0.1, will only inspect ELF files.
+
+## Try it
+
+Only Docker is needed. This builds the command and the sample programs, and describes one packed with UPX:
+
+```sh
+./dev.sh images && ./dev.sh fetch
+./dev.sh cargo build --release --locked -p tailjump-cli
+./dev.sh samples sh samples/build.sh
+./dev.sh target/release/tailjump info samples/out/hello-static.upx-5.3.1
+```
+
+```text
+format       elf64 linux x86-64
+type         ET_EXEC
+entry        0x407660
+headers      5 program, 0 section
+verdict      runs: the kernel would load the file and start it; whether the program works is not known
+
+indicators (evidence of packing, not proof)
+  no_section_table       the file declares no sections, as packed files usually do
+  upx_magic              the bytes UPX! are in the file, first at offset 0x1b0
+  entry_in_last_segment  the entry point 0x407660 is in segment 1, the loadable one with the highest address, where packers put their code
+```
+
+That is part of the output. `info` shows the headers, what the Linux kernel would do with the file, the malformed fields the kernel ignores, and evidence of packing. It never executes the file, and it escapes every byte of the file before printing it. `--format json` writes the same report for programs. The exit codes are in the [README of the command](crates/tailjump-cli/README.md).
 
 ## Why another emulator
 
@@ -41,7 +67,7 @@ Unpacking does not rely on the packer's metadata. The emulator follows every byt
 
 ## Limitations today
 
-Everything: nothing is implemented. What 1.0 will and will not cover is in [ADR 0001](docs/adr/0001-scope-of-1-0.md). In short: 64-bit static ELF files for Linux on x86-64; no Windows or macOS samples, no 32-bit code, no threads, no x87 or AVX.
+Almost everything: only the parser and `info` exist. Nothing is emulated and nothing is unpacked yet. What 1.0 will and will not cover is in [ADR 0001](docs/adr/0001-scope-of-1-0.md). In short: 64-bit static ELF files for Linux on x86-64; no Windows or macOS samples, no 32-bit code, no threads, no x87 or AVX.
 
 tailjump is an emulator with declared limits, not a malware sandbox. That a sample unpacks says nothing about whether it is benign.
 
