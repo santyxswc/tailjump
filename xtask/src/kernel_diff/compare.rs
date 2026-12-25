@@ -71,8 +71,8 @@ pub enum Class {
     Loads,
     /// @brief The outcome depends on the interpreter file and is not compared.
     Interpreter,
-    /// @brief The crate accepts and the kernel killed. Not a failure: it can
-    /// depend on where the kernel places a position-independent image.
+    /// @brief The crate accepts a file without interpreter and the kernel
+    /// killed it. A failure unless one of the explanations applies.
     AcceptedButKilled,
     /// @brief The kernel contradicts the crate; the rule that was broken.
     Contradiction(&'static str),

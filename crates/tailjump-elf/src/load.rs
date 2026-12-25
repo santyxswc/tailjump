@@ -28,14 +28,21 @@ const MAX_FILE_OFFSET: u64 = i64::MAX.unsigned_abs();
 /// The default is an unprivileged process on x86-64 with four-level page tables
 /// and the usual `vm.mmap_min_addr`.
 ///
-/// @pre `page_size` is a power of two, and `task_size` is a multiple of it.
+/// @pre `page_size` is a power of two, `task_size` and `map_window` are
+/// multiples of it, and `map_window` is not above `task_size`.
 /// Other values do not panic, but the result has no meaning.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct LoadLimits {
     /// @brief Size of a page. It is 4096 on x86-64.
     pub page_size: u64,
-    /// @brief `TASK_SIZE`, the first address that a program cannot use.
+    /// @brief `TASK_SIZE`, the first address that a program cannot use. It
+    /// bounds the addresses that the file asks for.
     pub task_size: u64,
+    /// @brief `DEFAULT_MAP_WINDOW`, the end of the range in which the kernel
+    /// chooses addresses unless a hint above it asks for more. It is
+    /// `task_size`, except with five-level page tables, where `task_size` has
+    /// 56 bits and this stays at 47.
+    pub map_window: u64,
     /// @brief `vm.mmap_min_addr`, the lowest address that a process without
     /// `CAP_SYS_RAWIO` can map. Use 0 for a process that has the capability.
     pub minimum_address: u64,
@@ -49,6 +56,7 @@ impl Default for LoadLimits {
         Self {
             page_size: 4096,
             task_size: 0x7fff_ffff_f000,
+            map_window: 0x7fff_ffff_f000,
             minimum_address: 65536,
         }
     }
@@ -101,8 +109,9 @@ pub enum LoadFailure {
     EmptyImage,
     /// @brief The `PT_LOAD`s of an `ET_DYN` file span more than the address
     /// space, and the kernel reserves all of it with the first one. If the
-    /// kernel chooses where the image goes, the part below the minimum address
-    /// does not count as space.
+    /// kernel chooses where the image goes, the space is that between the
+    /// minimum address and the map window, or the task size if the hint of the
+    /// mapping is above the window.
     ImageTooLarge {
         /// @brief Distance from the first page to the last byte, wrapped to 64
         /// bits as in the kernel.
@@ -254,6 +263,8 @@ enum Bias {
     Chosen {
         /// @brief `p_vaddr` of the first `PT_LOAD`, rounded down to a page.
         first_page: u64,
+        /// @brief The end of the range from which the kernel picks.
+        ceiling: u64,
     },
 }
 
@@ -268,6 +279,8 @@ struct Mapping<'a> {
     /// @brief `total_size` of the kernel: the span of the image for the first
     /// segment of an `ET_DYN` file, 0 for every other segment.
     span: u64,
+    /// @brief End of the range for an address that the kernel picks.
+    ceiling: u64,
     /// @brief The address space.
     limits: &'a LoadLimits,
 }
@@ -310,15 +323,16 @@ pub(crate) fn check(
         }
         first = false;
 
-        let address = match bias {
-            Bias::Known(bias) => Some(segment.p_vaddr.wrapping_add(bias)),
-            Bias::Chosen { .. } => None,
+        let (address, ceiling) = match bias {
+            Bias::Known(bias) => (Some(segment.p_vaddr.wrapping_add(bias)), limits.task_size),
+            Bias::Chosen { ceiling, .. } => (None, ceiling),
         };
         let mapping = Mapping {
             index,
             segment,
             address,
             span,
+            ceiling,
             limits,
         };
         mapping.map_file(file_size)?;
@@ -362,8 +376,8 @@ fn image_span(segments: &[Segment], limits: &LoadLimits) -> u64 {
 /// Normally the kernel starts from a base address of its own choice. In two
 /// cases that base is 0 for every choice:
 ///
-/// * An alignment above the task size. The kernel rounds the base down to the
-///   alignment, and the only multiple below the task size is 0.
+/// * An alignment above the map window. The base that the kernel rounds down to
+///   the alignment is inside the window, where the only multiple is 0.
 /// * No interpreter and a first segment without file contents. The kernel relies
 ///   on the file mapping to find a free range, and here there is none.
 ///
@@ -387,12 +401,23 @@ fn dynamic_bias(
         .iter()
         .filter(|s| s.is_load() && s.p_align.is_power_of_two())
         .fold(0, |largest, s| s.p_align.max(largest));
-    if alignment > limits.task_size || (!has_interpreter && first.p_filesz == 0) {
-        Bias::Known(limits.page_start(0_u64.wrapping_sub(first.p_vaddr)))
-    } else {
-        Bias::Chosen {
-            first_page: limits.page_start(first.p_vaddr),
-        }
+    if alignment > limits.map_window || (!has_interpreter && first.p_filesz == 0) {
+        return Bias::Known(limits.page_start(0_u64.wrapping_sub(first.p_vaddr)));
+    }
+    // Without an interpreter and without a large alignment, the hint of the
+    // first mapping is the page of `ELF_PAGESTART(-p_vaddr) + p_vaddr`. That is
+    // page 0 for an aligned address and the last page of the 64-bit space
+    // otherwise, and a hint above the window makes the kernel search all of the
+    // task size. With an interpreter the image goes to a fixed address from
+    // ELF_ET_DYN_BASE, and only the task size limits where it ends.
+    let high_hint = alignment <= limits.page_size && limits.page_offset(first.p_vaddr) != 0;
+    Bias::Chosen {
+        first_page: limits.page_start(first.p_vaddr),
+        ceiling: if has_interpreter || high_hint {
+            limits.task_size
+        } else {
+            limits.map_window
+        },
     }
 }
 
@@ -412,11 +437,15 @@ fn dynamic_bias(
 fn entry_is_outside(entry: u64, bias: Bias, limits: &LoadLimits) -> bool {
     match bias {
         Bias::Known(bias) => entry.wrapping_add(bias) >= limits.task_size,
-        Bias::Chosen { first_page } => {
+        Bias::Chosen {
+            first_page,
+            ceiling,
+        } => {
             // The first page lands between the minimum address and the last page
-            // of the address space, and the entry point keeps its distance.
+            // below the ceiling, and the entry point keeps its distance. Whether
+            // the sum is valid is still a matter of the task size.
             let distance = entry.wrapping_sub(first_page);
-            let last_page = limits.task_size.saturating_sub(limits.page_size);
+            let last_page = ceiling.saturating_sub(limits.page_size);
             let too_high = distance
                 .checked_add(limits.minimum_address)
                 .is_none_or(|lowest| lowest >= limits.task_size);
@@ -483,7 +512,7 @@ impl Mapping<'_> {
         // below vm.mmap_min_addr, so the image has to fit above it.
         let room = match self.address {
             Some(_) => limits.task_size,
-            None => limits.task_size.saturating_sub(limits.minimum_address),
+            None => self.ceiling.saturating_sub(limits.minimum_address),
         };
         if self.span != 0 && (length == 0 || length > room) {
             return Err(LoadFailure::ImageTooLarge { size: self.span });
