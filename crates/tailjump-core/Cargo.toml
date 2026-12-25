@@ -1,6 +1,6 @@
 [package]
 name = "tailjump-core"
-description = "Memory model of an x86-64 user-mode emulator for malware analysis: mappings, shared objects, snapshots"
+description = "Domain of an x86-64 user-mode emulator for malware analysis: memory with shared objects and snapshots, and the instructions it executes"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

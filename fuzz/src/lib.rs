@@ -12,6 +12,10 @@
 //! What is read here from the raw bytes does not go through the decoders of
 //! `tailjump-elf`, so that a mistake in them cannot confirm itself.
 
+use std::path::Path;
+use std::process::ExitCode;
+use std::{env, fs, io};
+
 use tailjump_elf::{Header, Refusal, Segment};
 
 /// @brief Reads a little-endian field.
@@ -89,5 +93,43 @@ pub fn check_text(value: &(impl std::fmt::Display + std::fmt::Debug)) {
     for text in [value.to_string(), format!("{value:?}")] {
         assert_ne!(text, "");
         assert!(!text.chars().any(char::is_control), "{text:?}");
+    }
+}
+
+/// @brief Writes seeds into a directory, which is created if needed.
+///
+/// @param directory Destination.
+///
+/// @param seeds Names and contents.
+///
+/// @return Nothing.
+///
+/// @retval `Err(_)` The directory or a file cannot be written.
+fn write_seeds(directory: &Path, seeds: &[(String, Vec<u8>)]) -> io::Result<()> {
+    fs::create_dir_all(directory)?;
+    for (name, bytes) in seeds {
+        fs::write(directory.join(name), bytes)?;
+    }
+    Ok(())
+}
+
+/// @brief Body of the programs that generate a corpus: writes seeds into the
+/// directory given as the only argument.
+///
+/// @param seeds Names and contents.
+///
+/// @return Failure without that argument or if a file cannot be written.
+pub fn seeds_main(seeds: &[(String, Vec<u8>)]) -> ExitCode {
+    let mut arguments = env::args_os().skip(1);
+    let (Some(directory), None) = (arguments.next(), arguments.next()) else {
+        eprintln!("usage: seeds DIRECTORY");
+        return ExitCode::FAILURE;
+    };
+    match write_seeds(Path::new(&directory), seeds) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("seeds: {error}");
+            ExitCode::FAILURE
+        }
     }
 }

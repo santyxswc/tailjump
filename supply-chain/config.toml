@@ -42,8 +42,16 @@ criteria = "safe-to-deploy"
 version = "1.1.2"
 criteria = "safe-to-deploy"
 
+[[exemptions.iced-x86]]
+version = "1.22.0"
+criteria = "safe-to-deploy"
+
 [[exemptions.itoa]]
 version = "1.0.19"
+criteria = "safe-to-deploy"
+
+[[exemptions.lazy_static]]
+version = "1.5.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.memchr]]
@@ -68,6 +76,10 @@ criteria = "safe-to-deploy"
 
 [[exemptions.serde_json]]
 version = "1.0.149"
+criteria = "safe-to-deploy"
+
+[[exemptions.spin]]
+version = "0.9.4"
 criteria = "safe-to-deploy"
 
 [[exemptions.syn]]

@@ -27,7 +27,7 @@ case $seconds in
 esac
 # libFuzzer reads 0 as no limit.
 [ "$seconds" -gt 0 ] || usage
-[ $# -gt 0 ] || set -- parse headers truncate
+[ $# -gt 0 ] || set -- parse headers truncate decode
 
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
@@ -36,13 +36,24 @@ trap 'exit 1' HUP INT TERM
 failed=
 for target in "$@"; do
     corpus=$fuzz/corpus/$target
+    case $target in
+        decode)
+            seeds=decode_seeds
+            # An address, the longest instruction and a few bytes more.
+            set -- -max_len=26
+            ;;
+        *)
+            seeds=seeds
+            # 70000 bytes hold the header and the largest program header table.
+            set -- -max_len=70000 -dict="$fuzz/elf.dict"
+            ;;
+    esac
     if [ -z "$(ls -A "$corpus" 2>/dev/null)" ]; then
-        cargo run --quiet --locked --manifest-path "$fuzz/Cargo.toml" --bin seeds -- "$corpus"
+        cargo run --quiet --locked --manifest-path "$fuzz/Cargo.toml" --bin "$seeds" -- "$corpus"
     fi
     echo "== $target: ${seconds}s"
-    # 70000 bytes hold the header and the largest program header table.
     if cargo fuzz run --fuzz-dir "$fuzz" --target "$triple" "$target" "$corpus" -- \
-        -max_total_time="$seconds" -max_len=70000 -dict="$fuzz/elf.dict" >"$log" 2>&1; then
+        -max_total_time="$seconds" "$@" >"$log" 2>&1; then
         grep -E '^#[0-9]+.*cov:' "$log" | tail -n 1
     else
         tail -n 80 "$log"

@@ -1,0 +1,24 @@
+[package]
+name = "tailjump-decode-iced"
+description = "Decoder of the tailjump x86-64 emulator: translates iced-x86 instructions into its own representation"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme = "README.md"
+keywords = ["disassembler", "x86-64", "emulator", "malware", "no-std"]
+categories = ["emulators", "no-std"]
+
+[dependencies]
+iced-x86 = { workspace = true }
+tailjump-core = { workspace = true }
+
+[dev-dependencies]
+# The encoder generates instructions for the tests, and nothing that is shipped
+# uses it.
+iced-x86 = { workspace = true, features = ["encoder", "op_code_info"] }
+
+[lints]
+workspace = true

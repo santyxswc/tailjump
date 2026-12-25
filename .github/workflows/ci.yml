@@ -132,7 +132,9 @@ jobs:
       # A target without an operating system has no standard library, so this
       # build fails if a crate that interprets the sample starts to need one.
       - name: Build the crates that interpret the sample for x86_64-unknown-none
-        run: cargo build --locked --target x86_64-unknown-none -p tailjump-core -p tailjump-elf
+        run: >-
+          cargo build --locked --target x86_64-unknown-none
+          -p tailjump-core -p tailjump-decode-iced -p tailjump-elf
 
   other-hosts:
     name: Type-check for Windows and macOS
