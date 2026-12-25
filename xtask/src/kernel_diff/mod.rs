@@ -14,6 +14,7 @@
 
 mod cases;
 mod compare;
+mod explain;
 mod limits;
 mod mutate;
 mod runner;
@@ -27,6 +28,7 @@ use tailjump_elf::{LoadLimits, SegmentKind, parse};
 
 use cases::{Case, Expected};
 use compare::{Class, Verdict, compare, fulfills, verdict};
+use explain::{Explanation, Memory, explain};
 use mutate::Rng;
 use runner::{Measurement, Mode, Runner, WorkDir};
 
@@ -172,8 +174,9 @@ struct Report {
     loaded: usize,
     /// @brief Files whose outcome depends on the interpreter file.
     interpreter: usize,
-    /// @brief Indexes of the files accepted by the crate and killed by the kernel.
-    accepted_killed: Vec<usize>,
+    /// @brief Indexes of the files accepted by the crate and killed by the
+    /// kernel for a reason that can be named.
+    accepted_killed: Vec<(usize, Explanation)>,
     /// @brief Indexes of the contradicting files, with the explanation.
     contradictions: Vec<(usize, String)>,
 }
@@ -188,12 +191,16 @@ impl Report {
     /// @param measured What the kernel did.
     ///
     /// @param expected Prediction written next to a hand-written case.
+    ///
+    /// @param explanation Why the kernel may kill this file although the crate
+    /// accepts it.
     fn add(
         &mut self,
         index: usize,
         verdict: &Verdict,
         measured: Measurement,
         expected: Option<Expected>,
+        explanation: Option<Explanation>,
     ) {
         match compare(verdict, measured) {
             Class::Refusal(errno) => {
@@ -203,7 +210,13 @@ impl Report {
             Class::Killed => self.killed += 1,
             Class::Loads => self.loaded += 1,
             Class::Interpreter => self.interpreter += 1,
-            Class::AcceptedButKilled => self.accepted_killed.push(index),
+            Class::AcceptedButKilled => match explanation {
+                Some(explanation) => self.accepted_killed.push((index, explanation)),
+                None => self.contradictions.push((
+                    index,
+                    "accepted, killed by the kernel, and no explanation applies".into(),
+                )),
+            },
             Class::Contradiction(rule) => self.contradictions.push((
                 index,
                 format!("{rule}: crate {verdict:?}, kernel {measured:?}"),
@@ -221,18 +234,25 @@ impl Report {
     ///
     /// @return One line per class.
     fn tally(&self) -> String {
-        let mut text = String::new();
-        for (count, label) in [
-            (self.refusals, "refusal, same errno"),
-            (self.killed, "killed while loading, both"),
-            (self.loaded, "loads, both"),
+        let mut counts = vec![
+            (self.refusals, "refusal, same errno".to_owned()),
+            (self.killed, "killed while loading, both".to_owned()),
+            (self.loaded, "loads, both".to_owned()),
             (
                 self.interpreter,
-                "depends on the interpreter file (not compared)",
+                "depends on the interpreter file (not compared)".to_owned(),
             ),
-            (self.accepted_killed.len(), "accepted, killed by the kernel"),
-            (self.contradictions.len(), "CONTRADICTIONS"),
-        ] {
+        ];
+        counts.extend(Explanation::ALL.map(|wanted| {
+            let found = self.accepted_killed.iter().filter(|(_, e)| *e == wanted);
+            (
+                found.count(),
+                format!("accepted, killed by the kernel: {}", wanted.name()),
+            )
+        }));
+        counts.push((self.contradictions.len(), "CONTRADICTIONS".to_owned()));
+        let mut text = String::new();
+        for (count, label) in counts {
             // Writing to a string cannot fail.
             let _ = writeln!(text, "{count:6}  {label}");
         }
@@ -334,6 +354,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let release = fs::read_to_string("/proc/sys/kernel/osrelease")
         .map_err(|e| format!("/proc/sys/kernel/osrelease: {e}"))?;
     let limits = limits::detect()?;
+    let memory = Memory::detect()?;
 
     let work = WorkDir::create()?;
     let runner = Runner::build(work.path())?;
@@ -357,14 +378,16 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let mut report = Report::default();
     for (index, (subject, measured)) in subjects.iter().zip(measured).enumerate() {
         let verdict = verdict(&subject.data, &limits);
-        report.add(index, &verdict, measured, subject.expected);
+        let explanation = explain(&subject.data, &limits, &memory);
+        report.add(index, &verdict, measured, subject.expected, explanation);
     }
 
     println!("kernel {}", release.trim());
     println!(
-        "task size {:#x}, vm.mmap_min_addr {:#x}",
-        limits.task_size, limits.minimum_address
+        "task size {:#x}, map window {:#x}, vm.mmap_min_addr {:#x}",
+        limits.task_size, limits.map_window, limits.minimum_address
     );
+    println!("{memory}");
     if limits.minimum_address == 0 {
         println!("skipped the cases that need a minimum address: vm.mmap_min_addr is 0");
     }
@@ -374,10 +397,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
     );
     print!("{}", report.tally());
     println!("refusal errnos exercised: {:?}", report.errnos);
-    for index in &report.accepted_killed {
+    for (index, explanation) in &report.accepted_killed {
         if let Some(subject) = subjects.get(*index) {
             println!(
-                "accepted, killed by the kernel: {} {}",
+                "accepted, killed by the kernel ({}): {} {}",
+                explanation.name(),
                 subject.name,
                 describe(&subject.data)
             );
@@ -453,8 +477,34 @@ mod tests {
     fn wrong_prediction_is_reported() {
         let mut report = Report::default();
         let measured = Measurement::Errno(8);
-        report.add(0, &Verdict::Refusal(8), measured, Some(Expected::Kill));
+        report.add(
+            0,
+            &Verdict::Refusal(8),
+            measured,
+            Some(Expected::Kill),
+            None,
+        );
         assert_eq!((report.refusals, report.contradictions.len()), (1, 1));
+    }
+
+    /// @brief A kill of an accepted file passes only with an explanation.
+    #[test]
+    fn unexplained_kill_is_a_contradiction() {
+        let mut report = Report::default();
+        let verdict = Verdict::Accepted { interpreter: false };
+        let kill = Measurement::Signal {
+            exec: false,
+            signal: 11,
+        };
+        report.add(0, &verdict, kill, None, Some(Explanation::Stack));
+        assert_eq!(report.contradictions.len(), 0);
+        report.add(1, &verdict, kill, None, None);
+        assert_eq!(report.contradictions.len(), 1);
+        assert!(
+            report
+                .tally()
+                .contains("1  accepted, killed by the kernel: stack")
+        );
     }
 
     /// @brief The same seed gives the same files.

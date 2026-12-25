@@ -416,10 +416,133 @@ fn absurd_limits_do_not_panic() {
         let limits = LoadLimits {
             page_size: value,
             task_size: value,
+            map_window: value,
             minimum_address: value,
         };
         for image in [Image::program(), Image::program().into_dynamic()] {
             let _ = accept(&image.bytes()).load_check(&limits);
         }
     }
+}
+
+/// @brief Limits with five-level page tables: a larger task size, the same
+/// window for the addresses that the kernel chooses.
+///
+/// @return The limits.
+fn five_levels() -> LoadLimits {
+    LoadLimits {
+        task_size: (1 << 56) - 4096,
+        ..LoadLimits::default()
+    }
+}
+
+/// @brief Checks the loading of an image with five-level page tables.
+///
+/// @param image The file.
+///
+/// @return What `load_check` answers.
+///
+/// @retval `Err` The predicted failure.
+fn load_with_five_levels(image: &Image) -> Result<(), LoadFailure> {
+    accept(&image.bytes()).load_check(&five_levels())
+}
+
+/// @brief A position-independent file with two segments.
+///
+/// @param first Address of the first one in the table.
+///
+/// @param second Address of the other.
+///
+/// @param alignment `p_align` of both.
+///
+/// @return The image.
+fn dynamic_pair(first: u64, second: u64, alignment: u64) -> Image {
+    let segment = |address| Segment {
+        p_align: alignment,
+        ..load(0, address, 0x81, RX)
+    };
+    let mut image = single_dynamic(segment(first));
+    image.push(segment(second));
+    image
+}
+
+#[test]
+fn five_levels_a_chosen_image_has_to_fit_in_the_window() {
+    let size = 0x7fff_ffff_f001;
+    let image = single_dynamic(Segment {
+        p_memsz: size,
+        ..load(0, 0, 0x81, R)
+    });
+    assert_eq!(
+        load_with_five_levels(&image),
+        Err(LoadFailure::ImageTooLarge { size })
+    );
+    assert_eq!(
+        load_with_five_levels(&dynamic_pair(1 << 54, 0x20_0000, PAGE)),
+        Err(LoadFailure::ImageTooLarge {
+            size: (1 << 54) + 0x81 - 0x20_0000
+        })
+    );
+}
+
+#[test]
+fn five_levels_the_base_of_an_aligned_image_is_in_the_window() {
+    let mut image = single_dynamic(load(0, 1 << 47, 0x81, RX));
+    image.header.e_entry = 0x78;
+    assert_eq!(
+        load_with_five_levels(&image),
+        Err(LoadFailure::EntryAboveTaskSize { entry: 0x78 })
+    );
+}
+
+#[test]
+fn five_levels_an_alignment_above_the_window_moves_the_image_to_zero() {
+    assert_eq!(
+        load_with_five_levels(&dynamic_pair(0, 0x20_0000, 1 << 47)),
+        Err(LoadFailure::BelowMinimumAddress {
+            segment: 0,
+            address: 0
+        })
+    );
+}
+
+#[test]
+fn five_levels_an_address_within_the_page_lets_the_kernel_use_all_of_the_space() {
+    // The hint of the first mapping is then the last page of the 64-bit space.
+    let mut image = single_dynamic(load(0x78, (1 << 47) + 0x78, 0x81, RX));
+    image.header.e_entry = 0x78;
+    assert_eq!(load_with_five_levels(&image), Ok(()));
+    let large = single_dynamic(Segment {
+        p_memsz: 1 << 50,
+        ..load(0x78, 0x78, 0x81, R)
+    });
+    assert_eq!(load_with_five_levels(&large), Ok(()));
+    // An alignment above a page makes the kernel look for the base without the
+    // hint, so the window applies again.
+    let mut aligned = large;
+    aligned.segments[0].p_align = 2 * PAGE;
+    assert!(matches!(
+        load_with_five_levels(&aligned),
+        Err(LoadFailure::ImageTooLarge { .. })
+    ));
+}
+
+#[test]
+fn five_levels_an_image_with_interpreter_may_end_above_the_window() {
+    let mut image = Image::with_interpreter(b"/lib/ld.so\0").into_dynamic();
+    image.segments[1].p_memsz = 1 << 50;
+    assert_eq!(load_with_five_levels(&image), Ok(()));
+}
+
+#[test]
+fn five_levels_fixed_addresses_above_the_window_are_valid() {
+    let image = single(load(0, 1 << 47, 0x81, R));
+    assert_eq!(load_with_five_levels(&image), Ok(()));
+    assert_eq!(
+        image.load(),
+        Err(LoadFailure::AddressAboveTaskSize {
+            segment: 0,
+            address: 1 << 47
+        })
+    );
 }

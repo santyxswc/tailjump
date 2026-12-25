@@ -28,20 +28,48 @@ A contradiction is any of these:
 
 With a `PT_INTERP`, an errno or a kill for an accepted file depends on the interpreter file and is not compared.
 
-One class is reported and is not a failure: **accepted, killed by the kernel**, a file without interpreter that the crate accepts and the kernel kills during the exec. It can depend on where the kernel places a position-independent image: a huge entry point or segment address passes the task size from some base addresses and not from all, and the crate reports only what fails from every one. Each such file is printed with its header fields, to be judged by a reader. Because the kernel chooses that address at random, such a file can load in one run and be killed in the next, so the two counts can differ slightly between runs with the same seed.
+A file without interpreter that the crate accepts and the kernel kills during the exec is a contradiction too, unless one of three explanations applies. The harness derives them from the headers and the machine, in this order:
+
+| Explanation | Applies when |
+| --- | --- |
+| `memory` | `vm.overcommit_memory` is not 1 and the largest accounted request of the file is more than the policy can grant: `MemTotal + SwapTotal` in mode 0, `CommitLimit` in mode 2. Accounted are the zero-filled part of a `PT_LOAD`, the file mapping of a writable one, and the whole image if the first `PT_LOAD` of an `ET_DYN` file is writable |
+| `stack` | A mapping at a fixed address reaches the range in which the stack may be, the 16 GiB and 16 MiB below the map window |
+| `placement` | The file is `ET_DYN` and the kernel chooses its base: a huge entry point or segment address passes the task size from some bases and not from all, and the crate reports only what fails from every one |
+
+The crate does not model the memory policy: it is a property of the machine that runs a file, not of the file. Each such file is printed with its explanation and header fields. Because the kernel chooses addresses at random, a `placement` file can load in one run and be killed in the next, so the counts can differ slightly between runs with the same seed.
 
 A run also fails if it exercised fewer than three refusal errnos or no load failure, or if the kernel does not allow tracing.
 
-Run of 2026-12-24 on Linux 7.3.9 (`7.3.9-arch1-1`), seed 20261224, 62 hand-written files and 4000 mutants:
+Run of 2026-12-24 on Linux 7.3.9 (`7.3.9-arch1-1`), x86-64 with four-level page tables, `vm.mmap_min_addr` 65536, `vm.overcommit_memory` 1, 39967 MiB of memory and 4095 MiB of swap, seed 20261224, 62 hand-written files and 4000 mutants:
 
 | Files | Class |
 | ---: | --- |
 | 875 | refusal, same errno |
 | 911 | killed while loading, both |
-| 2258 | loads, both |
+| 2259 | loads, both |
 | 16 | depends on the interpreter file (not compared) |
-| 2 | accepted, killed by the kernel |
+| 0 | accepted, killed: memory |
+| 0 | accepted, killed: stack |
+| 1 | accepted, killed: placement |
 | 0 | contradictions |
+
+With this overcommit mode the `memory` explanation cannot occur on that machine.
+
+The same seed on two hosted CI runners, both Linux 7.0.0 (`7.0.0-1020-azure`) with `vm.overcommit_memory` 0, about 16 GiB of memory and 3 GiB of swap, measured on 2026-12-25:
+
+| Class | Four-level page tables | Five-level page tables |
+| --- | ---: | ---: |
+| Task size | 2^47 - 4096 | 2^56 - 4096 |
+| refusal, same errno | 875 | 875 |
+| killed while loading, both | 911 | 892 |
+| loads, both | 2253 | 2265 |
+| depends on the interpreter file (not compared) | 17 | 22 |
+| accepted, killed: memory | 5 | 7 |
+| accepted, killed: stack | 0 | 0 |
+| accepted, killed: placement | 1 | 1 |
+| contradictions | 0 | 0 |
+
+The counts differ between the two because the mutator takes some of its values from the limits of the machine, so the files are not the same. Every `memory` file asks for at least 512 GiB of zero-filled memory. Before the map window was modeled, the five-level runner reported 21 files as accepted and killed; 13 of them are now predicted by the crate.
 
 ## Refused: `execve` returns an error
 
@@ -69,7 +97,7 @@ After `begin_new_exec` the old program is gone. A failure from there on ends in 
 | Check | Kernel function | Internal errno | `LoadFailure` |
 | --- | --- | --- | --- |
 | `ET_DYN`: the segments span at least one byte | `total_mapping_size` | `EINVAL` | `EmptyImage` |
-| `ET_DYN`, first segment with file contents: the span is not larger than the task size, or than the task size less `vm.mmap_min_addr` if the kernel chooses the address | `do_mmap`, `__get_unmapped_area`, `vm_unmapped_area` (`mm/mmap.c`) | `ENOMEM`, `EINVAL` if it wraps to 0 | `ImageTooLarge` |
+| `ET_DYN`, first segment with file contents: the span is not larger than the task size, or, if the kernel chooses the address, than the map window (at times the task size, see below) less `vm.mmap_min_addr` | `do_mmap`, `__get_unmapped_area`, `vm_unmapped_area` (`mm/mmap.c`) | `ENOMEM`, `EINVAL` if it wraps to 0 | `ImageTooLarge` |
 | `p_filesz > 0`: `p_offset` and `p_vaddr` agree modulo the page size | `elf_map`, `vm_mmap` (`mm/util.c`) | `EINVAL` | `Misaligned` |
 | `p_filesz > 0`: the mapping ends below 2^63 in the file | `vm_mmap`, `file_mmap_ok` (`mm/mmap.c`) | `EINVAL`, `EOVERFLOW` | `OffsetTooLarge` |
 | The first mapped page is not below `vm.mmap_min_addr` | `cap_mmap_addr` (`security/commoncap.c`) | `EPERM` | `BelowMinimumAddress` |
@@ -79,16 +107,23 @@ After `begin_new_exec` the old program is gone. A failure from there on ends in 
 | `p_filesz` is not larger than `p_memsz` | `load_elf_binary` | `EINVAL` | `FileSizeAboveMemorySize` |
 | Without `PT_INTERP`: `e_entry` plus the load bias is below the task size | `load_elf_binary` | `EINVAL` | `EntryAboveTaskSize` |
 
+With five-level page tables x86-64 has two limits, and `LoadLimits` has a field for each:
+
+* `task_size` (`TASK_SIZE`, 2^56 - 4096) bounds the addresses that the file asks for: the `BAD_ADDR` checks, the checks of `p_vaddr` and `p_memsz` and every mapping at a fixed address.
+* `map_window` (`DEFAULT_MAP_WINDOW`, 2^47 - 4096) bounds the addresses that the kernel chooses. `ELF_ET_DYN_BASE` and the top of the stack are derived from it. `arch_get_unmapped_area_topdown` (`arch/x86/kernel/sys_x86_64.c`) searches above it only if the hint of the mapping is above it.
+
+With four-level page tables both are 2^47 - 4096. For an `ET_DYN` file without interpreter and without an alignment above a page, the hint of the first mapping is the page of `ELF_PAGESTART(-p_vaddr) + p_vaddr`. That is page 0 if `p_vaddr` is a multiple of the page size, and the last page of the 64-bit space otherwise, which opens the whole task size. With a larger alignment the kernel first maps the image without a hint. With an interpreter the image goes to a fixed address from `ELF_ET_DYN_BASE`, and the crate only requires that it fits the task size.
+
 Details that are easy to get wrong:
 
 * A segment with `p_filesz == 0` does not use `p_offset`. A segment with `p_memsz == 0` too maps nothing, and its address may be below the minimum.
-* The load bias of an `ET_DYN` file is normally the kernel's choice, so the minimum address does not apply. The headers decide it in two cases, and the base address is then 0: an alignment above the task size, because the kernel rounds the base down to it; and a file without interpreter whose first `PT_LOAD` has no file contents, because no file mapping looks for a free range.
+* The load bias of an `ET_DYN` file is normally the kernel's choice, so the minimum address does not apply. The headers decide it in two cases, and the base address is then 0: an alignment above the map window, because the kernel rounds the base down to it; and a file without interpreter whose first `PT_LOAD` has no file contents, because no file mapping looks for a free range.
 * The sum of `e_entry` and the bias wraps. An `ET_DYN` file with an entry point such as `0xfffffffffffff000` passes the check, with an address just below the image. `EntryAboveTaskSize` is reported only if every base address leads to the failure.
 
 `Ok` means that the headers and the size of the file predict no failure. These causes are not visible in the file, and the crate does not report them:
 
 * everything about the interpreter file: missing, not ELF (`ELIBBAD`), or not loadable;
-* permissions, `noexec` mounts, resource limits, memory accounting and security modules;
+* permissions, `noexec` mounts, resource limits, memory accounting (`vm.overcommit_memory`) and security modules;
 * collisions that depend on the layout, such as an `ET_EXEC` segment on top of the stack (`EEXIST`) or an `ET_DYN` file whose distances do not fit around the chosen base address.
 
 ## Ignored: the program runs
