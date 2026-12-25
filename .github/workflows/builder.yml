@@ -14,11 +14,15 @@ on:
     paths:
       - "builder/**"
       - "dev.sh"
+      - "samples/*.sh"
+      - "fuzz/*.sh"
       - ".github/workflows/builder.yml"
   pull_request:
     paths:
       - "builder/**"
       - "dev.sh"
+      - "samples/*.sh"
+      - "fuzz/*.sh"
       - ".github/workflows/builder.yml"
 
 permissions:
@@ -45,7 +49,7 @@ jobs:
       - name: Lint Dockerfiles
         run: '"$RUNNER_TEMP/bin/hadolint" builder/dev.Dockerfile builder/samples.Dockerfile'
       - name: Lint shell scripts
-        run: '"$RUNNER_TEMP/bin/shellcheck" dev.sh builder/*.sh'
+        run: '"$RUNNER_TEMP/bin/shellcheck" dev.sh builder/*.sh samples/*.sh fuzz/*.sh'
 
   images:
     name: Build images

@@ -102,7 +102,7 @@ To turn a reproducer into a regression test:
 
 ## Samples
 
-Every sample in this repository is a program written for it, kept as source and built in CI. No compiled binary is committed, and no real malware is ever added, attached to an issue or linked from one.
+Every sample in this repository is a program written for it, kept as source and built in CI. The only others are the four programs of UPX, copied from the samples image while building. No compiled binary is committed, and no real malware is ever added, attached to an issue or linked from one.
 
 Analyze real malware **only in an isolated virtual machine without network access**. tailjump does not run the sample, but it is not a sandbox, and the output of unpacking malware is malware.
 
@@ -114,7 +114,13 @@ To build them and check what `tailjump info` reports about each one:
 ./dev.sh sh samples/e2e.sh
 ```
 
-`samples/out/MANIFEST` lists what was built, and which UPX releases refused which sample.
+`samples/out/MANIFEST` lists what was built and in which state, such as plain, packed or tampered. The states are described in `samples/build.sh`, and the answer that each one must get about packing is checked by `samples/e2e.sh`. Building takes about 30 seconds and 30 MB.
+
+After a change to the triage or to the samples, print the tables of [docs/triage.md](docs/triage.md) again and replace them there:
+
+```sh
+./dev.sh cargo run --release --locked -p tailjump --example triage_table
+```
 
 ## Commits and pull requests
 

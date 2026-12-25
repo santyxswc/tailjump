@@ -12,4 +12,5 @@
 mod build;
 mod entropy;
 mod indicators;
+mod packing;
 mod report;

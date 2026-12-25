@@ -15,6 +15,7 @@ use serde::Serialize;
 use tailjump_elf::{Elf, FileType, LoadLimits, Segment, SegmentKind, parse};
 
 use crate::finding::{Finding, Hex, segment_kind};
+use crate::packing::{Packing, triage};
 use crate::rejected::Rejected;
 use crate::text::FileText;
 use crate::{entropy, indicators};
@@ -50,6 +51,9 @@ pub struct Inspection {
     pub anomalies: Vec<Finding>,
     /// @brief Evidence that the file may be packed. It is never a conclusion.
     pub indicators: Vec<Finding>,
+    /// @brief Whether the file looks packed, by a heuristic, and why. It does not
+    /// use the indicators above.
+    pub packing: Packing,
 }
 
 /// @brief The fields of the file header that matter to an analyst.
@@ -155,6 +159,7 @@ pub fn inspect(file: &[u8]) -> Result<Inspection, Rejected> {
         verdict: verdict(&elf),
         anomalies: elf.anomalies().iter().map(Finding::from).collect(),
         indicators: indicators::find(file, &elf, &entropy),
+        packing: triage(file, &elf, &ranges),
     })
 }
 
