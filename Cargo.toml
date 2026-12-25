@@ -10,6 +10,13 @@ license = "Apache-2.0"
 repository = "https://github.com/santyxswc/tailjump"
 authors = ["Santiago Caicedo"]
 
+[workspace.dependencies]
+tailjump = { path = "crates/tailjump", version = "0.1.0" }
+tailjump-elf = { path = "crates/tailjump-elf", version = "0.1.0" }
+clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
+serde = { version = "1", default-features = false, features = ["std", "derive"] }
+serde_json = { version = "1", default-features = false, features = ["std"] }
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_docs = "deny"
@@ -37,6 +44,16 @@ doc_markdown = "allow"
 layer = "guest"
 depends-on = []
 external = []
+
+[workspace.metadata.layers.tailjump]
+layer = "host"
+depends-on = ["tailjump-elf"]
+external = ["serde"]
+
+[workspace.metadata.layers.tailjump-cli]
+layer = "host"
+depends-on = ["tailjump"]
+external = ["clap", "serde", "serde_json"]
 
 [workspace.metadata.layers.xtask]
 layer = "tool"

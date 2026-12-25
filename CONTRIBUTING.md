@@ -44,6 +44,16 @@ Every sample in this repository is a program written for it, kept as source and 
 
 Analyze real malware **only in an isolated virtual machine without network access**. tailjump does not run the sample, but it is not a sandbox, and the output of unpacking malware is malware.
 
+To build them and check what `tailjump info` reports about each one:
+
+```sh
+./dev.sh samples sh samples/build.sh                  # compile and pack into samples/out
+./dev.sh cargo build --release --locked -p tailjump-cli
+./dev.sh sh samples/e2e.sh
+```
+
+`samples/out/MANIFEST` lists what was built, and which UPX releases refused which sample.
+
 ## Commits and pull requests
 
 - Use [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `ci:`, ...), with the part of the project as scope when there is one, as in `feat(elf): ...`.

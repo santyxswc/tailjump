@@ -171,6 +171,31 @@ jobs:
       - name: Run generated ELF files and compare
         run: ./dev.sh sh -c 'TAILJUMP_KERNEL_DIFF=1 cargo xtask kernel-diff' | tee -a "$GITHUB_STEP_SUMMARY"
 
+  samples:
+    name: Describe real programs, plain and packed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the development and the samples images
+        run: ./dev.sh images stable samples
+      - name: Download dependencies
+        run: ./dev.sh fetch
+      # The samples are programs of this repository. They are compiled here
+      # and packed with every UPX release of the samples image; no binary is
+      # stored in the repository.
+      - name: Compile the samples and pack them
+        run: ./dev.sh samples sh samples/build.sh
+      - name: Build the command
+        run: ./dev.sh cargo build --release --locked -p tailjump-cli
+      - name: Check what info reports about each sample
+        run: ./dev.sh sh samples/e2e.sh | tee -a "$GITHUB_STEP_SUMMARY"
+
   dependencies:
     name: Dependencies
     runs-on: ubuntu-24.04
