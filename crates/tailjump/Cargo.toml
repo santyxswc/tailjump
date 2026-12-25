@@ -1,0 +1,22 @@
+[package]
+name = "tailjump"
+description = "Inspects x86-64 ELF files the way the Linux kernel sees them, and looks for signs of packing"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme = "README.md"
+keywords = ["elf", "unpacker", "malware", "linux", "reverse-engineering"]
+categories = ["parser-implementations"]
+
+[dependencies]
+tailjump-elf.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

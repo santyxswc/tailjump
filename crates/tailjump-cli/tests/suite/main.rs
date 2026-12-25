@@ -1,0 +1,17 @@
+/*
+ * @file main.rs
+ * @brief Tests that run the tailjump program.
+ * @author Santiago Caicedo
+ * @date 2026-12-24
+ * @since 0.1.0
+ * @copyright Apache-2.0
+ */
+
+//! @brief Tests that run the `tailjump` program.
+
+mod errors;
+mod hostile;
+mod mutation;
+mod random;
+mod report;
+mod support;

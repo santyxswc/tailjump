@@ -1,0 +1,31 @@
+[package]
+name = "tailjump-cli"
+description = "Command line of tailjump: inspects packed and hostile ELF files without executing them"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme = "README.md"
+keywords = ["elf", "unpacker", "malware", "linux", "reverse-engineering"]
+categories = ["command-line-utilities"]
+
+[[bin]]
+name = "tailjump"
+path = "src/main.rs"
+# The library is called tailjump too, and its documentation is the one that
+# belongs at that path.
+doc = false
+
+[dependencies]
+tailjump.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tailjump-elf.workspace = true
+
+[lints]
+workspace = true

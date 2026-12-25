@@ -6,7 +6,33 @@ Un emulador de x86-64 en modo usuario y un desempaquetador genérico de ELF, esc
 
 El nombre es el término de ingeniería inversa para el último salto del stub de un packer: el que entrega el control al programa que escondía.
 
-> **Estado: inicial.** Todavía no hay ninguna versión publicada. Existe la primera pieza: [`tailjump-elf`](crates/tailjump-elf), un parser que acepta lo que carga el kernel de Linux ([cómo sigue al cargador](docs/elf-loading.md)). Las decisiones de las que parte el proyecto están en [`docs/adr`](docs/adr/README.md) y las amenazas que tiene que resistir en [`docs/threat-model.md`](docs/threat-model.md). La primera versión, la 0.1, solo inspeccionará archivos ELF.
+> **Estado: inicial.** Todavía no hay ninguna versión publicada. Existen dos piezas: [`tailjump-elf`](crates/tailjump-elf), un parser que acepta lo que carga el kernel de Linux ([cómo sigue al cargador](docs/elf-loading.md)), y el comando [`tailjump info`](crates/tailjump-cli), que describe un archivo ELF sin ejecutarlo. Las decisiones de las que parte el proyecto están en [`docs/adr`](docs/adr/README.md) y las amenazas que tiene que resistir en [`docs/threat-model.md`](docs/threat-model.md). La primera versión, la 0.1, solo inspeccionará archivos ELF.
+
+## Pruébalo
+
+Solo hace falta Docker. Esto compila el comando y los programas de muestra, y describe uno empaquetado con UPX:
+
+```sh
+./dev.sh images && ./dev.sh fetch
+./dev.sh cargo build --release --locked -p tailjump-cli
+./dev.sh samples sh samples/build.sh
+./dev.sh target/release/tailjump info samples/out/hello-static.upx-5.3.1
+```
+
+```text
+format       elf64 linux x86-64
+type         ET_EXEC
+entry        0x407660
+headers      5 program, 0 section
+verdict      runs: the kernel would load the file and start it; whether the program works is not known
+
+indicators (evidence of packing, not proof)
+  no_section_table       the file declares no sections, as packed files usually do
+  upx_magic              the bytes UPX! are in the file, first at offset 0x1b0
+  entry_in_last_segment  the entry point 0x407660 is in segment 1, the loadable one with the highest address, where packers put their code
+```
+
+Eso es parte de la salida. `info` muestra las cabeceras, qué haría el kernel de Linux con el archivo, los campos mal formados que el kernel ignora y los indicios de empaquetado. Nunca ejecuta el archivo, y escapa cada byte del archivo antes de imprimirlo. `--format json` escribe el mismo informe para otros programas. Los códigos de salida están en el [README del comando](crates/tailjump-cli/README.md).
 
 ## Por qué otro emulador
 
@@ -41,7 +67,7 @@ El desempaquetado no depende de los metadatos del packer. El emulador sigue cada
 
 ## Limitaciones hoy
 
-Todas: no hay nada implementado. Lo que la 1.0 cubrirá y lo que no está en el [ADR 0001](docs/adr/0001-scope-of-1-0.md). En resumen: archivos ELF estáticos de 64 bits para Linux en x86-64; sin muestras de Windows ni de macOS, sin código de 32 bits, sin hilos y sin x87 ni AVX.
+Casi todas: solo existen el parser e `info`. Todavía no se emula ni se desempaqueta nada. Lo que la 1.0 cubrirá y lo que no está en el [ADR 0001](docs/adr/0001-scope-of-1-0.md). En resumen: archivos ELF estáticos de 64 bits para Linux en x86-64; sin muestras de Windows ni de macOS, sin código de 32 bits, sin hilos y sin x87 ni AVX.
 
 tailjump es un emulador con límites declarados, no un sandbox de malware. Que una muestra se desempaquete no dice nada de si es benigna.
 

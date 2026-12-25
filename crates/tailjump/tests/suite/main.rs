@@ -1,0 +1,15 @@
+/*
+ * @file main.rs
+ * @brief Tests of the library through its public interface.
+ * @author Santiago Caicedo
+ * @date 2026-12-24
+ * @since 0.1.0
+ * @copyright Apache-2.0
+ */
+
+//! @brief Tests of the library through its public interface.
+
+mod build;
+mod entropy;
+mod indicators;
+mod report;
