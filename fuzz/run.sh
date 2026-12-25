@@ -1,0 +1,56 @@
+#!/bin/sh
+# @file run.sh
+# @brief Runs the fuzz targets for a fixed time each, from seeds that it
+#        generates. Run it in the nightly image:
+#        ./dev.sh nightly sh fuzz/run.sh <seconds> [target...]
+# @author Santiago Caicedo
+# @date 2026-12-24
+# @since 0.1.0
+# @copyright Apache-2.0
+set -eu
+
+fuzz=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+# The prebuilt cargo-fuzz is a musl binary and would take its own target.
+triple=x86_64-unknown-linux-gnu
+
+# Prints the usage and stops.
+usage() {
+    echo "usage: run.sh <seconds> [target...]" >&2
+    exit 2
+}
+
+[ $# -ge 1 ] || usage
+seconds=$1
+shift
+case $seconds in
+    '' | *[!0-9]*) usage ;;
+esac
+# libFuzzer reads 0 as no limit.
+[ "$seconds" -gt 0 ] || usage
+[ $# -gt 0 ] || set -- parse headers truncate
+
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
+trap 'exit 1' HUP INT TERM
+
+failed=
+for target in "$@"; do
+    corpus=$fuzz/corpus/$target
+    if [ -z "$(ls -A "$corpus" 2>/dev/null)" ]; then
+        cargo run --quiet --locked --manifest-path "$fuzz/Cargo.toml" --bin seeds -- "$corpus"
+    fi
+    echo "== $target: ${seconds}s"
+    # 70000 bytes hold the header and the largest program header table.
+    if cargo fuzz run --fuzz-dir "$fuzz" --target "$triple" "$target" "$corpus" -- \
+        -max_total_time="$seconds" -max_len=70000 -dict="$fuzz/elf.dict" >"$log" 2>&1; then
+        grep -E '^#[0-9]+.*cov:' "$log" | tail -n 1
+    else
+        tail -n 80 "$log"
+        failed="$failed $target"
+    fi
+done
+
+if [ -n "$failed" ]; then
+    echo "run.sh: failed:$failed (reproducers are under fuzz/artifacts/)" >&2
+    exit 1
+fi

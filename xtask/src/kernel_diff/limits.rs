@@ -53,6 +53,8 @@ fn from_texts(cpuinfo: &str, minimum: &str) -> Result<LoadLimits, String> {
     Ok(LoadLimits {
         page_size: 4096,
         task_size: task_size(cpuinfo),
+        // A constant of x86-64, whatever the paging.
+        map_window: TASK_SIZE_47,
         minimum_address: minimum
             .trim()
             .parse()
@@ -104,6 +106,7 @@ mod tests {
         let expected = LoadLimits {
             page_size: 4096,
             task_size: TASK_SIZE_56,
+            map_window: TASK_SIZE_47,
             minimum_address: 4096,
         };
         assert_eq!(from_texts("flags: la57", "4096\n"), Ok(expected));
