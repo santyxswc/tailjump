@@ -53,7 +53,23 @@ Run of 2026-12-24 on Linux 7.3.9 (`7.3.9-arch1-1`), x86-64 with four-level page 
 | 1 | accepted, killed: placement |
 | 0 | contradictions |
 
-With this overcommit mode the `memory` explanation cannot occur; only its unit tests exercise it. The behavior with five-level page tables follows from the source and from the unit tests of the crate.
+With this overcommit mode the `memory` explanation cannot occur on that machine.
+
+The same seed on two hosted CI runners, both Linux 7.0.0 (`7.0.0-1020-azure`) with `vm.overcommit_memory` 0, about 16 GiB of memory and 3 GiB of swap, measured on 2026-12-25:
+
+| Class | Four-level page tables | Five-level page tables |
+| --- | ---: | ---: |
+| Task size | 2^47 - 4096 | 2^56 - 4096 |
+| refusal, same errno | 875 | 875 |
+| killed while loading, both | 911 | 892 |
+| loads, both | 2253 | 2265 |
+| depends on the interpreter file (not compared) | 17 | 22 |
+| accepted, killed: memory | 5 | 7 |
+| accepted, killed: stack | 0 | 0 |
+| accepted, killed: placement | 1 | 1 |
+| contradictions | 0 | 0 |
+
+The counts differ between the two because the mutator takes some of its values from the limits of the machine, so the files are not the same. Every `memory` file asks for at least 512 GiB of zero-filled memory. Before the map window was modeled, the five-level runner reported 21 files as accepted and killed; 13 of them are now predicted by the crate.
 
 ## Refused: `execve` returns an error
 
