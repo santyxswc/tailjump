@@ -1,6 +1,6 @@
 # @file fuzz.yml
-# @brief Fuzzes the parser, the loader and the decoder of hostile input:
-#        briefly on every change to them, longer once a week.
+# @brief Fuzzes the parser, the loader, the decoder and the disassembly of
+#        hostile input: briefly on every change to them, longer once a week.
 # @author Santiago Caicedo
 # @date 2026-12-24
 # @since 0.1.0
@@ -12,6 +12,7 @@ on:
   push:
     branches: [main]
     paths:
+      - "crates/tailjump/**"
       - "crates/tailjump-core/**"
       - "crates/tailjump-decode-iced/**"
       - "crates/tailjump-elf/**"
@@ -20,6 +21,7 @@ on:
       - ".github/workflows/fuzz.yml"
   pull_request:
     paths:
+      - "crates/tailjump/**"
       - "crates/tailjump-core/**"
       - "crates/tailjump-decode-iced/**"
       - "crates/tailjump-elf/**"

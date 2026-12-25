@@ -12,7 +12,10 @@ keywords = ["elf", "unpacker", "malware", "linux", "reverse-engineering"]
 categories = ["parser-implementations"]
 
 [dependencies]
+tailjump-core.workspace = true
+tailjump-decode-iced.workspace = true
 tailjump-elf.workspace = true
+tailjump-linux.workspace = true
 serde.workspace = true
 
 [dev-dependencies]

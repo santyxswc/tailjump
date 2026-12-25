@@ -9,9 +9,13 @@
 
 //! @brief Inspects a hostile ELF file without executing it.
 //!
-//! This crate is the entry point of tailjump for other programs. It has
-//! one operation, [`inspect`]: it takes the bytes of a file and returns an
-//! [`Inspection`], plain data that serializes to the report of `tailjump info`.
+//! This crate is the entry point of tailjump for other programs. It has two
+//! operations:
+//!
+//! * [`inspect`] takes the bytes of a file and returns an [`Inspection`], plain
+//!   data that serializes to the report of `tailjump info`.
+//! * [`Program::load`] maps a file as the kernel does, and [`Program::sweep`]
+//!   disassembles its executable memory one [`Line`] at a time.
 //!
 //! The file is assumed to be hostile. The work is bounded by the size of the
 //! file, whatever its headers declare, and text that comes from the file is
@@ -36,6 +40,7 @@
     clippy::as_conversions
 )]
 
+mod disassembly;
 mod entropy;
 mod finding;
 mod indicators;
@@ -44,6 +49,10 @@ mod packing;
 mod rejected;
 mod text;
 
+pub use disassembly::{
+    Encoding, ImageSummary, Line, NoListing, Program, SkipReason, Stop, Summary, Sweep,
+    SweepOptions,
+};
 pub use entropy::{COMPRESSED_ENTROPY, COMPRESSED_WINDOW};
 pub use finding::{Finding, Hex, Value};
 pub use indicators::{HIGH_ENTROPY, UPX_MAGIC};
@@ -53,6 +62,7 @@ pub use packing::{
 };
 pub use rejected::Rejected;
 pub use tailjump_elf::{Errno, Refusal};
+pub use tailjump_linux::binfmt::LoadError;
 pub use text::{FileText, escape_data, escape_text};
 
 /// @brief Makes the example of the README a doctest.

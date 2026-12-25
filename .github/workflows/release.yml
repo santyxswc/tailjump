@@ -18,6 +18,7 @@ on:
       - ".github/workflows/build-release.yml"
       - ".github/workflows/release.yml"
       - "builder/install-tool.sh"
+      - "builder/licenses/**"
       - "builder/release.sh"
       - "builder/tools.lock"
       - "CHANGELOG.md"

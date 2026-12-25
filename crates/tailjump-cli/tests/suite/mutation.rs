@@ -34,7 +34,7 @@ const VALUES: [u64; 10] = [
 /// @param file The file to change. It can become shorter or longer.
 ///
 /// @param random Source of the choices.
-fn mutate(file: &mut Vec<u8>, random: &mut Random) {
+pub fn mutate(file: &mut Vec<u8>, random: &mut Random) {
     // Half of the changes go to the headers: 64 bytes and two entries of 56.
     let limit = if random.below(2) == 0 {
         176

@@ -166,7 +166,10 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "tailjump-core",
+ "tailjump-decode-iced",
  "tailjump-elf",
+ "tailjump-linux",
 ]
 
 [[package]]

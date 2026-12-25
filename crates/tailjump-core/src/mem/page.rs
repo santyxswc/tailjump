@@ -149,6 +149,15 @@ impl PageTable {
         self.0.get(&number)
     }
 
+    /// @brief Finds the first page of a range that was written.
+    ///
+    /// @param numbers Numbers of the pages. The start is not above the end.
+    ///
+    /// @return Its number, or `None` if there is none.
+    pub fn first(&self, numbers: Range<u64>) -> Option<u64> {
+        self.0.range(numbers).next().map(|(number, _)| *number)
+    }
+
     /// @brief Tells whether a write to a page needs new memory.
     ///
     /// @param number Number of the page.

@@ -171,7 +171,12 @@ fn a_file_that_the_kernel_kills_is_described_too() {
 
 #[test]
 fn help_and_version_are_plain_text() {
-    for arguments in [&["--help"][..], &["info", "--help"], &["info", "-h"]] {
+    for arguments in [
+        &["--help"][..],
+        &["info", "--help"],
+        &["info", "-h"],
+        &["disasm", "--help"],
+    ] {
         let output = tailjump().args(arguments).output().expect("it starts");
         let text = stdout(output, 0);
         assert!(text.contains("Usage: tailjump"), "{text}");

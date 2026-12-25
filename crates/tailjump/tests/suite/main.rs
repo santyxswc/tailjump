@@ -10,6 +10,7 @@
 //! @brief Tests of the library through its public interface.
 
 mod build;
+mod disassembly;
 mod entropy;
 mod indicators;
 mod packing;

@@ -13,7 +13,7 @@ use super::fault::{Access, Fault, FaultKind, WriteError};
 use super::mapping::Backing;
 use super::object::{Object, ObjectId};
 use super::page::{Bytes, Page, PageId, PageSpan, PageVersion, Patch, ZEROS};
-use super::range::{page_number, page_offset, pieces, wide};
+use super::range::{PAGE_SIZE, PageRange, page_number, page_offset, pieces, wide};
 use super::space::AddressSpace;
 
 /// @brief The page behind an address.
@@ -270,6 +270,39 @@ impl AddressSpace {
             address,
             kind: FaultKind::Unmapped,
         })
+    }
+
+    /// @brief Finds the first page of a range that takes memory of the host.
+    ///
+    /// The mapped pages before it were never written and read as zeros, or are
+    /// past the end of their object. A caller that looks for contents can jump
+    /// over them: the cost depends on the mappings in the range and not on its
+    /// size.
+    ///
+    /// @param range Where to look. It may have parts where nothing is mapped.
+    ///
+    /// @return Address of the page, or `None`. Its content can still be zeros.
+    #[must_use]
+    pub fn first_stored(&self, range: PageRange) -> Option<u64> {
+        self.mappings_from(range.start())
+            .map_while(|mapping| mapping.part(range.start(), range.end()))
+            .find_map(|part| {
+                let start = part.range.start();
+                let shared = matches!(part.backing, Backing::Shared { .. });
+                let copied = (!shared)
+                    .then(|| self.private.first(part.range.page_numbers()))
+                    .flatten()
+                    .map(|number| number.saturating_mul(PAGE_SIZE));
+                let behind = part.backing.object().and_then(|(object, offset)| {
+                    let first = page_number(offset);
+                    let count = page_number(part.range.size());
+                    let pages = &self.objects.get(&object)?.pages;
+                    let index = pages.first(first..first.saturating_add(count))?;
+                    let distance = index.saturating_sub(first).saturating_mul(PAGE_SIZE);
+                    Some(start.saturating_add(distance))
+                });
+                copied.into_iter().chain(behind).min()
+            })
     }
 
     /// @brief Reads bytes.

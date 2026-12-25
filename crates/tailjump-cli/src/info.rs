@@ -11,11 +11,9 @@
 
 use std::io;
 
-use tailjump::escape_data;
-
 use crate::args::{Format, InfoOptions};
 use crate::exit::Exit;
-use crate::input::{self, InputError};
+use crate::input;
 use crate::output;
 use crate::text::Report;
 
@@ -25,22 +23,9 @@ use crate::text::Report;
 ///
 /// @return The exit code.
 pub fn run(options: &InfoOptions) -> Exit {
-    // The analyst typed the path, but the author of the sample may have chosen
-    // the name.
-    let name = escape_data(options.file.as_os_str().as_encoded_bytes());
-    let file = match input::read(&options.file, options.max_size) {
-        Ok(file) => file,
-        Err(InputError::Io(error)) => {
-            output::complain(&format!("cannot read {name}: {error}"));
-            return Exit::Failure;
-        }
-        Err(InputError::TooLarge) => {
-            output::complain(&format!(
-                "{name} has more than {} bytes, the limit set by --max-size",
-                options.max_size
-            ));
-            return Exit::LimitExceeded;
-        }
+    let (name, file) = match input::open(&options.file, options.max_size) {
+        Ok(input) => input,
+        Err(exit) => return exit,
     };
     match (tailjump::inspect(&file), options.format) {
         (Ok(inspection), Format::Text) => {

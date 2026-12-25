@@ -19,8 +19,14 @@ export LC_ALL=C
 umask 022
 
 # Crates that are published without a license file, one per line: the name and
-# the version as in `itoa-1.0.19`, a space, and the reason to accept it.
+# the version as in `itoa-1.0.19`, a space, and the reason to accept it. It is
+# for a license that does not ask for its text to go with the program. For one
+# that does, the text is kept in builder/licenses, see its README.md.
 without_license=''
+
+# License texts of the crates whose package has none, in directories named as
+# above. The version is part of the name, so that a new version needs a new look.
+supplied_licenses=builder/licenses
 
 # Prints the usage text.
 usage() {
@@ -179,12 +185,28 @@ collect_licenses() {
             -o -iname 'copying*' -o -iname 'copyright*' -o -iname 'notice*' \) \
             -exec cp {} "$3/$crate/" \;
         if ! rmdir "$3/$crate" 2>/dev/null; then
+            [ ! -d "$supplied_licenses/$crate" ] ||
+                die "$crate has a license file now, remove $supplied_licenses/$crate"
             continue
         fi
         # The directory was empty.
+        if [ -d "$supplied_licenses/$crate" ]; then
+            mkdir "$3/$crate"
+            cp "$supplied_licenses/$crate"/* "$3/$crate/"
+            echo "release: $crate has no license file, took the one in $supplied_licenses"
+            continue
+        fi
         reason=$(printf '%s\n' "$without_license" | sed -n "s/^$crate //p")
         [ -n "$reason" ] || die "$crate has no license file, see without_license"
         echo "release: $crate has no license file: $reason"
+    done
+    # A text that no crate of the tree uses belongs to a version that is gone.
+    for kept in "$supplied_licenses"/*/; do
+        [ -d "$kept" ] || continue
+        # Not `name`: the functions of a shell script share their variables.
+        kept=$(basename "$kept")
+        printf '%s\n' "$crates" | grep -qxF -- "$kept" ||
+            die "$supplied_licenses/$kept is for a crate that is not a dependency"
     done
 }
 
