@@ -11,11 +11,13 @@
 //! without any file format or operating system.
 //!
 //! * [`mem`]: the address space of a program.
+//! * [`inst`]: the instructions the emulator executes, and the trait of the
+//!   decoder that produces them.
 //!
 //! The sample is assumed to be hostile, and it decides the arguments of almost
-//! every operation. The crate has no dependencies and does not use the standard
-//! library, and its lints deny panics, unchecked indexing, unchecked arithmetic
-//! and `as` conversions.
+//! every operation. The crate has no dependencies and names no type of a third
+//! party. It does not use the standard library, and its lints deny panics,
+//! unchecked indexing, unchecked arithmetic and `as` conversions.
 
 #![no_std]
 #![deny(
@@ -32,6 +34,7 @@
 
 extern crate alloc;
 
+pub mod inst;
 pub mod mem;
 
 /// @brief Makes the example of the README a doctest.

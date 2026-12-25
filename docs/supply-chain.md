@@ -91,15 +91,15 @@ The binary carries the list of the crates it was compiled from, so tools such as
 
 ### The dependencies in numbers
 
-`Cargo.lock` names 17 third-party crates. `cargo vet` compares them with the audits published by six organizations: Bytecode Alliance, Embark Studios, Google, ISRG, Mozilla and Zcash.
+`Cargo.lock` names 20 third-party crates. `cargo vet` compares them with the audits published by six organizations: Bytecode Alliance, Embark Studios, Google, ISRG, Mozilla and Zcash.
 
 | State | Crates |
 | --- | --- |
 | Fully audited | 2 (`heck` and `quote`) |
-| Audited from an exempted version onward | 1 (`serde_json`) |
-| Exempted | 14 |
+| Audited from an exempted version onward | 2 (`serde_json` and `spin`) |
+| Exempted | 16 |
 
-That makes 15 exemptions in `supply-chain/config.toml`. **An exemption is not an audit:** it records that the crate was accepted without one. The two audited crates only run during the build. Ten of the 17 end up in the binary, and none of those ten is fully audited.
+That makes 18 exemptions in `supply-chain/config.toml`. **An exemption is not an audit:** it records that the crate was accepted without one. The two audited crates only run during the build. Ten of the 20 end up in the binary, and none of those ten is fully audited. The instruction decoder, `iced-x86`, and the two crates it needs, `lazy_static` and `spin`, are not among them yet, because no command uses the decoder.
 
 ## Against known frameworks
 
@@ -137,7 +137,7 @@ The [published result](https://scorecard.dev/viewer/?uri=github.com/santyxswc/ta
 | --- | --- |
 | Binary-Artifacts, Dangerous-Workflow, Dependency-Update-Tool, License, Pinned-Dependencies, SAST, Security-Policy, Token-Permissions, Vulnerabilities, CI-Tests | Covered by the controls above or by the CI |
 | SBOM, Signed-Releases | Covered by the files of each release. Scorecard looks for signature files and does not verify them |
-| Fuzzing | The parser is fuzzed in CI with cargo-fuzz (`fuzz/`) |
+| Fuzzing | The parser and the instruction decoder are fuzzed in CI with cargo-fuzz (`fuzz/`) |
 | Branch-Protection | `main` is protected. Scorecard cannot read every setting with the token of a workflow, so its score can be lower than the settings deserve |
 | Code-Review, Contributors | Low, and accurate: one person maintains the project, and nobody else approves the changes |
 | Maintained | Low until the repository is 90 days old |

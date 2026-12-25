@@ -13,11 +13,10 @@
 //! Usage: `seeds DIRECTORY`. The corpus is generated so that no binary file has
 //! to be committed.
 
-use std::path::PathBuf;
 use std::process::ExitCode;
-use std::{env, fs, io};
 
 use tailjump_elf::{Header, Segment, SegmentKind};
+use tailjump_fuzz::seeds_main;
 
 /// @brief Address at which the fixed programs are linked.
 const BASE: u64 = 0x40_0000;
@@ -245,35 +244,13 @@ fn seeds() -> Vec<(&'static str, Vec<u8>)> {
     ]
 }
 
-/// @brief Writes the seeds into a directory, which is created if needed.
-///
-/// @param directory Destination.
-///
-/// @return Nothing.
-///
-/// @retval `Err` The directory or a file cannot be written.
-fn write(directory: &PathBuf) -> io::Result<()> {
-    fs::create_dir_all(directory)?;
-    for (name, bytes) in seeds() {
-        fs::write(directory.join(name), bytes)?;
-    }
-    Ok(())
-}
-
 /// @brief Writes the seeds into the directory given as the only argument.
 ///
 /// @return Failure without that argument or if a file cannot be written.
 fn main() -> ExitCode {
-    let mut arguments = env::args_os().skip(1);
-    let (Some(directory), None) = (arguments.next(), arguments.next()) else {
-        eprintln!("usage: seeds DIRECTORY");
-        return ExitCode::FAILURE;
-    };
-    match write(&PathBuf::from(directory)) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("seeds: {error}");
-            ExitCode::FAILURE
-        }
-    }
+    let seeds: Vec<_> = seeds()
+        .into_iter()
+        .map(|(name, bytes)| (name.to_owned(), bytes))
+        .collect();
+    seeds_main(&seeds)
 }

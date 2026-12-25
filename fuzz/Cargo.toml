@@ -12,6 +12,8 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+tailjump-core = { path = "../crates/tailjump-core" }
+tailjump-decode-iced = { path = "../crates/tailjump-decode-iced" }
 tailjump-elf = { path = "../crates/tailjump-elf" }
 
 [[bin]]
@@ -31,6 +33,13 @@ bench = false
 [[bin]]
 name = "truncate"
 path = "fuzz_targets/truncate.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decode"
+path = "fuzz_targets/decode.rs"
 test = false
 doc = false
 bench = false

@@ -2,7 +2,7 @@
 
 The domain of the tailjump emulator: what an x86-64 machine is, without any file format or operating system.
 
-It is under construction. What exists is the memory of an emulated program, in the module `mem`:
+It is under construction. The module `inst` has the instructions the emulator will execute: a closed set of mnemonics with their operands, and the trait of the decoder that produces them. The module `mem` has the memory of an emulated program:
 
 * **Objects and mappings.** A mapping is private, with a copy of each page it writes, or shared. Two shared mappings of an object are aliases.
 * **Every failure is a value.** A write that faults in its second page has not changed the first one.

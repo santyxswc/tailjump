@@ -13,8 +13,10 @@ authors = ["Santiago Caicedo"]
 
 [workspace.dependencies]
 tailjump = { path = "crates/tailjump", version = "0.1.0" }
+tailjump-core = { path = "crates/tailjump-core", version = "0.1.0" }
 tailjump-elf = { path = "crates/tailjump-elf", version = "0.1.0" }
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
+iced-x86 = { version = "1.22", default-features = false, features = ["no_std", "decoder", "intel"] }
 serde = { version = "1", default-features = false, features = ["std", "derive"] }
 serde_json = { version = "1", default-features = false, features = ["std"] }
 
@@ -45,6 +47,11 @@ doc_markdown = "allow"
 layer = "guest"
 depends-on = []
 external = []
+
+[workspace.metadata.layers.tailjump-decode-iced]
+layer = "guest"
+depends-on = ["tailjump-core"]
+external = ["iced-x86"]
 
 [workspace.metadata.layers.tailjump-elf]
 layer = "guest"
