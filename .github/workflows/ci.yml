@@ -23,6 +23,12 @@ env:
   # break a build on somebody's machine.
   RUSTFLAGS: -D warnings
 
+# Named explicitly, GitHub runs bash with `-o pipefail`. Without it a step such
+# as `check | tee summary` succeeds when the check fails.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   lint:
     name: Format and lints
