@@ -1,0 +1,8 @@
+# Configuration of actionlint, which finds this file by itself.
+paths:
+  .github/workflows/release.yml:
+    ignore:
+      # `$/` is the form GitHub recommends for a workflow of the same
+      # repository, and zizmor asks for it. actionlint 1.7.12 does not know it:
+      # https://github.com/rhysd/actionlint/issues/780
+      - 'reusable workflow call "\$/\.github/workflows/build-release\.yml" at "uses" is not following the format'

@@ -37,6 +37,7 @@ step "stable toolchain and tools"
 ./dev.sh run cargo fmt --manifest-path "$manifest" --check
 ./dev.sh run cargo nextest run --manifest-path "$manifest"
 ./dev.sh run cargo build --manifest-path "$manifest" --target x86_64-unknown-none
+./dev.sh run cargo auditable build --manifest-path "$manifest" --target x86_64-unknown-linux-musl
 ./dev.sh run cargo llvm-cov --version
 ./dev.sh run cargo deny --version
 ./dev.sh run cargo vet --version

@@ -34,6 +34,21 @@ indicators (evidence of packing, not proof)
 
 Eso es parte de la salida. `info` muestra las cabeceras, qué haría el kernel de Linux con el archivo, los campos mal formados que el kernel ignora y los indicios de empaquetado. Nunca ejecuta el archivo, y escapa cada byte del archivo antes de imprimirlo. `--format json` escribe el mismo informe para otros programas. Los códigos de salida están en el [README del comando](crates/tailjump-cli/README.md).
 
+## Instalar y verificar
+
+Cada [versión publicada](https://github.com/santyxswc/tailjump/releases) trae un binario estático para Linux en x86-64 y en arm64. No hay que instalarlo ni necesita bibliotecas. Con la [CLI de GitHub](https://cli.github.com) y la sesión iniciada:
+
+```sh
+archive=tailjump-0.1.0-x86_64-unknown-linux-musl.tar.gz   # o aarch64
+gh release download v0.1.0 --repo santyxswc/tailjump --pattern "$archive" --pattern SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
+gh attestation verify "$archive" --repo santyxswc/tailjump \
+  --signer-workflow santyxswc/tailjump/.github/workflows/build-release.yml
+tar -xzf "$archive"
+```
+
+`gh attestation verify` falla si el archivo no lo construyó el workflow de release de este repositorio. Junto al binario, `licenses/` trae las licencias de los crates de terceros con los que se construye. En [`docs/supply-chain.md`](docs/supply-chain.md) (en inglés) se explica cómo verificar sin conexión, cómo comprobar la lista de materiales, cómo construir tú mismo el mismo archivo y qué no cubren estas comprobaciones.
+
 ## Por qué otro emulador
 
 Emular x86-64 no es nuevo: lo hacen Unicorn, Qiling, blink y mwemu. Reparar un archivo de UPX con la cabecera alterada tampoco: hay herramientas estáticas que lo hacen mientras el stub y los bloques comprimidos sigan intactos. Este proyecto se propone hacer tres cosas de otra manera.

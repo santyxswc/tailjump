@@ -1,10 +1,14 @@
-# Pinned prebuilt tools, x86_64 Linux. Read by builder/install-tool.sh.
-# One tool per line: name version sha256 url
+# Pinned prebuilt tools for Linux. Read by builder/install-tool.sh.
+# One tool per line: name version sha256 url [architecture]
+# The architecture is what `uname -m` prints, and x86_64 when it is absent.
 cargo-nextest 0.9.154 20e8811cceb5e48aadaec635b5f8429933d358ab701891f2eebb31a8e1c080a1 https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.154/cargo-nextest-0.9.154-x86_64-unknown-linux-musl.tar.gz
 cargo-deny 0.22.3 f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/cargo-deny-0.22.3-x86_64-unknown-linux-musl.tar.gz
 cargo-vet 0.10.5 b4f365ae6acf5f4600e3d4f39102e1ea01228e8b91690ca928324a0aadc267ae https://github.com/mozilla/cargo-vet/releases/download/v0.10.5/cargo-vet-x86_64-unknown-linux-gnu.tar.xz
 cargo-llvm-cov 0.9.4 bbb821cd0a04d712d80a667724b86139373fdf534e51cdbf158ece6d90613267 https://github.com/taiki-e/cargo-llvm-cov/releases/download/v0.9.4/cargo-llvm-cov-x86_64-unknown-linux-musl.tar.gz
 cargo-auditable 0.7.8 6de0005fc0d414551da45d679bca258565d521ff8ee51c9da10ceed6b957a033 https://github.com/rust-secure-code/cargo-auditable/releases/download/v0.7.8/cargo-auditable-x86_64-unknown-linux-musl.tar.xz
+cargo-auditable 0.7.8 3a84e9242f1309e519e7eeb941e08c7857ca62ce663913c222a73481120461a5 https://github.com/rust-secure-code/cargo-auditable/releases/download/v0.7.8/cargo-auditable-aarch64-unknown-linux-musl.tar.xz aarch64
+syft 1.58.0 8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8 https://github.com/anchore/syft/releases/download/v1.58.0/syft_1.58.0_linux_amd64.tar.gz
+syft 1.58.0 3d9c44f7ce58599d3bd81461dfec1db79d0df5590485376831b079896448b1e2 https://github.com/anchore/syft/releases/download/v1.58.0/syft_1.58.0_linux_arm64.tar.gz aarch64
 cargo-mutants 27.1.0 dfe6dc37d0342c891d2829b5a695aa57c2d0edecef7e7d0399a30cc6e206411e https://github.com/sourcefrog/cargo-mutants/releases/download/v27.1.0/cargo-mutants-x86_64-unknown-linux-gnu.tar.gz
 cargo-fuzz 0.13.2 b5b704018b63e0f151c17a057ac53b5111e1db545d1b9f72fee79f08a545931c https://github.com/rust-fuzz/cargo-fuzz/releases/download/0.13.2/cargo-fuzz-0.13.2-x86_64-unknown-linux-musl.tar.gz
 cargo-semver-checks 0.52.0 4fc67b86b97db25d0bb8b0b0b90210cdf59289c19af5b2ab75e1f6b6c2afc771 https://github.com/obi1kenobi/cargo-semver-checks/releases/download/v0.52.0/cargo-semver-checks-x86_64-unknown-linux-musl.tar.gz
