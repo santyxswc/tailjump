@@ -137,6 +137,7 @@ jobs:
         run: >-
           cargo build --locked --target x86_64-unknown-none
           -p tailjump-core -p tailjump-decode-iced -p tailjump-elf -p tailjump-linux
+          -p tailjump-unpack -p tailjump-unpack-elf
 
   other-hosts:
     name: Type-check for Windows and macOS
@@ -275,6 +276,12 @@ jobs:
             ./dev.sh sh samples/run.sh
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
+      # Each one hides a program that is known: where it starts, its bytes and
+      # that the file made from its memory runs on this processor.
+      - name: Unpack the samples that unpack themselves
+        run: >-
+          ./dev.sh cargo test --locked -p tailjump-unpack-elf --test suite samples
+          -- --ignored
       # Without the system call filter, as in the job above and for the same
       # reason.
       - name: Load each sample and compare the memory with that of the kernel
@@ -293,6 +300,15 @@ jobs:
             echo '```text'
             ./dev.sh sh -c 'TAILJUMP_KERNEL_DIFF=1 cargo run --release --locked -p xtask -- syscall-diff'
             echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # The result of the project: each packed sample against the program that it
+      # was before. It fails if fewer are right than what is recorded.
+      - name: Unpack each packed sample and compare it with the original
+        run: |
+          {
+            ./dev.sh samples sh samples/upx.sh >&2
+            ./dev.sh sh -c 'TAILJUMP_KERNEL_DIFF=1 cargo run --release --locked -p xtask -- matrix'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
   dependencies:

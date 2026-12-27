@@ -13,7 +13,10 @@ use std::ffi::OsString;
 use std::io::{self, Write};
 use std::time::Duration;
 
-use tailjump::{NoRun, Outcome, Run, RunLimit, RunOptions, SystemCallRecord, escape_data};
+use tailjump::{
+    MissingFiles, NoRun, Outcome, Run, RunLimit, RunOptions, SystemCallRecord, UnknownSystemCalls,
+    escape_data,
+};
 
 use crate::args::{EmulationOptions, Format};
 use crate::exit::Exit;
@@ -53,7 +56,7 @@ pub fn run(options: &EmulationOptions) -> Exit {
 /// @param options The arguments of the command.
 ///
 /// @return The options.
-fn translate(options: &EmulationOptions) -> RunOptions {
+pub fn translate(options: &EmulationOptions) -> RunOptions {
     let bytes = |text: &OsString| text.as_encoded_bytes().to_vec();
     let mut run = RunOptions {
         program_name: options.argv0.as_ref().map(bytes),
@@ -106,7 +109,7 @@ const fn exit_of(outcome: &Outcome) -> Exit {
 /// @param format Format of the output.
 ///
 /// @return The exit code.
-fn explain(name: &str, error: &NoRun, format: Format) -> Exit {
+pub fn explain(name: &str, error: &NoRun, format: Format) -> Exit {
     let (what, exit) = match error.kind() {
         "limit" => ("exceeds a limit", Exit::LimitExceeded),
         "arguments" => ("cannot receive its arguments", Exit::Usage),
@@ -132,7 +135,7 @@ fn explain(name: &str, error: &NoRun, format: Format) -> Exit {
 /// @param outcome How it ended.
 ///
 /// @return The explanation.
-fn describe(outcome: &Outcome) -> String {
+pub fn describe(outcome: &Outcome) -> String {
     match outcome {
         Outcome::Exited { code } => format!("exited with code {code}"),
         Outcome::Killed {
@@ -158,10 +161,14 @@ fn describe(outcome: &Outcome) -> String {
             RunLimit::Time => "it reached the limit set by --timeout",
             RunLimit::Output => "it reached the limit set by --max-output",
             RunLimit::Mappings => "it divided its memory in too many pieces",
+            RunLimit::Layers => "it wrote and executed too many layers of code",
+            RunLimit::Candidates => "it has too many candidates for the entry point",
+            RunLimit::Tracking => "it wrote more memory than the analysis can follow",
             // The enum is open. The other limit has no option.
             _ => "it used all the memory that the emulator gives",
         }
         .to_owned(),
+        Outcome::Settled => "it did nothing new for as long as --lookahead says".to_owned(),
         // The enum is open, and this version has no other outcome.
         _ => "for an unknown reason".to_owned(),
     }
@@ -212,7 +219,25 @@ fn write_text(out: &mut dyn Write, name: &str, result: &Run) -> io::Result<()> {
             writeln!(out, "  {}  {}", piece.stream, escape_data(line))?;
         }
     }
-    let unknown = &result.unknown_system_calls;
+    unknown_and_missing(out, &result.unknown_system_calls, &result.missing_files)
+}
+
+/// @brief Writes what the emulator lacked, if it did.
+///
+/// @param out Destination.
+///
+/// @param unknown The system calls.
+///
+/// @param missing The files.
+///
+/// @return Nothing.
+///
+/// @retval `Err(io::Error)` The destination failed.
+pub fn unknown_and_missing(
+    out: &mut dyn Write,
+    unknown: &UnknownSystemCalls,
+    missing: &MissingFiles,
+) -> io::Result<()> {
     if unknown.total > 0 {
         writeln!(
             out,
@@ -228,7 +253,6 @@ fn write_text(out: &mut dyn Write, name: &str, result: &Run) -> io::Result<()> {
         }
         more(out, unknown.total, unknown.first.len())?;
     }
-    let missing = &result.missing_files;
     if missing.total > 0 {
         writeln!(
             out,
@@ -254,7 +278,7 @@ fn write_text(out: &mut dyn Write, name: &str, result: &Run) -> io::Result<()> {
 /// @return Nothing.
 ///
 /// @retval `Err(io::Error)` The destination failed.
-fn more(out: &mut dyn Write, total: u64, shown: usize) -> io::Result<()> {
+pub fn more(out: &mut dyn Write, total: u64, shown: usize) -> io::Result<()> {
     let rest = total.saturating_sub(u64::try_from(shown).unwrap_or(u64::MAX));
     if rest > 0 {
         writeln!(out, "  and {rest} more")?;

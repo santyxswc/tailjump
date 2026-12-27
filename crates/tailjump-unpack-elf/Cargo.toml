@@ -1,0 +1,24 @@
+[package]
+name = "tailjump-unpack-elf"
+description = "ELF profile of the tailjump unpacker: evidence that an x86-64 Linux program starts, and rebuilders that turn its memory into a file"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme = "README.md"
+keywords = ["unpacker", "elf", "upx", "malware", "no-std"]
+categories = ["no-std", "emulators"]
+
+[dependencies]
+tailjump-core = { workspace = true }
+tailjump-elf = { workspace = true }
+tailjump-unpack = { workspace = true }
+
+[dev-dependencies]
+tailjump-decode-iced = { workspace = true }
+tailjump-linux = { workspace = true }
+
+[lints]
+workspace = true

@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `tailjump unpack` runs a packed program inside the emulator, finds the original entry point and rebuilds the program as a new file, which is private and not executable. It decides with evidence, and says all of it, also about the candidates that it did not choose. If the entry point is not confirmed there is no file, and the exit code is 8. `--oep` takes an address of the analyst. The report is `tailjump.unpack/1`, and the library has the same as `unpack`.
+- `cargo xtask matrix` unpacks every packed sample and compares the result with the original program: the entry point, each `PT_LOAD` segment, and what it does on a real processor. `docs/unpacking.md` has the results, next to those of `upx -d`. The 370 static samples of UPX 3.96, 4.2.4, 5.0.0 and 5.3.1 are right, 196 of them edited after packing. `upx -d` unpacks 41 of those 196. Dynamic programs and libraries are not unpacked yet.
 - Programs packed with UPX 3.96, 4.2.4, 5.0.0 and 5.3.1 unpack themselves under `tailjump run` and get to the original program. Those without a C library run to their end. `cargo xtask syscall-diff` compares each static one with the kernel up to that point: the initial stack, every system call, and all the memory at the original entry point. `docs/running.md` has the results.
 - Fourteen system calls: `read`, `pread64`, `open`, `openat`, `close`, `lseek`, `readlink`, `ftruncate`, `memfd_create`, `mmap`, `mprotect`, `munmap`, `msync` and `brk`, with the errors of Linux in its order. A program can open itself and what `RunOptions::files` has. No other file exists for it, and the report lists what it looked for in the new field `missing_files`.
 - `tailjump run` has the options `--program-path`, `--argv0`, `--env` and `--clear-env`. The limit `mappings` is new in the report.
@@ -16,6 +18,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- In `tailjump-unpack`, the signal `sealed` has a weight of 0. It was at every step of the stubs of UPX, and with `last_transition` it confirmed a stub that had failed as if it were the program.
+- In `tailjump-unpack`, `Config::entry` chooses the entry point, with the verdict `Chosen`, and `Effects::resized` says that a file in memory has another size.
 - A program sees `/home/user/program` as its path and its name, and not the path that was given to `tailjump`. It has a small environment, and the auxiliary vector and the layout of the stack are those of Linux.
 - In the library, `RunOptions::arguments` no longer has the name of the program. It is `program_name`.
 - `cargo xtask difftest` knows one more difference between processors: when `cmps` can read neither operand, some models of AMD report the one of RSI and not the one of RDI. AMD Zen 4 does it in `repe cmpsb`, and AMD Zen 5 in `cmpsb`. The emulator is as it was, and agrees with AMD Zen 3 and Intel Xeon 6.
@@ -34,6 +38,9 @@ tailjump now executes. It has the integer instructions that the UPX stubs use, c
 - In `tailjump-core`, the machine (`machine`): a processor and its memory, with a loop that runs until something needs attention and returns the reason. It has a budget in which every iteration of a `rep` counts, time slices, and hooks that observe instructions, writes and branches and can ask for a stop. Cloning it is a snapshot. It keeps decoded instructions, and code that changes itself is never executed from an old copy.
 - Seven instructions more: `bsf`, `bt`, `div`, `hlt`, `mul`, `shld` and `shrd`. `tailjump disasm` no longer marks them, and it marks nothing in the code of the UPX stubs that direct branches reach.
 - Differential tests of single instructions, `cargo xtask difftest`: the emulator, the processor of the machine and Unicorn execute the same generated states, one instruction at a time and in short sequences, and a difference without an explanation fails. `docs/fidelity.md` has the results, the method, what the architecture leaves undefined and every known difference. Unicorn is only compiled for these tests and is not in anything that is published.
+- `tailjump-unpack`, a `no_std` crate that finds where a packed program really starts. It knows which code wrote each byte, keeps the state of the program at each candidate, goes on to see what happens next, and decides with the evidence for and against all of them. The answer can be that it is not sure, and says why. Everything that a sample can make grow has a limit. No command uses it yet, and it has only been tried on programs written for it; `docs/unpacking.md` has the method, the results and how it fails, and `docs/design.md` the reasons.
+- `tailjump-unpack-elf`, a `no_std` crate with the evidence that a Linux program leaves when it starts, and two ways to make an ELF file from its memory: with the header that is there, or with a new one.
+- In `tailjump-elf`, `write` makes a file from its headers and its contents. It refuses to write one that would be read in a different way.
 
 ## [0.2.0] - 2026-12-25
 

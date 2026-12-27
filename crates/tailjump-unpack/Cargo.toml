@@ -1,0 +1,21 @@
+[package]
+name = "tailjump-unpack"
+description = "Finds where a packed program really starts inside the tailjump x86-64 emulator: layers of generated code, candidates, evidence and memory dumps"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme = "README.md"
+keywords = ["unpacker", "emulator", "x86-64", "malware", "no-std"]
+categories = ["no-std", "emulators"]
+
+[dependencies]
+tailjump-core = { workspace = true }
+
+[dev-dependencies]
+tailjump-decode-iced = { workspace = true }
+
+[lints]
+workspace = true

@@ -175,6 +175,7 @@ compile() {
 gcc -std=c11 -O2 -Wall -Wextra -Werror -o "$tools/tamper" src/tamper.c
 gcc -std=c11 -O2 -Wall -Wextra -Werror -o "$tools/noise" src/noise.c
 gcc -std=c11 -O2 -Wall -Wextra -Werror -o "$tools/load" src/load.c
+gcc -std=c11 -O2 -Wall -Wextra -Werror -o "$tools/cipher" src/unpacking/cipher.c
 "$tools/noise" 65536 >"$tools/noise.bin"
 
 nasm -f elf64 -o "$tools/hello.o" src/hello.asm
@@ -225,6 +226,81 @@ for program in strings errors stack calls; do
     esac
     [ "$(printf '%s\n' "$output" | head -n 1)" = "$first" ] || die "$program prints $output"
 done
+
+# The programs that unpack themselves, for the unpacking engine
+# (docs/unpacking.md). Next to each one there is the program that it hides, as it
+# has to be in memory, and a list with its address and its entry point.
+mkdir "$out/unpacking"
+hidden=$tools/unpacking
+mkdir "$hidden"
+
+# Assembles a flat binary: its name, its source and options for nasm.
+flat() {
+    name=$1
+    source=$2
+    shift 2
+    nasm -f bin "$@" -o "$hidden/$name" "src/unpacking/$source.asm"
+}
+
+# Encrypts a flat binary: its name and the key.
+encrypt() {
+    "$tools/cipher" "$2" <"$hidden/$1" >"$hidden/$1.encrypted"
+}
+
+# Links a program with one segment that can be written and executed, checks it and
+# notes what it hides: its name, its source, the hidden program, the address of
+# that program or "oep" if it starts at the entry point, and options for nasm.
+add_unpacking() {
+    name=$1
+    source=$2
+    program=$3
+    address=$4
+    shift 4
+    nasm -f elf64 "$@" -o "$tools/$name.o" "src/unpacking/$source.asm"
+    ld -N --no-warn-rwx-segments --section-start=.target=0x500000 \
+        -o "$out/unpacking/$name" "$tools/$name.o"
+    code=0
+    output=$("$out/unpacking/$name") || code=$?
+    [ "$code" -eq 0 ] || die "$name ends with code $code"
+    [ "$output" = 'hello from tailjump' ] || die "$name prints $output"
+    oep=$(nm "$out/unpacking/$name" | sed -n 's/^\([0-9a-f]*\) . oep$/0x\1/p')
+    [ -n "$oep" ] || die "$name has no symbol oep"
+    [ "$address" != oep ] || address=$oep
+    cp "$hidden/$program" "$out/unpacking/$name.program"
+    printf 'program %s\noep %s\n' "$address" "$oep" >"$out/unpacking/$name.facts"
+}
+
+flat payload payload
+flat generator generator
+encrypt payload 0x21
+encrypt generator 0x22
+next() {
+    printf '%s"%s/%s.encrypted"' -DNEXT= "$hidden" "$1"
+}
+add_unpacking one-layer xor payload oep "$(next payload)" -DKEY=0x21 -DOEP_OFFSET=0
+add_unpacking generates-code xor generator oep "$(next generator)" -DKEY=0x22 -DOEP_OFFSET=0
+# Each layer has the next one at its end.
+flat inner xor "$(next payload)" -DKEY=0x21
+encrypt inner 0x33
+offset=$(($(stat -c %s "$hidden/inner") - $(stat -c %s "$hidden/payload")))
+add_unpacking two-layers xor payload oep "$(next inner)" -DKEY=0x33 -DOEP_OFFSET="$offset"
+# The middle one does not jump.
+flat middle xor "$(next inner)" -DKEY=0x33 -DFALL
+encrypt middle 0x44
+offset=$(($(stat -c %s "$hidden/middle") - $(stat -c %s "$hidden/payload")))
+add_unpacking three-layers xor payload oep "$(next middle)" -DKEY=0x44 -DOEP_OFFSET="$offset"
+add_unpacking decoy decoy payload oep "$(next payload)" -DKEY=0x21
+add_unpacking trampoline trampoline payload oep "$(next payload)" -DKEY=0x21
+add_unpacking moved moved payload oep "$(next payload)" -DKEY=0x21
+
+# The program of this one is a whole ELF file, cut where its segment ends.
+nasm -f elf64 -o "$tools/original.o" src/unpacking/original.asm
+ld -s -z noseparate-code -Ttext-segment=0x500000 -o "$hidden/original.whole" "$tools/original.o"
+size=$(readelf -lW "$hidden/original.whole" | awk '$1 == "LOAD" { print $5 }')
+entry=$(readelf -hW "$hidden/original.whole" | sed -n 's/.*Entry point address: *//p')
+head -c "$((size))" "$hidden/original.whole" >"$hidden/original"
+encrypt original 0x55
+add_unpacking upx-shape upx-shape original 0x500000 "$(next original)" -DKEY=0x55 -DOEP="$entry"
 
 add_program hello-asm plain 'nasm, static, no libc'
 add_program hello-asm-writable plain 'nasm, static, one segment that is writable and executable'

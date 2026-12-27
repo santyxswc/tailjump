@@ -17,6 +17,8 @@ tailjump-core = { path = "crates/tailjump-core", version = "0.3.0" }
 tailjump-decode-iced = { path = "crates/tailjump-decode-iced", version = "0.3.0" }
 tailjump-elf = { path = "crates/tailjump-elf", version = "0.3.0" }
 tailjump-linux = { path = "crates/tailjump-linux", version = "0.3.0" }
+tailjump-unpack = { path = "crates/tailjump-unpack", version = "0.3.0" }
+tailjump-unpack-elf = { path = "crates/tailjump-unpack-elf", version = "0.3.0" }
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
 iced-x86 = { version = "1.22", default-features = false, features = ["no_std", "decoder", "intel"] }
 serde = { version = "1", default-features = false, features = ["std", "derive"] }
@@ -65,9 +67,28 @@ layer = "guest"
 depends-on = ["tailjump-core", "tailjump-elf"]
 external = []
 
+# The engine knows no file format and no system. `cargo xtask layers` also has
+# this in its code, so changing the entry is not enough.
+[workspace.metadata.layers.tailjump-unpack]
+layer = "guest"
+depends-on = ["tailjump-core"]
+external = []
+
+[workspace.metadata.layers.tailjump-unpack-elf]
+layer = "guest"
+depends-on = ["tailjump-core", "tailjump-elf", "tailjump-unpack"]
+external = []
+
 [workspace.metadata.layers.tailjump]
 layer = "host"
-depends-on = ["tailjump-core", "tailjump-decode-iced", "tailjump-elf", "tailjump-linux"]
+depends-on = [
+    "tailjump-core",
+    "tailjump-decode-iced",
+    "tailjump-elf",
+    "tailjump-linux",
+    "tailjump-unpack",
+    "tailjump-unpack-elf",
+]
 external = ["serde"]
 
 [workspace.metadata.layers.tailjump-cli]

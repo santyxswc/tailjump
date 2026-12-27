@@ -215,6 +215,26 @@ fn a_guest_crate_only_depends_on_guest_crates() {
 }
 
 #[test]
+fn the_unpacking_engine_knows_no_format_even_if_its_entry_says_so() {
+    let sentence = |target| {
+        format!("tailjump-unpack: depends on {target}, and it knows no file format and no system")
+    };
+    for target in ["tailjump-elf", "tailjump-linux", "tailjump-unpack-elf"] {
+        for kind in [Value::Null, json!("dev"), json!("build")] {
+            let packages = [
+                package("tailjump-unpack", &[member(target, &kind)]),
+                package(target, &[]),
+            ];
+            let layers = json!({
+                "tailjump-unpack": entry("guest", &[target], &[]),
+                target: entry("guest", &[], &[]),
+            });
+            assert_eq!(check(&packages, &layers), [sentence(target)]);
+        }
+    }
+}
+
+#[test]
 fn what_is_shipped_does_not_depend_on_tools() {
     for (kind, name) in [
         (Value::Null, "dependency"),

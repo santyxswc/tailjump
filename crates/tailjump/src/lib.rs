@@ -9,7 +9,7 @@
 
 //! @brief Inspects a hostile ELF file, and runs it inside an emulator.
 //!
-//! This crate is the entry point of tailjump for other programs. It has three
+//! This crate is the entry point of tailjump for other programs. It has four
 //! operations:
 //!
 //! * [`inspect`] takes the bytes of a file and returns an [`Inspection`], plain
@@ -18,10 +18,12 @@
 //!   disassembles its executable memory one [`Line`] at a time.
 //! * [`run()`] executes a program inside the emulator and returns a [`Run`]: how
 //!   it ended and what it wrote. [`support()`] lists what the emulator has.
+//! * [`unpack()`] does the same with a packed program, finds where the original
+//!   one starts and returns an [`Unpacking`], with a file made from its memory.
 //!
 //! The file is assumed to be hostile and never runs on this machine. The work is
 //! bounded by the size of the file, whatever its headers declare, or by the
-//! limits in [`RunOptions`]. Text that comes from the file is
+//! limits in [`RunOptions`] and [`UnpackOptions`]. Text that comes from the file is
 //! escaped wherever it is displayed or serialized. See [`FileText`].
 //!
 //! ```
@@ -53,6 +55,7 @@ mod packing;
 mod rejected;
 mod support;
 mod text;
+mod unpacking;
 
 pub use disassembly::{
     Encoding, ImageSummary, Line, NoListing, Program, SkipReason, Stop, Summary, Sweep,
@@ -73,7 +76,12 @@ pub use rejected::Rejected;
 pub use support::{InstructionSupport, Support, SystemCallSupport, support};
 pub use tailjump_elf::{Errno, Refusal};
 pub use tailjump_linux::binfmt::{LoadError, StackError};
+pub use tailjump_unpack::{AnalysisLimits, Doubt};
 pub use text::{FileText, escape_data, escape_text};
+pub use unpacking::{
+    BranchRecord, CandidateRecord, EvidenceRecord, LayerRecord, RebuiltFile, RegionRecord,
+    TransitionRecord, UnpackOptions, UnpackVerdict, Unpacking, unpack,
+};
 
 /// @brief Makes the example of the README a doctest.
 #[cfg(doctest)]

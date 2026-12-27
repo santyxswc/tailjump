@@ -22,6 +22,9 @@
 //! * [`Anomaly`]: a field is malformed and the kernel does not care.
 //!   [`Elf::anomalies`] lists them.
 //!
+//! [`write()`] makes a file from headers and contents, and refuses to write
+//! anything that [`parse`] would read differently.
+//!
 //! The input is assumed to be hostile. The crate has no dependencies and does
 //! not use the standard library, and its lints deny panics, unchecked indexing,
 //! unchecked arithmetic and `as` conversions.
@@ -73,6 +76,7 @@ mod header;
 mod load;
 mod refusal;
 mod segment;
+mod write;
 
 pub use anomaly::Anomaly;
 pub use elf::{Elf, parse};
@@ -80,6 +84,7 @@ pub use header::{FileType, Header};
 pub use load::{LoadFailure, LoadLimits};
 pub use refusal::{Errno, Refusal};
 pub use segment::{Segment, SegmentFlags, SegmentKind};
+pub use write::{Part, WriteError, write};
 
 /// @brief Makes the example of the README a doctest.
 #[cfg(doctest)]

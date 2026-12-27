@@ -173,6 +173,8 @@ dependencies = [
  "tailjump-decode-iced",
  "tailjump-elf",
  "tailjump-linux",
+ "tailjump-unpack",
+ "tailjump-unpack-elf",
 ]
 
 [[package]]
@@ -201,6 +203,8 @@ dependencies = [
  "tailjump-decode-iced",
  "tailjump-elf",
  "tailjump-linux",
+ "tailjump-unpack",
+ "tailjump-unpack-elf",
 ]
 
 [[package]]
@@ -209,6 +213,22 @@ version = "0.3.0"
 dependencies = [
  "tailjump-core",
  "tailjump-elf",
+]
+
+[[package]]
+name = "tailjump-unpack"
+version = "0.3.0"
+dependencies = [
+ "tailjump-core",
+]
+
+[[package]]
+name = "tailjump-unpack-elf"
+version = "0.3.0"
+dependencies = [
+ "tailjump-core",
+ "tailjump-elf",
+ "tailjump-unpack",
 ]
 
 [[package]]

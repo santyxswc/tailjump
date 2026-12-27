@@ -14,6 +14,8 @@ mod doc_style;
 mod kernel_diff;
 mod layers;
 mod load_diff;
+mod matrix;
+mod samples;
 mod support;
 mod syscall_diff;
 mod workspace;
@@ -40,7 +42,10 @@ const USAGE: &str = "usage: cargo xtask <subcommand> [arguments]
       time
   syscall-diff [DIR]
       run the packed samples of DIR, samples/out by default, on the running
-      kernel and in the emulator, and compare them up to the original program";
+      kernel and in the emulator, and compare them up to the original program
+  matrix [--samples DIR] [--write-doc]
+      unpack every packed sample of DIR, samples/out by default, and compare the
+      result with the original; fails if it is worse than what is recorded";
 
 /// @brief A subcommand: takes the arguments after its name.
 type Subcommand = fn(&[String]) -> Result<(), String>;
@@ -59,6 +64,7 @@ fn subcommand(name: &str) -> Option<Subcommand> {
         "support" => Some(support::run),
         "difftest" => Some(difftest::run),
         "syscall-diff" => Some(syscall_diff::run),
+        "matrix" => Some(matrix::run),
         _ => None,
     }
 }

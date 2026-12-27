@@ -21,5 +21,8 @@ Decisions that shape tailjump, written in the [MADR](https://adr.github.io/madr/
 | [0015](0015-exit-codes-and-escaped-output.md) | Give each way of stopping its own exit code, and write the output of the sample as escaped text |
 | [0016](0016-virtual-files-and-own-path.md) | Give the program only files that were named, and a path of its own that is made up |
 | [0017](0017-errors-of-linux-and-limits-of-the-emulator.md) | Return ENOMEM only when Linux would, and end the run at the limits of the emulator |
+| [0018](0018-generated-code-by-byte-of-the-physical-page.md) | Track generated code for each byte of the physical page |
+| [0019](0019-candidates-and-a-verdict-by-evidence.md) | Keep every candidate for the entry point and decide with evidence |
+| [0020](0020-only-an-accepted-entry-point-gives-a-file.md) | Rebuild a file only for an entry point that is confirmed or chosen, and create it private |
 
 A record is not edited once accepted, except to fix errors. A decision that changes gets a new record that supersedes the old one.
