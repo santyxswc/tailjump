@@ -15,6 +15,8 @@
 //! * [`inst`]: the instructions the emulator executes, and the trait of the
 //!   decoder that produces them.
 //! * [`exec`]: what each instruction does to the registers and the memory.
+//! * [`machine`]: the processor and the memory together, and the loop that runs
+//!   a program until something needs attention.
 //!
 //! The sample is assumed to be hostile, and it decides the arguments of almost
 //! every operation. The crate has no dependencies and names no type of a third
@@ -39,6 +41,7 @@ extern crate alloc;
 pub mod cpu;
 pub mod exec;
 pub mod inst;
+pub mod machine;
 pub mod mem;
 
 /// @brief Makes the example of the README a doctest.

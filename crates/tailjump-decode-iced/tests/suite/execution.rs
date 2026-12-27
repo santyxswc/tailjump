@@ -19,7 +19,8 @@ use tailjump_decode_iced::IcedDecoder;
 
 use crate::cases;
 use crate::random::Random;
-use crate::stepping::{self, State};
+use crate::state::State;
+use crate::stepping;
 
 /// @brief Address of the programs.
 const CODE: u64 = 0x40_0000;

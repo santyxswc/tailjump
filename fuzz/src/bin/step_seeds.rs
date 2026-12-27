@@ -1,15 +1,15 @@
 /*
  * @file step_seeds.rs
- * @brief Writes the seed corpus of the execution fuzz target.
+ * @brief Writes the seed corpus of the fuzz targets that execute.
  * @author Santiago Caicedo
  * @date 2026-12-27
  * @since 0.3.0
  * @copyright Apache-2.0
  */
 
-//! @brief Writes the seed corpus of the execution fuzz target: the encodings
-//! that the tests of the decoder list, each with registers that point to memory
-//! and with small numbers.
+//! @brief Writes the seed corpus of the fuzz targets that execute, `step` and
+//! `run`: the encodings that the tests of the decoder list and the programs of
+//! its tests, each with registers that point to memory and with small numbers.
 //!
 //! Usage: `step_seeds DIRECTORY`.
 
@@ -19,6 +19,8 @@ use tailjump_fuzz::seeds_main;
 
 #[path = "../../../crates/tailjump-decode-iced/tests/suite/cases.rs"]
 mod cases;
+#[path = "../../../crates/tailjump-decode-iced/tests/suite/programs.rs"]
+mod programs;
 
 /// @brief Writes the seeds into the directory given as the only argument.
 ///
@@ -33,6 +35,7 @@ fn main() -> ExitCode {
         .chain(unsupported)
         .chain(cases::invalid())
         .chain(cases::incomplete())
+        .chain(programs::all().map(|(_, code)| code))
         .enumerate()
         .flat_map(|(number, bytes)| {
             states.map(|(name, register)| {

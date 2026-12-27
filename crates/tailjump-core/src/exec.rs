@@ -63,6 +63,7 @@ pub use undefined::{Undefined, undefined};
 
 use crate::cpu::{Cpu, Flags};
 use crate::inst::{DecodeError, Decoder, Gpr, Inst, Mem, Mnemonic, Operand, Reg, Repeat, Width};
+use crate::machine::Write;
 use crate::mem::{Access, AddressSpace};
 use alu::{Outcome, Product};
 
@@ -176,21 +177,56 @@ pub fn fetch<D: Decoder>(cpu: &Cpu, space: &AddressSpace, decoder: &D) -> Result
 ///
 /// @post After an error, the processor and the memory have not changed.
 pub fn execute(cpu: &mut Cpu, space: &mut AddressSpace, inst: &Inst) -> Result<Step, StepError> {
+    perform(cpu, space, inst, None).map(|effect| effect.step)
+}
+
+/// @brief What an executed instruction did, for whoever observes it.
+pub(crate) struct Effect {
+    /// @brief What is left to do.
+    pub step: Step,
+    /// @brief Whether it was a branch that was taken, even to the instruction
+    /// that follows it.
+    pub jumped: bool,
+}
+
+/// @brief Does what [`execute`] says, and tells more about it.
+///
+/// @param cpu The processor, with RIP at the instruction.
+///
+/// @param space The memory.
+///
+/// @param inst The instruction, decoded for that address.
+///
+/// @param write Receives the write to memory, if somebody wants it and there is
+/// one. No instruction does two.
+///
+/// @return What the instruction did.
+///
+/// @retval `Err(StepError)` It was not executed. Nothing changed.
+pub(crate) fn perform(
+    cpu: &mut Cpu,
+    space: &mut AddressSpace,
+    inst: &Inst,
+    write: Option<&mut Option<Write>>,
+) -> Result<Effect, StepError> {
     let next = cpu.rip().wrapping_add(inst.length().into());
     let mut executor = Executor {
         cpu,
         space,
         inst,
         next,
+        write,
     };
-    let (rip, step) = match executor.run()? {
+    let flow = executor.run()?;
+    let jumped = matches!(flow, Flow::Jump(_));
+    let (rip, step) = match flow {
         Flow::Next => (next, Step::Finished),
         Flow::Again => (cpu.rip(), Step::Repeating),
         Flow::Jump(target) => (target, Step::Finished),
         Flow::Kernel => (next, Step::Syscall),
     };
     cpu.set_rip(rip);
-    Ok(step)
+    Ok(Effect { step, jumped })
 }
 
 /// @brief An instruction and what it works on.
@@ -203,6 +239,8 @@ struct Executor<'a> {
     inst: &'a Inst,
     /// @brief Address of the instruction after it.
     next: u64,
+    /// @brief Receives the write to memory, if somebody wants it.
+    write: Option<&'a mut Option<Write>>,
 }
 
 impl Executor<'_> {
@@ -387,9 +425,26 @@ impl Executor<'_> {
     ) -> Result<(), StepError> {
         let bytes = value.to_le_bytes();
         let bytes = bytes.get(..width.bytes().into()).unwrap_or_default();
+        let refuse = |error| StepError::write(error, stack);
+        let Some(record) = &mut self.write else {
+            return self.space.write(address, bytes).map_err(refuse);
+        };
+        let mut spans = [None; 2];
+        let mut free = spans.iter_mut();
         self.space
-            .write(address, bytes)
-            .map_err(|error| StepError::write(error, stack))
+            .write_with(address, bytes, |span| {
+                if let Some(slot) = free.next() {
+                    *slot = Some(span);
+                }
+            })
+            .map_err(refuse)?;
+        **record = Some(Write {
+            instruction: self.cpu.rip(),
+            address,
+            length: width.bytes(),
+            spans,
+        });
+        Ok(())
     }
 
     /// @brief An operation on two operands that replaces the first.

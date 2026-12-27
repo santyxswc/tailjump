@@ -17,5 +17,6 @@ Decisions that shape tailjump, written in the [MADR](https://adr.github.io/madr/
 | [0011](0011-iced-x86-behind-an-adapter.md) | Decode with iced-x86, behind an adapter that also writes the text |
 | [0012](0012-addresses-without-randomization.md) | Load programs at the addresses of a process without randomization |
 | [0013](0013-one-instruction-per-call-complete-or-not-at-all.md) | Execute one instruction per call, completely or not at all |
+| [0014](0014-cache-by-page-version-and-hooks-that-stop.md) | Key decoded instructions by the version of their page, and deliver each event once |
 
 A record is not edited once accepted, except to fix errors. A decision that changes gets a new record that supersedes the old one.

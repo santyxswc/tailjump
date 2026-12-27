@@ -272,6 +272,17 @@ impl AddressSpace {
         })
     }
 
+    /// @brief Tells which page an instruction at an address is in.
+    ///
+    /// @param address The address.
+    ///
+    /// @return The page and its generation, or `None` if the address cannot be
+    /// executed. The answer is the same for all the addresses of the page.
+    pub(crate) fn executable_page(&self, address: u64) -> Option<PageVersion> {
+        self.check(address, 1, Access::Execute).ok()?;
+        self.resolve(address).map(|page| page.version)
+    }
+
     /// @brief Finds the first page of a range that takes memory of the host.
     ///
     /// The mapped pages before it were never written and read as zeros, or are

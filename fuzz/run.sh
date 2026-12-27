@@ -27,7 +27,7 @@ case $seconds in
 esac
 # libFuzzer reads 0 as no limit.
 [ "$seconds" -gt 0 ] || usage
-[ $# -gt 0 ] || set -- parse headers truncate decode load disassemble step
+[ $# -gt 0 ] || set -- parse headers truncate decode load disassemble step run
 
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
@@ -46,6 +46,10 @@ for target in "$@"; do
             seeds=step_seeds
             # The longest code, and what the state takes when it is all in full.
             set -- -max_len=256
+            ;;
+        run)
+            seeds=step_seeds
+            set -- -max_len=300
             ;;
         *)
             seeds=seeds
