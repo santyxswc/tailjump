@@ -2,6 +2,8 @@
 
 **English** | [Español](README.es.md)
 
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18891/badge)](https://www.bestpractices.dev/projects/18891) [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/santyxswc/tailjump/badge)](https://scorecard.dev/viewer/?uri=github.com/santyxswc/tailjump)
+
 An x86-64 user-mode emulator and a generic ELF unpacker, written in Rust. A packed Linux binary unpacks itself inside the emulator; tailjump finds the original entry point and rebuilds the executable. The sample never runs on the host.
 
 The name is the reverse-engineering term for the last jump of a packer's stub: the one that hands control to the program it was hiding.
