@@ -112,6 +112,37 @@ pub fn json(text: &str) -> Value {
     serde_json::from_str(text).expect("the output is JSON")
 }
 
+/// @brief A static program of one segment, which is readable, writable and
+/// executable.
+///
+/// @param code Its instructions. The first one is at 0x400100.
+///
+/// @param memory Size of the segment in memory, not less than 0x200.
+///
+/// @return The bytes of the file.
+pub fn program_with(code: &[u8], memory: u64) -> Vec<u8> {
+    let segment = Segment {
+        p_type: 1,
+        p_flags: 7,
+        p_vaddr: BASE,
+        p_filesz: 0x200,
+        p_memsz: memory,
+        p_align: 4096,
+        ..Segment::default()
+    };
+    let header = Header {
+        e_entry: BASE + 0x100,
+        e_phnum: 1,
+        ..Header::default()
+    };
+    let mut file = [&header.to_bytes()[..], &segment.to_bytes()].concat();
+    file.resize(0x100, 0);
+    file.extend(code);
+    assert!(file.len() <= 0x200, "the code is too long");
+    file.resize(0x200, 0);
+    file
+}
+
 /// @brief A static program that says hello, with an optional interpreter.
 ///
 /// Its headers and its code are in the same readable and executable segment.

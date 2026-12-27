@@ -12,6 +12,8 @@
 mod build;
 mod disassembly;
 mod entropy;
+mod execution;
 mod indicators;
 mod packing;
 mod report;
+mod support;

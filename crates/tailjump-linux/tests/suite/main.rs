@@ -10,8 +10,11 @@
 //! @brief Integration tests of the Linux layer.
 
 mod build;
+mod calls;
 mod failures;
 mod image;
 mod placement;
 mod properties;
 mod random;
+mod stack;
+mod syscalls;

@@ -15,4 +15,5 @@ mod hostile;
 mod mutation;
 mod random;
 mod report;
+mod run;
 mod support;

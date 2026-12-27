@@ -10,7 +10,7 @@
 //! @brief The acceptance test of the release: a thousand mutated files.
 
 use crate::random::Random;
-use crate::support::{info, json, program, stdout, write};
+use crate::support::{command, info, json, program, stdout, write};
 
 /// @brief Number of mutated files.
 const MUTATIONS: usize = 1000;
@@ -95,4 +95,45 @@ fn mutated_files_are_described_or_refused() {
     println!("{described} described, {refused} refused");
     // The mutator is only useful if it reaches both results.
     assert!(described > 100 && refused > 100, "{described} {refused}");
+}
+
+#[test]
+fn mutated_files_run_to_a_documented_end() {
+    let seeds = [program(None), program(Some(b"/lib/ld-musl-x86_64.so.1\0"))];
+    let mut random = Random::new(0x2026_1227_0000_0003);
+    let mut codes = [0; 8];
+    let limits = ["--max-instructions", "10000", "--format", "json"];
+    for round in 0..MUTATIONS {
+        // Most of them without an interpreter, so that they start.
+        let mut file = seeds[usize::from(round % 8 == 0)].clone();
+        for _ in 0..=random.below(4) {
+            mutate(&mut file, &mut random);
+        }
+        let output = command("run", &write("mutation-run", &file), &limits);
+        let code = output
+            .status
+            .code()
+            .and_then(|code| usize::try_from(code).ok());
+        let schema = match code {
+            Some(0 | 5 | 7) => "tailjump.run/1",
+            // An instruction, or the interpreter.
+            Some(6) => "",
+            Some(3 | 4) => "tailjump.error/1",
+            _ => panic!("round {round} ended with {}", output.status),
+        };
+        let code = code.unwrap_or_default();
+        codes[code] += 1;
+        let report = json(&stdout(output, i32::try_from(code).unwrap_or_default()));
+        let found = report["schema"].as_str().expect("a schema");
+        assert!(found.starts_with("tailjump."), "round {round}: {found}");
+        assert!(
+            schema.is_empty() || found == schema,
+            "round {round}: {found}"
+        );
+    }
+    println!("exit codes: {codes:?}");
+    assert!(
+        [0, 3, 6, 7].iter().all(|code| codes[*code] > 20),
+        "{codes:?}"
+    );
 }

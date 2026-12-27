@@ -15,8 +15,10 @@ use std::process::ExitCode;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Exit {
-    /// @brief The file was described, or the help or version was shown. It says
-    /// nothing about whether the file is harmless, or would survive loading.
+    /// @brief The file was described, the program ran until it ended by itself,
+    /// or the help or version was shown. It says nothing about whether the file
+    /// is harmless, or would survive loading. The exit code of a program that
+    /// ran is in the report.
     Described = 0,
     /// @brief The input could not be read, the output could not be written, or
     /// something failed inside the program.
@@ -27,11 +29,19 @@ pub enum Exit {
     /// For a command that needs the memory of the program, also one that is
     /// killed while loading or whose entry point cannot be executed.
     Refused = 3,
-    /// @brief The input is larger than `--max-size`.
+    /// @brief The input is larger than `--max-size`, or needs more memory than
+    /// the emulator gives before it starts.
     LimitExceeded = 4,
-    /// @brief The listing ended at a limit, such as `--max-instructions`. What
-    /// was written is correct and incomplete.
+    /// @brief The listing or the run ended at a limit, such as
+    /// `--max-instructions` or `--timeout`. What was written is correct and
+    /// incomplete.
     Truncated = 5,
+    /// @brief The program needs an instruction, a system call or an interpreter
+    /// that the emulator does not have.
+    Unsupported = 6,
+    /// @brief The program did something for which Linux would kill it.
+    Killed = 7,
+    // 8 is for an unpacker that does not find the original entry point.
 }
 
 impl From<Exit> for ExitCode {

@@ -10,9 +10,9 @@
 //! @brief Maps an ELF file into memory as `execve` does.
 //!
 //! [`load`] is the mapping loop of `load_elf_binary` (`fs/binfmt_elf.c`,
-//! v6.18). The kernel does three more things that are not here: it makes the
-//! initial stack before the loop, and it loads the interpreter and writes the
-//! auxiliary vector after it.
+//! v6.18). The kernel makes the stack before that loop and fills it after it:
+//! [`map_stack`] and [`fill_stack`]. It also loads the interpreter, which is not
+//! here.
 //!
 //! The addresses are those of a process without address randomization
 //! (`personality(ADDR_NO_RANDOMIZE)`), so the same file always gives the same
@@ -50,8 +50,10 @@ mod error;
 mod image;
 mod layout;
 mod loader;
+mod stack;
 
 pub use error::LoadError;
 pub use image::{Extent, Image, Part};
 pub use layout::Layout;
 pub use loader::load;
+pub use stack::{Launch, StackError, fill_stack, map_stack};

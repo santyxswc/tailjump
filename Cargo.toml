@@ -77,7 +77,7 @@ external = ["clap", "serde", "serde_json"]
 
 [workspace.metadata.layers.xtask]
 layer = "tool"
-depends-on = ["tailjump-core", "tailjump-elf", "tailjump-linux"]
+depends-on = ["tailjump", "tailjump-core", "tailjump-elf", "tailjump-linux"]
 external = ["proc-macro2", "serde_json", "syn"]
 
 [profile.dev]

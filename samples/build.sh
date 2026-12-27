@@ -205,6 +205,22 @@ ld -o "$out/blob-bss-asm" "$tools/blob.o"
     compile blob-code-bss blob $static $joined "$in_code" $zeroed
 }
 
+# Programs whose behavior samples/run.sh compares with the emulator. They are not
+# in the manifest, because they add nothing to what the others say about files.
+mkdir "$out/conformance"
+for program in strings errors stack; do
+    nasm -f elf64 -o "$tools/$program.o" "src/$program.asm"
+    ld -o "$out/conformance/$program" "$tools/$program.o"
+    case $program in
+        strings) expected=42 ;;
+        *) expected=0 ;;
+    esac
+    code=0
+    output=$("$out/conformance/$program" 2>/dev/null) || code=$?
+    [ "$code" -eq "$expected" ] || die "$program ends with code $code, not $expected"
+    [ "$(printf '%s\n' "$output" | head -n 1)" = 'hello from tailjump' ] || die "$program prints $output"
+done
+
 add_program hello-asm plain 'nasm, static, no libc'
 add_program hello-asm-writable plain 'nasm, static, one segment that is writable and executable'
 add_program bss-asm lookalike 'nasm, static, a segment without contents in the file'
