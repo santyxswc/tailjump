@@ -1,0 +1,21 @@
+[package]
+name = "oracle-unicorn"
+description = "Reference processor for the differential tests: the Unicorn emulator"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[features]
+# Compiles Unicorn, which is C and GPL-2.0. See docs/adr/0005.
+unicorn = ["dep:unicorn-engine"]
+
+[dependencies]
+difftest = { path = "../difftest" }
+unicorn-engine = { version = "2.1.5", default-features = false, features = ["arch_x86"], optional = true }
+
+[lints]
+workspace = true

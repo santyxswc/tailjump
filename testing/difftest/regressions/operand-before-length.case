@@ -1,0 +1,4 @@
+# imul ebx, [rax-0x27], -0x51 in 16 bytes. The last one is the immediate.
+code 2e 2e 2e 2e 2e 2e 2e 2e 2e 2e 2e 2e 6b 58 d9 af
+rip 0x100004bc
+rflags 0x202

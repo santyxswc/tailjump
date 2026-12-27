@@ -1,0 +1,187 @@
+/*
+ * @file operation.rs
+ * @brief The operations under test and the encodings that each one has.
+ * @author Santiago Caicedo
+ * @date 2026-12-27
+ * @since 0.3.0
+ * @copyright Apache-2.0
+ */
+
+//! @brief The operations under test and the encodings that each one has.
+
+use std::collections::BTreeMap;
+use std::sync::LazyLock;
+
+use iced_x86::{Code, Mnemonic as Iced, OpCodeOperandKind as Kind};
+use tailjump_core::inst::{Condition, Mnemonic};
+
+/// @brief The operations under test, which are those of the engine.
+///
+/// A family with a condition is one operation, and so are the widths of a string
+/// instruction.
+///
+/// @return Their names, sorted, as [`Mnemonic::name`] gives them.
+#[must_use]
+pub fn operations() -> Vec<&'static str> {
+    let mut names: Vec<&str> = Mnemonic::ALL.iter().map(|m| m.name()).collect();
+    names.sort_unstable();
+    names.dedup();
+    names
+}
+
+/// @brief Collects the names that iced-x86 uses for the operations.
+///
+/// @return Each one, in lower case, with the name of the operation.
+fn names() -> BTreeMap<String, &'static str> {
+    let mut names = BTreeMap::new();
+    for operation in operations() {
+        match operation {
+            "lods" | "movs" | "scas" | "stos" => {
+                for suffix in ["b", "w", "d", "q"] {
+                    names.insert(format!("{operation}{suffix}"), operation);
+                }
+            }
+            "cmovcc" | "jcc" | "setcc" => {
+                let stem = operation.trim_end_matches("cc");
+                for condition in Condition::ALL {
+                    names.insert(format!("{stem}{}", condition.suffix()), operation);
+                }
+            }
+            _ => {
+                names.insert(operation.to_owned(), operation);
+            }
+        }
+    }
+    for (name, operation) in [
+        ("cbw", "cdqe"),
+        ("cwde", "cdqe"),
+        ("movsxd", "movsx"),
+        ("sal", "shl"),
+    ] {
+        names.insert(name.to_owned(), operation);
+    }
+    names
+}
+
+/// @brief What the opcode table says about the operations.
+struct Table {
+    /// @brief The operation of each name of iced-x86.
+    operations: BTreeMap<u32, &'static str>,
+    /// @brief The encodings of each operation.
+    forms: BTreeMap<&'static str, Vec<Code>>,
+}
+
+/// @brief The table, built once.
+static TABLE: LazyLock<Table> = LazyLock::new(|| {
+    let names = names();
+    let mut table = Table {
+        operations: BTreeMap::new(),
+        forms: BTreeMap::new(),
+    };
+    for code in Code::values() {
+        let info = code.op_code();
+        let name = format!("{:?}", code.mnemonic()).to_lowercase();
+        let Some(operation) = names.get(&name) else {
+            continue;
+        };
+        if info.intel_decoder64() && info.op_kinds().iter().all(|k| expressible(*k, operation)) {
+            table.operations.insert(code.mnemonic() as u32, operation);
+            table.forms.entry(operation).or_default().push(code);
+        }
+    }
+    table
+});
+
+/// @brief The encodings of an operation.
+///
+/// @param operation Its name.
+///
+/// @return The forms of the opcode table that `tailjump-core` can represent. It
+/// is empty if the name is unknown.
+pub fn forms(operation: &str) -> &'static [Code] {
+    TABLE.forms.get(operation).map_or(&[], Vec::as_slice)
+}
+
+/// @brief Finds the operation of a decoded instruction.
+///
+/// @param code Its form.
+///
+/// @return The name, or `None` if it is not under test.
+pub fn operation_of(code: Code) -> Option<&'static str> {
+    let mnemonic: Iced = code.mnemonic();
+    let operation = *TABLE.operations.get(&(mnemonic as u32))?;
+    forms(operation).contains(&code).then_some(operation)
+}
+
+/// @brief Tells whether the representation of the engine has a kind of operand.
+///
+/// @param kind The kind.
+///
+/// @param operation The operation. A memory operand without a size is a far
+/// pointer, except for `lea`.
+///
+/// @return Whether it does.
+fn expressible(kind: Kind, operation: &str) -> bool {
+    use Kind as K;
+    match kind {
+        K::mem => operation == "lea",
+        K::r8_or_mem
+        | K::r16_or_mem
+        | K::r32_or_mem
+        | K::r64_or_mem
+        | K::r8_reg
+        | K::r8_opcode
+        | K::r16_reg
+        | K::r16_rm
+        | K::r16_opcode
+        | K::r32_reg
+        | K::r32_rm
+        | K::r32_opcode
+        | K::r64_reg
+        | K::r64_rm
+        | K::r64_opcode
+        | K::al
+        | K::cl
+        | K::ax
+        | K::eax
+        | K::rax
+        | K::imm8
+        | K::imm8_const_1
+        | K::imm8sex16
+        | K::imm8sex32
+        | K::imm8sex64
+        | K::imm16
+        | K::imm32
+        | K::imm32sex64
+        | K::imm64
+        | K::mem_offs
+        | K::es_rDI
+        | K::seg_rSI
+        | K::br64_1
+        | K::br64_4 => true,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_operation_has_forms() {
+        for operation in operations() {
+            assert!(!forms(operation).is_empty(), "{operation}");
+        }
+        assert_eq!(forms("cpuid"), []);
+    }
+
+    #[test]
+    fn a_name_is_not_enough_to_be_under_test() {
+        assert_eq!(operation_of(Code::Movsd_m32_m32), Some("movs"));
+        // The SSE2 instruction with the same name, and a control register.
+        assert_eq!(operation_of(Code::Movsd_xmm_xmmm64), None);
+        assert_eq!(operation_of(Code::Mov_cr_r64), None);
+        assert_eq!(operation_of(Code::Jne_rel8_64), Some("jcc"));
+        assert_eq!(operation_of(Code::Cpuid), None);
+    }
+}

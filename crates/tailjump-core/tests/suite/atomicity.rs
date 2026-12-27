@@ -219,6 +219,15 @@ fn a_branch_to_an_address_that_is_not_canonical() {
         let error = start.clone().refuse(&inst(name, W64, &operands));
         assert_eq!(error, protection(HOLE), "{name}");
     }
+    // The stack of a call is checked before its destination.
+    let call = inst(Mnemonic::Call, W64, &[reg(Gpr::Rax, W64)]);
+    for (rsp, error) in [
+        (ROM + 8, page_fault(denied(ROM, Access::Write))),
+        (HOLE + 8, stack_fault(HOLE)),
+    ] {
+        let mut machine = start.clone().with(&[(Gpr::Rsp, rsp)]);
+        assert_eq!(machine.refuse(&call), error);
+    }
     // A jump that is not taken goes nowhere.
     let jump = inst(
         Mnemonic::Jcc(Condition::Equal),

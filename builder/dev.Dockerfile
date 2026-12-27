@@ -22,6 +22,15 @@ RUN rustup component add rustfmt clippy llvm-tools \
 COPY install-tool.sh tools.lock /opt/tailjump/
 RUN /opt/tailjump/install-tool.sh cargo-nextest cargo-deny cargo-vet cargo-llvm-cov cargo-auditable
 
+# What building Unicorn needs besides the C compiler of the base image. It is
+# one of the two reference processors of the differential tests, and nothing
+# that is published contains it (docs/adr/0005). libclang reads its C headers to
+# generate the bindings.
+# hadolint ignore=DL3008
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends cmake libclang1 libclang-common-19-dev make pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+
 # Containers run as an arbitrary uid on a read-only root: the registry lives in
 # a volume and anything written to HOME goes to the tmpfs.
 ENV CARGO_HOME=/cargo HOME=/tmp

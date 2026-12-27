@@ -1,0 +1,31 @@
+[package]
+name = "difftest"
+description = "Differential testing of single instructions: cases, comparison and report"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[features]
+# Compiles Unicorn, which needs CMake, a C compiler and libclang. Without it the
+# workspace builds without a C toolchain, and the campaign says that this
+# reference is not available.
+unicorn = ["oracle-unicorn/unicorn"]
+
+[dependencies]
+# The encoder generates the cases. Nothing that is shipped uses it.
+iced-x86 = { workspace = true, features = ["encoder", "instr_info", "op_code_info"] }
+tailjump-core = { workspace = true }
+
+# The processors implement the trait of this crate, and its example and its
+# tests run them.
+[dev-dependencies]
+emulated = { path = "../emulated" }
+oracle-native = { path = "../oracle-native" }
+oracle-unicorn = { path = "../oracle-unicorn" }
+
+[lints]
+workspace = true

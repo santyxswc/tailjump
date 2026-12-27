@@ -1,0 +1,4 @@
+# jge with the prefix 66: for AMD its last byte is the last one of the page.
+code 66 3e 41 0f 8d e2 73 cb f4
+rip 0x10000ff8
+rflags 0x282

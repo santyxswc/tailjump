@@ -19,7 +19,7 @@ This is a personal project maintained on a best-effort basis. Expect an answer w
 Nothing is installed on your machine except Docker. The compiler and every tool run in containers built from pinned images, without network access. The reasons are in [ADR 0009](docs/adr/0009-development-tools-in-containers-without-network.md).
 
 ```sh
-./dev.sh images                 # build the images once (about 3 GB)
+./dev.sh images                 # build the images once (about 4 GB)
 ./dev.sh fetch                  # download dependencies: the only step with network
 ./dev.sh cargo test             # any command runs offline, as your user
 ./dev.sh nightly cargo fuzz ... # the pinned nightly toolchain
@@ -56,6 +56,33 @@ A change that adds or changes behaviour MUST come with automated tests for it. A
 ```sh
 ./dev.sh cargo test --workspace --locked
 ```
+
+### Differential tests
+
+What an instruction does is not checked only against what its author understood of the manual. `cargo xtask difftest` executes the same random states on the emulator, on the processor of your machine and on Unicorn, and fails on a difference that is neither undefined by the architecture nor explained. What is compared, and the known differences, are in [docs/fidelity.md](docs/fidelity.md).
+
+```sh
+./dev.sh cargo xtask difftest                           # a minute the first time, to compile Unicorn
+./dev.sh cargo xtask difftest --cases 10000 --sequences 100000   # what CI runs, a minute more
+./dev.sh cargo xtask difftest --only adc --seed 7 --save target/failures
+./dev.sh cargo xtask difftest --only sequence --index 5  # one sequence again
+./dev.sh cargo xtask difftest --reference native        # without compiling Unicorn
+./dev.sh cargo test -p difftest --features unicorn      # the saved cases
+```
+
+Without `--reference`, one that is not available is left out with a notice.
+
+When there is a difference:
+
+1. Read the case that is printed. It is already the smallest one that fails in the same way, and the seed, the instruction and its number (`--only NAME --index N`) execute it again.
+2. Find out who is right, in the manuals and in the source of Unicorn. The processor has the last word, except for what depends on its model.
+3. If the emulator is wrong, correct it. If the result is undefined, the table is in `testing/difftest/src/undefined.rs`, and a test compares it with the one of the emulator. If one of the references departs from the architecture, add an entry to `testing/difftest/src/explain.rs`, as narrow as the reason, with a link, and with the vendor if only the processors of one do it.
+4. Copy the case to `testing/difftest/regressions/`, or a sequence to `testing/difftest/sequences/`. For an explanation, the name of the file is its `id`. The CI has processors of AMD and of Intel, and the one of a run is in the report: a failure that you cannot repeat on yours is there in full.
+5. Print the tables of the document again: `./dev.sh cargo xtask difftest --write-doc`. The results in it are those of a complete run with `--record`.
+
+To compare another implementation, implement the trait `Processor` of the crate `difftest` for it, check it with `contract::check`, and add it to `SOURCES` in `testing/difftest/examples/campaign.rs` and to `tests/suite/main.rs`.
+
+These crates are never published, and nothing that ships may depend on them, not even for its tests: `cargo xtask layers` fails if it does.
 
 ## Dependencies
 

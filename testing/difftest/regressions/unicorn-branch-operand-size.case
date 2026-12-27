@@ -1,0 +1,6 @@
+# ret with the prefix 66.
+code 66 3e 64 c3
+rip 0x1000057e
+rflags 0x202
+rsp 0x300000cb
+memory 0x300000cb f5 04 00 10 00 00 00 00

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "xtask"]
+members = ["crates/*", "testing/*", "xtask"]
 exclude = ["fuzz"]
 
 [workspace.package]
@@ -80,8 +80,48 @@ layer = "tool"
 depends-on = ["tailjump", "tailjump-core", "tailjump-elf", "tailjump-linux"]
 external = ["proc-macro2", "serde_json", "syn"]
 
+# The reference processors of the differential tests (docs/adr/0005).
+[workspace.metadata.layers.difftest]
+layer = "tool"
+depends-on = ["tailjump-core"]
+external = ["iced-x86"]
+
+[workspace.metadata.layers.emulated]
+layer = "tool"
+depends-on = ["difftest", "tailjump-core", "tailjump-decode-iced"]
+external = []
+
+[workspace.metadata.layers.oracle-native]
+layer = "tool"
+depends-on = ["difftest"]
+external = ["libc"]
+
+[workspace.metadata.layers.oracle-unicorn]
+layer = "tool"
+depends-on = ["difftest"]
+external = ["unicorn-engine"]
+
 [profile.dev]
 debug = "line-tables-only"
+
+# Without this, Unicorn is compiled without optimizations and with its log.
+[profile.dev.package.unicorn-engine-sys]
+opt-level = 3
+debug = false
+
+# Generating and comparing half a million cases takes longer than executing them
+# without this.
+[profile.dev.package.difftest]
+opt-level = 2
+
+[profile.dev.package.emulated]
+opt-level = 2
+
+[profile.dev.package.tailjump-core]
+opt-level = 2
+
+[profile.dev.package.iced-x86]
+opt-level = 2
 
 [profile.release]
 codegen-units = 1

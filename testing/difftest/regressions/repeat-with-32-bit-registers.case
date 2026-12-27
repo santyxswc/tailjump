@@ -1,0 +1,6 @@
+# rep movsb with ECX = 1 and a page fault.
+code 67 f3 a4
+rip 0x100002c2
+rflags 0x202
+rcx 0x1
+rdi 0xffffffffdcd6e708

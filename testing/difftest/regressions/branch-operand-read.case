@@ -1,0 +1,5 @@
+# jmp word [rbp-0x2d], two bytes before the end of the constants.
+code 66 ff 65 d3
+rip 0x1000028a
+rflags 0x202
+rbp 0x2000302a

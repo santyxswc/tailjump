@@ -1,0 +1,18 @@
+[package]
+name = "emulated"
+description = "The emulator of tailjump as a processor for the differential tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+difftest = { path = "../difftest" }
+tailjump-core = { workspace = true }
+tailjump-decode-iced = { workspace = true }
+
+[lints]
+workspace = true

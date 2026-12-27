@@ -91,12 +91,12 @@ jobs:
         run: cargo test --workspace --locked --doc
       # The threshold is for the crates that ship. The development tasks in
       # xtask are tested, and are left out of the figure because much of what
-      # they do is running other programs.
+      # they do is running other programs. The crates in testing are tests.
       - name: Report coverage and fail below the threshold
         run: |
           {
             echo '```'
-            cargo llvm-cov report --fail-under-lines 95 --ignore-filename-regex '(^|/)xtask/'
+            cargo llvm-cov report --fail-under-lines 95 --ignore-filename-regex '(^|/)(testing|xtask)/'
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
@@ -191,6 +191,51 @@ jobs:
         env:
           TAILJUMP_SECCOMP: unconfined
         run: ./dev.sh sh -c 'TAILJUMP_KERNEL_DIFF=1 cargo xtask load-diff --exact' | tee -a "$GITHUB_STEP_SUMMARY"
+
+  difftest:
+    name: Compare the reference processors
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the development image
+        run: ./dev.sh images stable
+      - name: Download dependencies
+        run: ./dev.sh fetch
+      # The other jobs do not compile Unicorn, so the code that uses it is
+      # checked and tested here. The tests include the contract that each
+      # reference has to pass and the cases saved from earlier differences.
+      - name: Run clippy on the code that uses Unicorn
+        run: >-
+          ./dev.sh cargo clippy -p difftest -p emulated -p oracle-unicorn --all-targets --locked
+          --features difftest/unicorn -- -D warnings
+      - name: Test the harness and the references
+        run: >-
+          ./dev.sh cargo test -p difftest -p emulated -p oracle-native -p oracle-unicorn
+          --locked --features difftest/unicorn --no-fail-fast
+      # The same cases are executed by the processor of this runner, by Unicorn and
+      # by the emulator, inside the container: no network, no capabilities and an
+      # unprivileged user. A difference without an explanation fails the step.
+      # What the processor of the runner is, is in the report (docs/fidelity.md).
+      # Runners have processors of both vendors and nobody chooses which, so this
+      # step also runs if the tests failed: the report shows every kind of
+      # failure in full, and the case can be saved from it.
+      - name: Execute generated instructions and compare
+        if: ${{ !cancelled() }}
+        run: |
+          {
+            echo '```text'
+            ./dev.sh cargo xtask difftest --cases 10000 --sequences 100000 2>&1 || { echo '```'; exit 1; }
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/difftest.txt"
+          if grep '^NOTICE:' "$RUNNER_TEMP/difftest.txt"; then
+            echo '::warning::A reference processor took no part, see the summary'
+          fi
 
   samples:
     name: Describe real programs, plain and packed

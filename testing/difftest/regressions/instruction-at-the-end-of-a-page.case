@@ -1,0 +1,4 @@
+# adc bl, dl. Unicorn translates the next instruction too, without the trap flag.
+code 10 d3
+rip 0x10000ffe
+rflags 0x202

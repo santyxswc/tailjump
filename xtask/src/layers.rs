@@ -378,19 +378,23 @@ fn check_dependencies(
                 "{name}: depends on {target}, which is not in its `{list}`"
             ));
         }
-        if entry.layer == Layer::Guest
-            && dependency.member
-            && entries
-                .get(target.as_str())
-                .is_some_and(|target| target.layer != Layer::Guest)
-        {
-            let kind = if dependency.dev {
-                "dev-dependency"
-            } else {
-                "dependency"
-            };
+        let Some(other) = entries.get(target.as_str()).filter(|_| dependency.member) else {
+            continue;
+        };
+        let kind = if dependency.dev {
+            "dev-dependency"
+        } else {
+            "dependency"
+        };
+        if entry.layer == Layer::Guest && other.layer != Layer::Guest {
             found.push(format!(
                 "{name}: is a guest crate and has a {kind} on {target}, which is not"
+            ));
+        } else if entry.layer == Layer::Host && other.layer == Layer::Tool {
+            // The tools can have dependencies that must not be near what is
+            // shipped, such as Unicorn. A dev-dependency is published too.
+            found.push(format!(
+                "{name}: is shipped and has a {kind} on {target}, which is a tool"
             ));
         }
     }

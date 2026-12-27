@@ -1,0 +1,10 @@
+# add r11, r11; adc rax, rbx; adc rcx, rdx; adc rsi, rdi; setc r8b; jnc over the push;
+# push r8; pop r9; sbb r10, r10. The carry goes through all of it.
+code 4d 01 db 48 11 d8 48 11 d1 48 11 fe 41 0f 92 c0 73 02 41 50 41 59 4d 19 d2
+rip 0x10000000
+rflags 0x202
+rax 0xffffffffffffffff
+rcx 0xffffffffffffffff
+rsi 0xffffffffffffffff
+rsp 0x30000800
+r11 0x8000000000000000

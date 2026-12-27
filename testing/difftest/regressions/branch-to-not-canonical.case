@@ -1,0 +1,6 @@
+# ret to an address that is not canonical.
+code c3
+rip 0x10000000
+rflags 0x202
+rsp 0x30000100
+memory 0x30000100 00 00 00 00 00 80 00 00

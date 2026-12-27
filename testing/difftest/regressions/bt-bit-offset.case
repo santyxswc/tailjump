@@ -1,0 +1,7 @@
+# bt [r8], r8 with the base of GS. The bit offset moves the address.
+code 65 4f 0f a3 00
+rip 0x10000a90
+rflags 0x202
+r8 0xffff8d91f7839556
+fs_base 0x200004a9
+gs_base 0x726e287c7d0f

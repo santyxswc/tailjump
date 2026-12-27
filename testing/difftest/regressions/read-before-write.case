@@ -1,0 +1,6 @@
+# neg word [r14+rbp*4-0x2d], across the constants and nothing.
+code 66 41 f7 5c ae d3
+rip 0x1000070c
+rflags 0x202
+rbp 0x7f
+r14 0x20002e30

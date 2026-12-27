@@ -1,0 +1,5 @@
+# rep stosq with ECX = 0.
+code 67 f2 48 ab
+rip 0x100009e0
+rflags 0x202
+rdi 0xf636f9ee2fffffff

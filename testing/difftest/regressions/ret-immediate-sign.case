@@ -1,0 +1,6 @@
+# ret 0xffff.
+code c2 ff ff
+rip 0x1000051f
+rflags 0x202
+rsp 0x30000ba0
+memory 0x30000ba0 00 00 00 10 00 00 00 00

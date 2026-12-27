@@ -1,0 +1,5 @@
+# movsxd cx, [r14], two bytes before the end of the last region.
+code 66 41 63 0e
+rip 0x10000195
+rflags 0x202
+r14 0x123456789ffe

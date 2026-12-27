@@ -1,0 +1,5 @@
+# movsxd ecx with 16 bits, two bytes before the end of the constants.
+code 66 63 0b
+rip 0x10000195
+rflags 0x202
+rbx 0x20002ffe

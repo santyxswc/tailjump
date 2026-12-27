@@ -1,0 +1,8 @@
+# repe scasb that continues.
+code f3 ae
+rip 0x100007f0
+rflags 0x202
+rax 0xb67a48c85e1a7610
+rcx 0x2
+rdi 0x20001102
+memory 0x20001102 10

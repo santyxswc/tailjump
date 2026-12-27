@@ -1,0 +1,6 @@
+# lock neg dword [r8+0x1b].
+code f0 41 f7 58 1b
+rip 0x10000d10
+rflags 0x202
+r8 0x123456789877
+memory 0x123456789892 00 80 ff ff

@@ -1,0 +1,7 @@
+# call [r14], to an address that is not canonical.
+code 41 ff 16
+rip 0x10000ca2
+rflags 0x202
+rsp 0x300009fa
+r14 0x30000000
+fill 0x1a5c4fb346c04a67
