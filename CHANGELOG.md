@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- In `tailjump-core`, the state of the processor (`cpu`) and the effect of every instruction of the list on it and on the memory (`exec`). A call executes one instruction, or one iteration of a repeated one, and an instruction that fails changes nothing. Exceptions of the processor, instructions that the emulator does not have and exhausted limits are different errors. A function says which results the architecture leaves undefined. There is no run loop and no system call yet, so the command still executes nothing.
+- Seven instructions more: `bsf`, `bt`, `div`, `hlt`, `mul`, `shld` and `shrd`. `tailjump disasm` no longer marks them, and it marks nothing in the code of the UPX stubs that direct branches reach.
+
 ## [0.2.0] - 2026-12-25
 
 tailjump now loads an ELF file as the Linux kernel does, lists its instructions and says whether it looks packed. It still executes nothing.

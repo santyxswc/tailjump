@@ -12,6 +12,7 @@
 use std::collections::BTreeSet;
 use std::error::Error;
 
+use tailjump_core::exec::{Exception, Protection, StepError};
 use tailjump_core::mem::{
     Access, BoundsError, Limit, MapError, ObjectError, ProtectError, RangeError, WriteError,
 };
@@ -52,6 +53,16 @@ fn messages_are_distinct() {
         &denied(1, Access::Read),
         &denied(1, Access::Write),
         &denied(1, Access::Execute),
+        &Exception::DivideError,
+        &Exception::InvalidOpcode,
+        &Exception::StackFault { address: 1 },
+        &Exception::GeneralProtection(Protection::NonCanonical { address: 1 }),
+        &Exception::GeneralProtection(Protection::Privileged),
+        &Exception::PageFault(unmapped(1)),
+        &StepError::Unsupported {
+            length: 2,
+            mnemonic: "cpuid".to_owned(),
+        },
     ]);
 }
 
@@ -63,6 +74,7 @@ fn a_wrapped_cause_keeps_its_message() {
         ObjectError::from(limit).to_string(),
         ProtectError::from(limit).to_string(),
         WriteError::from(limit).to_string(),
+        StepError::Limit(limit).to_string(),
     ] {
         assert_eq!(wrapped, limit.to_string());
     }
@@ -71,6 +83,11 @@ fn a_wrapped_cause_keeps_its_message() {
     assert_eq!(
         ProtectError::Unmapped { address: 0x1234 }.to_string(),
         "nothing is mapped at 0x1234"
+    );
+    let exception = Exception::PageFault(fault);
+    assert_eq!(
+        StepError::from(exception).to_string(),
+        "page fault: nothing is mapped at 0x1234"
     );
     let object = space().create_object(&[]).expect("there is room");
     assert_eq!(

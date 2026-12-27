@@ -1,0 +1,46 @@
+/*
+ * @file step_seeds.rs
+ * @brief Writes the seed corpus of the execution fuzz target.
+ * @author Santiago Caicedo
+ * @date 2026-12-27
+ * @since 0.3.0
+ * @copyright Apache-2.0
+ */
+
+//! @brief Writes the seed corpus of the execution fuzz target: the encodings
+//! that the tests of the decoder list, each with registers that point to memory
+//! and with small numbers.
+//!
+//! Usage: `step_seeds DIRECTORY`.
+
+use std::process::ExitCode;
+
+use tailjump_fuzz::seeds_main;
+
+#[path = "../../../crates/tailjump-decode-iced/tests/suite/cases.rs"]
+mod cases;
+
+/// @brief Writes the seeds into the directory given as the only argument.
+///
+/// @return Failure without that argument or if a file cannot be written.
+fn main() -> ExitCode {
+    // How `State::new` reads a register: a kind, and a number of 16 bits. The
+    // kind 7 is an address of the data, and 1 a number of one byte.
+    let states = [("data", [7, 0, 8]), ("small", [1, 3, 0])];
+    let supported = cases::supported().into_iter().map(|(bytes, _)| bytes);
+    let unsupported = cases::unsupported().into_iter().map(|(bytes, _)| bytes);
+    let seeds: Vec<(String, Vec<u8>)> = supported
+        .chain(unsupported)
+        .chain(cases::invalid())
+        .chain(cases::incomplete())
+        .enumerate()
+        .flat_map(|(number, bytes)| {
+            states.map(|(name, register)| {
+                let length = u8::try_from(bytes.len()).expect("short");
+                let seed = [&[length], &bytes[..], &register.repeat(16)].concat();
+                (format!("{number:04}-{name}"), seed)
+            })
+        })
+        .collect();
+    seeds_main(&seeds)
+}

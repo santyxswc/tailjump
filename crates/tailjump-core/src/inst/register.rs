@@ -38,6 +38,32 @@ impl Width {
             Self::W64 => 8,
         }
     }
+
+    /// @brief The size in bits.
+    ///
+    /// @return 8, 16, 32 or 64.
+    #[must_use]
+    pub const fn bits(self) -> u32 {
+        match self {
+            Self::W8 => 8,
+            Self::W16 => 16,
+            Self::W32 => 32,
+            Self::W64 => 64,
+        }
+    }
+
+    /// @brief The largest value of this size, which has every bit set.
+    ///
+    /// @return The value.
+    #[must_use]
+    pub const fn mask(self) -> u64 {
+        match self {
+            Self::W8 => 0xff,
+            Self::W16 => 0xffff,
+            Self::W32 => 0xffff_ffff,
+            Self::W64 => u64::MAX,
+        }
+    }
 }
 
 /// @brief One of the 16 general-purpose registers, in the order of the encoding.
@@ -97,6 +123,31 @@ impl Gpr {
         Self::R14,
         Self::R15,
     ];
+
+    /// @brief The number that the encoding gives to the register.
+    ///
+    /// @return A number in 0..=15, the position in [`Gpr::ALL`].
+    #[must_use]
+    pub const fn number(self) -> u8 {
+        match self {
+            Self::Rax => 0,
+            Self::Rcx => 1,
+            Self::Rdx => 2,
+            Self::Rbx => 3,
+            Self::Rsp => 4,
+            Self::Rbp => 5,
+            Self::Rsi => 6,
+            Self::Rdi => 7,
+            Self::R8 => 8,
+            Self::R9 => 9,
+            Self::R10 => 10,
+            Self::R11 => 11,
+            Self::R12 => 12,
+            Self::R13 => 13,
+            Self::R14 => 14,
+            Self::R15 => 15,
+        }
+    }
 }
 
 /// @brief The part of a register that an instruction names.
