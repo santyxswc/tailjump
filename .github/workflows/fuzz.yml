@@ -1,6 +1,6 @@
 # @file fuzz.yml
-# @brief Fuzzes the parser, the loader, the decoder, the disassembly and the
-#        execution of instructions on hostile input: briefly on every change
+# @brief Fuzzes the parser, the loader, the decoder, the disassembly, the
+#        execution of instructions and the system calls on hostile input: briefly on every change
 #        to them, longer once a week.
 # @author Santiago Caicedo
 # @date 2026-12-24
@@ -52,10 +52,10 @@ defaults:
 
 jobs:
   fuzz:
-    name: Fuzz the parser, the loader and the decoder
+    name: Fuzz the parser, the loader, the decoder and the emulator
     runs-on: ubuntu-24.04
-    # Eight targets of ten minutes once a week, and the builds.
-    timeout-minutes: 110
+    # Nine targets of ten minutes once a week, and the builds.
+    timeout-minutes: 120
     steps:
       - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:

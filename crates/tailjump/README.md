@@ -1,8 +1,8 @@
 # tailjump
 
-Inspects x86-64 ELF files the way the Linux kernel sees them, looks for signs that they are packed, and disassembles them. It never executes the file.
+Inspects x86-64 ELF files the way the Linux kernel sees them, looks for signs that they are packed, disassembles them, and runs them inside an emulator. The file never runs on the host.
 
-This is the library behind the [`tailjump`](https://github.com/santyxswc/tailjump) command. It has two operations. `inspect` describes a file:
+This is the library behind the [`tailjump`](https://github.com/santyxswc/tailjump) command. It has three operations. `inspect` describes a file:
 
 ```rust
 use tailjump::{Rejected, Verdict, inspect};
@@ -63,6 +63,30 @@ It is a linear sweep. What that means, and how it compares with `objdump`, is in
 | `data` | `address` and `bytes`: one byte that does not start an instruction |
 | `skipped` | `address`, `size` and `reason`: `zeros`, at least 16 up to the end of a page or of the range, or whole pages; or `beyond_file`, past the end of the file |
 | `summary` | `instructions`, `unsupported`, `undecodable`, `skipped`, `unsupported_mnemonics` and `stopped_by`: `null`, `max_instructions` or `zero_pages`. It is the last one |
+
+`run` executes a static program inside the emulator:
+
+```rust
+use tailjump::{NoRun, Outcome, RunOptions, run};
+
+fn execute(file: &[u8]) -> Result<(), NoRun> {
+    let options = RunOptions {
+        max_instructions: 1_000_000,
+        ..RunOptions::default()
+    };
+    let result = run(file, &options)?;
+    if let Outcome::Exited { code } = result.outcome {
+        println!("it ended with code {code}");
+    }
+    for piece in &result.output {
+        // Escaped. `piece.data.as_bytes()` has the bytes.
+        println!("{}: {}", piece.stream, piece.data);
+    }
+    Ok(())
+}
+```
+
+`Run` serializes to the report with the schema `tailjump.run/1`, described in [the document about running](https://github.com/santyxswc/tailjump/blob/main/docs/running.md) with what runs and what does not. `support` lists the instructions and the system calls that the emulator has, and serializes to `tailjump.support/1`.
 
 ## Packing
 

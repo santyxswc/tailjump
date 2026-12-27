@@ -10,7 +10,11 @@
 //! @brief What the Linux kernel does for a process, inside the tailjump
 //! emulator.
 //!
-//! * [`binfmt`]: maps an ELF file into memory as `execve` does.
+//! * [`binfmt`]: maps an ELF file into memory as `execve` does, and makes its
+//!   stack.
+//! * [`syscalls`]: answers the system calls of the program, a few so far.
+//! * [`process`]: what the simulated kernel keeps for it, such as its output.
+//! * [`signal`]: what an exception of the processor becomes.
 //!
 //! The sample is assumed to be hostile, and nothing here reaches the kernel of
 //! the host. The crate does not use the standard library, and its lints deny
@@ -32,6 +36,10 @@
 extern crate alloc;
 
 pub mod binfmt;
+pub mod errno;
+pub mod process;
+pub mod signal;
+pub mod syscalls;
 
 /// @brief Makes the example of the README a doctest.
 #[cfg(doctest)]

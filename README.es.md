@@ -6,7 +6,7 @@ Un emulador de x86-64 en modo usuario y un desempaquetador genérico de ELF, esc
 
 El nombre es el término de ingeniería inversa para el último salto del stub de un packer: el que entrega el control al programa que escondía.
 
-> **Estado: inicial.** La versión 0.2 inspecciona archivos ELF, dice si parecen empaquetados y los desensambla. Lo que existe es [`tailjump-elf`](crates/tailjump-elf), un parser que acepta lo que carga el kernel de Linux ([cómo sigue al cargador](docs/elf-loading.md)), y el comando [`tailjump`](crates/tailjump-cli): `info` describe un archivo ELF y `disasm` lista sus instrucciones, sin ejecutarlo. Las decisiones de las que parte el proyecto están en [`docs/adr`](docs/adr/README.md) y las amenazas que tiene que resistir en [`docs/threat-model.md`](docs/threat-model.md). Todavía no se emula ni se desempaqueta nada.
+> **Estado: inicial.** La versión 0.2 inspecciona archivos ELF, dice si parecen empaquetados y los desensambla. El código, camino de la 0.3, también corre programas estáticos pequeños en el emulador. Lo que existe es [`tailjump-elf`](crates/tailjump-elf), un parser que acepta lo que carga el kernel de Linux ([cómo sigue al cargador](docs/elf-loading.md)), y el comando [`tailjump`](crates/tailjump-cli): `info` describe un archivo ELF y `disasm` lista sus instrucciones, sin ejecutarlo, y `run` lo ejecuta dentro del emulador. Las decisiones de las que parte el proyecto están en [`docs/adr`](docs/adr/README.md) y las amenazas que tiene que resistir en [`docs/threat-model.md`](docs/threat-model.md). Todavía no se desempaqueta nada.
 
 ## Pruébalo
 
@@ -33,7 +33,7 @@ signs of packing (what the answer is based on)
   reserved_memory  segment 0 has 0x47f0 bytes of memory without contents, and no bytes of the file that are only its own, as the place where a program is unpacked
 ```
 
-Eso es parte de la salida. `info` muestra las cabeceras, qué haría el kernel de Linux con el archivo, los campos mal formados que el kernel ignora y si el archivo parece empaquetado. Esto último es una heurística, y [sus límites están documentados](docs/triage.md). Nunca ejecuta el archivo, y escapa cada byte del archivo antes de imprimirlo. `--format json` escribe el mismo informe para otros programas. Los códigos de salida están en el [README del comando](crates/tailjump-cli/README.md).
+Eso es parte de la salida. `info` muestra las cabeceras, qué haría el kernel de Linux con el archivo, los campos mal formados que el kernel ignora y si el archivo parece empaquetado. Esto último es una heurística, y [sus límites están documentados](docs/triage.md). No ejecuta el archivo, y escapa cada byte del archivo antes de imprimirlo. `--format json` escribe el mismo informe para otros programas. Los códigos de salida están en el [README del comando](crates/tailjump-cli/README.md).
 
 `disasm` muestra las instrucciones como quedarían en memoria después de que el kernel cargara el archivo, así que no necesita tabla de secciones. Este es el comienzo del stub del mismo archivo:
 
@@ -42,6 +42,23 @@ Eso es parte de la salida. `info` muestra las cabeceras, qué haría el kernel d
 ```
 
 Un `!` marca lo que el emulador todavía no ejecuta. El listado se compara con el de `objdump` en todas las muestras, y [las diferencias están publicadas](docs/disassembly.md) (en inglés).
+
+`run` ejecuta un programa dentro del emulador, nunca en tu máquina:
+
+```sh
+./dev.sh target/release/tailjump run samples/out/hello-asm
+```
+
+```text
+file         samples/out/hello-asm
+outcome      exited with code 0
+instructions 8
+
+output
+  stdout  hello from tailjump
+```
+
+Tiene límites de instrucciones, tiempo, memoria y salida, y escapa todo lo que escribe el programa. Hoy alcanza para programas estáticos sin biblioteca de C: los demás se rinden sin lo que le falta al emulador, y el informe lo lista. Está documentado [qué corre, qué no y por qué](docs/running.md) (en inglés).
 
 ## Instalar y verificar
 
@@ -91,7 +108,7 @@ El desempaquetado no depende de los metadatos del packer. El emulador sigue cada
 
 ## Limitaciones hoy
 
-Casi todas: solo existen el parser, `info` y `disasm`. `disasm` es un barrido lineal, así que los datos que haya dentro del código aparecen como instrucciones. Todavía no se emula ni se desempaqueta nada. Lo que la 1.0 cubrirá y lo que no está en el [ADR 0001](docs/adr/0001-scope-of-1-0.md). En resumen: archivos ELF estáticos de 64 bits para Linux en x86-64; sin muestras de Windows ni de macOS, sin código de 32 bits, sin hilos y sin x87 ni AVX.
+Casi todas. `run` tiene tres syscalls y las [instrucciones de esta lista](docs/support/x86-64-linux.md), así que los programas con biblioteca de C y los archivos empaquetados no llegan a su final. `disasm` es un barrido lineal, así que los datos que haya dentro del código aparecen como instrucciones. Todavía no se desempaqueta nada. Lo que la 1.0 cubrirá y lo que no está en el [ADR 0001](docs/adr/0001-scope-of-1-0.md). En resumen: archivos ELF estáticos de 64 bits para Linux en x86-64; sin muestras de Windows ni de macOS, sin código de 32 bits, sin hilos y sin x87 ni AVX.
 
 tailjump es un emulador con límites declarados, no un sandbox de malware. Que una muestra se desempaquete no dice nada de si es benigna.
 

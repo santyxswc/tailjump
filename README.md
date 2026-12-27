@@ -6,7 +6,7 @@ An x86-64 user-mode emulator and a generic ELF unpacker, written in Rust. A pack
 
 The name is the reverse-engineering term for the last jump of a packer's stub: the one that hands control to the program it was hiding.
 
-> **Status: early.** Version 0.2 inspects ELF files, says whether they look packed and disassembles them. What exists is [`tailjump-elf`](crates/tailjump-elf), a parser that accepts what the Linux kernel loads ([how it follows the loader](docs/elf-loading.md)), and the [`tailjump`](crates/tailjump-cli) command: `info` describes an ELF file and `disasm` lists its instructions, without executing it. The decisions the project starts from are recorded in [`docs/adr`](docs/adr/README.md) and the threats it has to withstand in [`docs/threat-model.md`](docs/threat-model.md). Nothing is emulated or unpacked yet.
+> **Status: early.** Version 0.2 inspects ELF files, says whether they look packed and disassembles them. The sources, on the way to 0.3, also run small static programs in the emulator. What exists is [`tailjump-elf`](crates/tailjump-elf), a parser that accepts what the Linux kernel loads ([how it follows the loader](docs/elf-loading.md)), and the [`tailjump`](crates/tailjump-cli) command: `info` describes an ELF file and `disasm` lists its instructions, without executing it, and `run` executes it inside the emulator. The decisions the project starts from are recorded in [`docs/adr`](docs/adr/README.md) and the threats it has to withstand in [`docs/threat-model.md`](docs/threat-model.md). Nothing is unpacked yet.
 
 ## Try it
 
@@ -33,7 +33,7 @@ signs of packing (what the answer is based on)
   reserved_memory  segment 0 has 0x47f0 bytes of memory without contents, and no bytes of the file that are only its own, as the place where a program is unpacked
 ```
 
-That is part of the output. `info` shows the headers, what the Linux kernel would do with the file, the malformed fields the kernel ignores, and whether the file looks packed. That last answer is a heuristic, and [its limits are written down](docs/triage.md). It never executes the file, and it escapes every byte of the file before printing it. `--format json` writes the same report for programs. The exit codes are in the [README of the command](crates/tailjump-cli/README.md).
+That is part of the output. `info` shows the headers, what the Linux kernel would do with the file, the malformed fields the kernel ignores, and whether the file looks packed. That last answer is a heuristic, and [its limits are written down](docs/triage.md). It does not execute the file, and it escapes every byte of the file before printing it. `--format json` writes the same report for programs. The exit codes are in the [README of the command](crates/tailjump-cli/README.md).
 
 `disasm` shows the instructions as they would be in memory after the kernel loaded the file, which works without a section table. This is the start of the stub of the same file:
 
@@ -42,6 +42,23 @@ That is part of the output. `info` shows the headers, what the Linux kernel woul
 ```
 
 A `!` marks what the emulator does not execute yet. The listing is compared with that of `objdump` on every sample, and [the differences are published](docs/disassembly.md).
+
+`run` executes a program inside the emulator, never on your machine:
+
+```sh
+./dev.sh target/release/tailjump run samples/out/hello-asm
+```
+
+```text
+file         samples/out/hello-asm
+outcome      exited with code 0
+instructions 8
+
+output
+  stdout  hello from tailjump
+```
+
+It has limits of instructions, time, memory and output, and everything the program writes is escaped. Today it is enough for static programs without a C library: the rest give up without what the emulator lacks, and the report lists it. [What runs, what does not and why](docs/running.md) is written down.
 
 ## Install and verify
 
@@ -91,7 +108,7 @@ Unpacking does not rely on the packer's metadata. The emulator follows every byt
 
 ## Limitations today
 
-Almost everything: only the parser, `info` and `disasm` exist. `disasm` is a linear sweep, so data inside code is shown as instructions. Nothing is emulated and nothing is unpacked yet. What 1.0 will and will not cover is in [ADR 0001](docs/adr/0001-scope-of-1-0.md). In short: 64-bit static ELF files for Linux on x86-64; no Windows or macOS samples, no 32-bit code, no threads, no x87 or AVX.
+Almost everything. `run` has three system calls and the [instructions of this list](docs/support/x86-64-linux.md), so programs with a C library and packed files do not run to their end. `disasm` is a linear sweep, so data inside code is shown as instructions. Nothing is unpacked yet. What 1.0 will and will not cover is in [ADR 0001](docs/adr/0001-scope-of-1-0.md). In short: 64-bit static ELF files for Linux on x86-64; no Windows or macOS samples, no 32-bit code, no threads, no x87 or AVX.
 
 tailjump is an emulator with declared limits, not a malware sandbox. That a sample unpacks says nothing about whether it is benign.
 

@@ -2,7 +2,7 @@
 
 What the Linux kernel does for a process, inside the tailjump emulator.
 
-It is under construction. What exists is the module `binfmt`, which maps an ELF file into the memory of the emulated program:
+It is under construction. The module `binfmt` maps an ELF file into the memory of the emulated program:
 
 * **The image of the kernel, byte for byte.** Addresses, permissions, what the last page of a segment contains, the zeros after it, segments that overlap or are out of order. A test loads the same files with the running kernel and compares every byte.
 * **The same addresses every time.** They are those of a process without address randomization.
@@ -25,4 +25,8 @@ fn demonstrate(file: &[u8], space: &mut AddressSpace) -> Result<(), Box<dyn std:
 }
 ```
 
-The interpreter, the initial stack and the system calls are not here yet. The crate is `no_std` with `alloc`, and its lints deny panics, unchecked indexing and unchecked arithmetic. How the kernel loads a file, and how that was measured, is in [the document about ELF loading](https://github.com/santyxswc/tailjump/blob/main/docs/elf-loading.md).
+`binfmt` also makes the initial stack, with the arguments and a short auxiliary vector. It is well formed and not yet the one of Linux: there is no environment, and the entries about the user, the processor and the vDSO are missing.
+
+`syscalls` answers the system calls of the program. Each one is a file and an entry in a table; there are `write`, `exit` and `exit_group`. `write` keeps the output in the `Process`, up to a limit. Any other call returns `ENOSYS` and is recorded, or ends the run if the process is strict. `signal` says which signal an exception of the processor becomes.
+
+The interpreter is not here yet. The crate is `no_std` with `alloc`, and its lints deny panics, unchecked indexing and unchecked arithmetic. How the kernel loads a file, and how that was measured, is in [the document about ELF loading](https://github.com/santyxswc/tailjump/blob/main/docs/elf-loading.md).

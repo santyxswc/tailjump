@@ -33,6 +33,8 @@ mod exit;
 mod info;
 mod input;
 mod output;
+mod run;
+mod support;
 mod text;
 
 use std::process::ExitCode;
@@ -51,6 +53,8 @@ fn main() -> ExitCode {
         Ok(arguments) => match arguments.command {
             Command::Info(options) => info::run(&options),
             Command::Disasm(options) => disasm::run(&options),
+            Command::Run(options) => run::run(&options),
+            Command::Support(options) => support::run(&options),
         },
         Err(error) => explain(&error),
     };

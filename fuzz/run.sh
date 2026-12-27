@@ -27,7 +27,7 @@ case $seconds in
 esac
 # libFuzzer reads 0 as no limit.
 [ "$seconds" -gt 0 ] || usage
-[ $# -gt 0 ] || set -- parse headers truncate decode load disassemble step run
+[ $# -gt 0 ] || set -- parse headers truncate decode load disassemble step run syscall
 
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
@@ -51,13 +51,19 @@ for target in "$@"; do
             seeds=step_seeds
             set -- -max_len=300
             ;;
+        syscall)
+            # It finds the calls by itself.
+            seeds=
+            set -- -max_len=600
+            ;;
         *)
             seeds=seeds
             # 70000 bytes hold the header and the largest program header table.
             set -- -max_len=70000 -dict="$fuzz/elf.dict"
             ;;
     esac
-    if [ -z "$(ls -A "$corpus" 2>/dev/null)" ]; then
+    mkdir -p "$corpus"
+    if [ -n "$seeds" ] && [ -z "$(ls -A "$corpus" 2>/dev/null)" ]; then
         cargo run --quiet --locked --manifest-path "$fuzz/Cargo.toml" --bin "$seeds" -- "$corpus"
     fi
     echo "== $target: ${seconds}s"

@@ -28,7 +28,7 @@ use crate::rejected::Rejected;
 
 /// @brief Pages and mappings beyond those of the file contents. A file has at
 /// most 1170 segments. Each one clears at most a page and splits a mapping.
-const SEGMENT_ROOM: usize = 4096;
+pub(crate) const SEGMENT_ROOM: usize = 4096;
 
 /// @brief Largest number of pages full of zeros that a sweep reads: 16 GiB.
 ///
@@ -343,6 +343,15 @@ impl Default for SweepOptions {
 pub struct Encoding(Vec<u8>);
 
 impl Encoding {
+    /// @brief Wraps the bytes of an instruction.
+    ///
+    /// @param bytes The bytes.
+    ///
+    /// @return The encoding.
+    pub(crate) const fn new(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
+
     /// @brief Gives the bytes.
     ///
     /// @return From 1 to 15 bytes.

@@ -7,18 +7,21 @@
  * @copyright Apache-2.0
  */
 
-//! @brief Inspects a hostile ELF file without executing it.
+//! @brief Inspects a hostile ELF file, and runs it inside an emulator.
 //!
-//! This crate is the entry point of tailjump for other programs. It has two
+//! This crate is the entry point of tailjump for other programs. It has three
 //! operations:
 //!
 //! * [`inspect`] takes the bytes of a file and returns an [`Inspection`], plain
 //!   data that serializes to the report of `tailjump info`.
 //! * [`Program::load`] maps a file as the kernel does, and [`Program::sweep`]
 //!   disassembles its executable memory one [`Line`] at a time.
+//! * [`run()`] executes a program inside the emulator and returns a [`Run`]: how
+//!   it ended and what it wrote. [`support()`] lists what the emulator has.
 //!
-//! The file is assumed to be hostile. The work is bounded by the size of the
-//! file, whatever its headers declare, and text that comes from the file is
+//! The file is assumed to be hostile and never runs on this machine. The work is
+//! bounded by the size of the file, whatever its headers declare, or by the
+//! limits in [`RunOptions`]. Text that comes from the file is
 //! escaped wherever it is displayed or serialized. See [`FileText`].
 //!
 //! ```
@@ -42,11 +45,13 @@
 
 mod disassembly;
 mod entropy;
+mod execution;
 mod finding;
 mod indicators;
 mod inspection;
 mod packing;
 mod rejected;
+mod support;
 mod text;
 
 pub use disassembly::{
@@ -54,6 +59,9 @@ pub use disassembly::{
     SweepOptions,
 };
 pub use entropy::{COMPRESSED_ENTROPY, COMPRESSED_WINDOW};
+pub use execution::{
+    NoRun, Outcome, Piece, Run, RunLimit, RunOptions, SystemCallRecord, UnknownSystemCalls, run,
+};
 pub use finding::{Finding, Hex, Value};
 pub use indicators::{HIGH_ENTROPY, UPX_MAGIC};
 pub use inspection::{HeaderSummary, Inspection, SegmentSummary, Verdict, inspect};
@@ -61,8 +69,9 @@ pub use packing::{
     Attribution, COMPRESSED_RUN, Measured, Packing, PackingVerdict, RESERVED_MEMORY,
 };
 pub use rejected::Rejected;
+pub use support::{InstructionSupport, Support, SystemCallSupport, support};
 pub use tailjump_elf::{Errno, Refusal};
-pub use tailjump_linux::binfmt::LoadError;
+pub use tailjump_linux::binfmt::{LoadError, StackError};
 pub use text::{FileText, escape_data, escape_text};
 
 /// @brief Makes the example of the README a doctest.

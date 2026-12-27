@@ -1,6 +1,6 @@
 [package]
 name = "tailjump-linux"
-description = "What the Linux kernel does for a process, in an x86-64 user-mode emulator for malware analysis: loading an ELF file"
+description = "What the Linux kernel does for a process, in an x86-64 user-mode emulator for malware analysis: loading an ELF file and answering system calls"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

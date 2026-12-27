@@ -81,6 +81,19 @@ pub fn print(text: &str) -> io::Result<()> {
     }
 }
 
+/// @brief Writes a report as one indented JSON object and a line feed.
+///
+/// @param report The report.
+///
+/// @return Nothing.
+///
+/// @retval `Err(io::Error)` The report cannot be serialized or written.
+pub fn print_json(report: &impl serde::Serialize) -> io::Result<()> {
+    let mut json = serde_json::to_string_pretty(report)?;
+    json.push('\n');
+    print(&json)
+}
+
 /// @brief Size of the buffer of [`stream`] in bytes.
 const BUFFER: usize = 1 << 16;
 

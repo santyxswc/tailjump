@@ -12,6 +12,7 @@
 //! The texts of the help are given in attributes. Without them clap would take
 //! the documentation comments, tags included.
 
+use std::ffi::OsString;
 use std::num::ParseIntError;
 use std::path::PathBuf;
 
@@ -20,15 +21,24 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 /// @brief Default of `--max-size`: 256 MiB.
 const DEFAULT_MAX_SIZE: u64 = 256 << 20;
 
-/// @brief Default of `--max-instructions`: ten million.
+/// @brief Default of `--max-instructions` in `disasm`: ten million.
 const DEFAULT_MAX_INSTRUCTIONS: u64 = 10_000_000;
+
+/// @brief Default of `--max-instructions` in `run`: 500 million.
+const DEFAULT_RUN_INSTRUCTIONS: u64 = 500_000_000;
+
+/// @brief Default of `--timeout`: a minute.
+const DEFAULT_TIMEOUT: u64 = 60;
+
+/// @brief Default of `--max-output`: 1 MiB.
+const DEFAULT_MAX_OUTPUT: usize = 1 << 20;
 
 /// @brief The arguments of the program.
 #[derive(Debug, Parser)]
 #[command(
     name = "tailjump",
     version,
-    about = "Inspects packed and hostile ELF files without executing them"
+    about = "Inspects packed and hostile ELF files, and runs them inside an emulator"
 )]
 pub struct Arguments {
     /// @brief The command to run.
@@ -47,6 +57,12 @@ pub enum Command {
     /// @brief `tailjump disasm`.
     #[command(about = "Disassemble the executable memory of an ELF file, as Linux would map it")]
     Disasm(DisasmOptions),
+    /// @brief `tailjump run`.
+    #[command(about = "Run a static program inside the emulator and report what it does")]
+    Run(EmulationOptions),
+    /// @brief `tailjump support`.
+    #[command(about = "List the instructions and system calls that the emulator has")]
+    Support(SupportOptions),
 }
 
 /// @brief The arguments of `tailjump info`.
@@ -118,6 +134,66 @@ pub struct DisasmOptions {
     pub max_size: u64,
 }
 
+/// @brief The arguments of `tailjump run`.
+#[derive(Debug, Args)]
+pub struct EmulationOptions {
+    /// @brief The file to run.
+    #[arg(value_name = "FILE", help = "File to run")]
+    pub file: PathBuf,
+    /// @brief How to write the result.
+    #[arg(long, value_enum, default_value_t = Format::Text, help = "Format of the output")]
+    pub format: Format,
+    /// @brief Largest input that is read, in bytes.
+    #[arg(
+        long,
+        value_name = "BYTES",
+        default_value_t = DEFAULT_MAX_SIZE,
+        help = "Refuse to read files larger than this"
+    )]
+    pub max_size: u64,
+    /// @brief The most instructions that are executed.
+    #[arg(
+        long,
+        value_name = "COUNT",
+        default_value_t = DEFAULT_RUN_INSTRUCTIONS,
+        help = "Stop after this many instructions"
+    )]
+    pub max_instructions: u64,
+    /// @brief The most seconds that the run takes.
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        default_value_t = DEFAULT_TIMEOUT,
+        help = "Stop after this time"
+    )]
+    pub timeout: u64,
+    /// @brief The most bytes that the program can write.
+    #[arg(
+        long,
+        value_name = "BYTES",
+        default_value_t = DEFAULT_MAX_OUTPUT,
+        help = "Stop when the program writes more than this"
+    )]
+    pub max_output: usize,
+    /// @brief Whether an unknown system call ends the run.
+    #[arg(
+        long,
+        help = "Stop at a system call that the emulator does not have, instead of returning ENOSYS"
+    )]
+    pub strict_syscalls: bool,
+    /// @brief The arguments of the program, after its name.
+    #[arg(last = true, value_name = "ARGS", help = "Arguments for the program")]
+    pub arguments: Vec<OsString>,
+}
+
+/// @brief The arguments of `tailjump support`.
+#[derive(Debug, Args)]
+pub struct SupportOptions {
+    /// @brief How to write the list.
+    #[arg(long, value_enum, default_value_t = SupportFormat::Md, help = "Format of the output")]
+    pub format: SupportFormat,
+}
+
 /// @brief Reads an address of the command line.
 ///
 /// @param text The argument.
@@ -139,6 +215,17 @@ pub enum Format {
     #[value(help = "Text for people")]
     Text,
     /// @brief One JSON object, or one in each line for a listing.
+    #[value(help = "JSON for programs")]
+    Json,
+}
+
+/// @brief Formats of the list of what the emulator has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum SupportFormat {
+    /// @brief Tables in Markdown.
+    #[value(help = "Markdown")]
+    Md,
+    /// @brief One JSON object.
     #[value(help = "JSON for programs")]
     Json,
 }

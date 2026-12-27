@@ -8,8 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `tailjump run` executes a static program inside the emulator and reports how it ended, what it wrote and which system calls it lacked, as text or JSON (`tailjump.run/1`). It has limits of instructions, time, output and memory, and escapes everything the program writes. Programs without a C library run to their end; `docs/running.md` says what stops the others. The library has the same as `run`.
+- `tailjump support` lists the instructions and the system calls that the emulator has. `docs/support` has the same list, and CI checks that it is up to date.
+- Two exit codes: 6 when the emulator lacks something that the program needs, and 7 when Linux would have killed the program. 8 is reserved. The others keep their meaning, and 5 is also for a run that reached a limit.
+- In `tailjump-linux`, the initial stack, and the system calls `write`, `exit` and `exit_group`. Any other returns `ENOSYS` and is recorded.
 - In `tailjump-core`, the state of the processor (`cpu`) and the effect of every instruction of the list on it and on the memory (`exec`). A call executes one instruction, or one iteration of a repeated one, and an instruction that fails changes nothing. Exceptions of the processor, instructions that the emulator does not have and exhausted limits are different errors. A function says which results the architecture leaves undefined.
-- In `tailjump-core`, the machine (`machine`): a processor and its memory, with a loop that runs until something needs attention and returns the reason. It has a budget in which every iteration of a `rep` counts, time slices, and hooks that observe instructions, writes and branches and can ask for a stop. Cloning it is a snapshot. It keeps decoded instructions, and code that changes itself is never executed from an old copy. There is no system call yet, so the command still executes nothing.
+- In `tailjump-core`, the machine (`machine`): a processor and its memory, with a loop that runs until something needs attention and returns the reason. It has a budget in which every iteration of a `rep` counts, time slices, and hooks that observe instructions, writes and branches and can ask for a stop. Cloning it is a snapshot. It keeps decoded instructions, and code that changes itself is never executed from an old copy.
 - Seven instructions more: `bsf`, `bt`, `div`, `hlt`, `mul`, `shld` and `shrd`. `tailjump disasm` no longer marks them, and it marks nothing in the code of the UPX stubs that direct branches reach.
 
 ## [0.2.0] - 2026-12-25

@@ -1,12 +1,16 @@
 # tailjump-cli
 
-The `tailjump` command. It inspects and disassembles x86-64 ELF files for Linux. It never executes them.
+The `tailjump` command. It inspects and disassembles x86-64 ELF files for Linux, and runs them inside an emulator. They never run on the host.
 
 ```text
 tailjump info <FILE> [--format text|json] [--max-size BYTES]
 tailjump disasm <FILE> [--format text|json] [--max-size BYTES]
                 [--start-address ADDR | --entry] [--stop-address ADDR]
                 [--max-instructions COUNT]
+tailjump run <FILE> [--format text|json] [--max-size BYTES]
+             [--max-instructions COUNT] [--timeout SECONDS] [--max-output BYTES]
+             [--strict-syscalls] [-- ARGS...]
+tailjump support [--format md|json]
 ```
 
 `info` shows the headers, what the kernel would do with the file, the malformed fields that the kernel ignores, and whether the file looks packed, with the evidence. The verdict `runs` means that the kernel would load the file and start it. It does not mean that the program works, and nothing in the report says that a file is harmless.
@@ -19,9 +23,13 @@ The line `packing` says `packed`, `inconclusive` or `not packed`. It is a heuris
 
 `--max-instructions` is ten million unless it is given. A listing that reaches it ends there, says so, and exits with 5.
 
+`run` executes a static program and reports how it ended, what it wrote and which system calls the emulator does not have. It stops after 500 million instructions, 60 seconds or 1 MiB of output unless other limits are given. The program receives the path as it was typed and what follows `--`. Few programs run to their end yet: [this document](https://github.com/santyxswc/tailjump/blob/main/docs/running.md) says which, and describes the report.
+
+`support` lists the instructions and the system calls that the emulator has.
+
 ## Output
 
-`--format json` writes one object with the schema `tailjump.info/1`, described in the [library](https://github.com/santyxswc/tailjump/tree/main/crates/tailjump). `disasm` writes one object in each line, with the schema `tailjump.disasm/1` in the first one. If there is no result, the object has the schema `tailjump.error/1`:
+`--format json` writes one object with the schema `tailjump.info/1`, described in the [library](https://github.com/santyxswc/tailjump/tree/main/crates/tailjump). `disasm` writes one object in each line, with the schema `tailjump.disasm/1` in the first one. `run` writes one object with the schema `tailjump.run/1`, and `support` one with `tailjump.support/1`. If there is no result, the object has the schema `tailjump.error/1`:
 
 ```json
 {
@@ -32,7 +40,7 @@ The line `packing` says `packed`, `inconclusive` or `not packed`. It is a heuris
 }
 ```
 
-`kind` is `refused` for a file that the kernel does not execute, and only then there is an `errno`. `disasm` has three more: `killed_while_loading`, `limit` when the image exceeds a limit of the loader, and `entry_not_executable` when `--entry` is given and the entry point is not in executable memory.
+`kind` is `refused` for a file that the kernel does not execute, and only then there is an `errno`. `disasm` has three more: `killed_while_loading`, `limit` when the image exceeds a limit of the loader, and `entry_not_executable` when `--entry` is given and the entry point is not in executable memory. `run` has `killed_while_loading`, `limit`, `arguments` when they are too long for a program, and `interpreter` when the file is dynamically linked.
 
 Every other error is one line on the standard error that starts with `tailjump: `. Bytes that a terminal could interpret are written as `\xNN` in all the output, so a file cannot send control sequences to the terminal or add lines to the report.
 
@@ -40,13 +48,16 @@ Every other error is one line on the standard error that starts with `tailjump: 
 
 | Code | Meaning |
 | --- | --- |
-| 0 | `info` described the file, even if the kernel would kill it while loading. `disasm` listed everything that was asked |
+| 0 | `info` described the file, even if the kernel would kill it while loading. `disasm` listed everything that was asked. In `run`, the program ran until it ended by itself; its own exit code is in the report |
 | 1 | The input could not be read, the output could not be written, or an internal error |
-| 2 | The arguments are wrong |
-| 3 | The input was refused: it is not a program that Linux would execute on x86-64. In `disasm`, also a file that the kernel would kill while loading, and `--entry` with an entry point outside executable memory |
+| 2 | The arguments are wrong, or too long for the program that `run` starts |
+| 3 | The input was refused: it is not a program that Linux would execute on x86-64. In `disasm` and `run`, also a file that the kernel would kill while loading, and in `disasm` `--entry` with an entry point outside executable memory |
 | 4 | A limit was exceeded: the input is larger than `--max-size`, or its image exceeds a limit of the loader |
-| 5 | The listing of `disasm` is not complete: it reached `--max-instructions` or the fixed limit of pages of zeros |
+| 5 | The listing of `disasm` is not complete: it reached `--max-instructions` or the fixed limit of pages of zeros. In `run`, the program reached a limit of instructions, time, output or memory |
+| 6 | `run` needs something that the emulator does not have: an instruction, a system call with `--strict-syscalls`, or the interpreter of a dynamically linked program |
+| 7 | In `run`, the program did something for which Linux would kill it |
+| 8 | Not used yet. It is for an unpacker that does not find the original entry point |
 
-The two commands differ on a file that the kernel kills while loading. `info` describes the file, and that it would be killed is part of the description. `disasm` shows the memory of the process, and there is none.
+`info` and `disasm` differ on a file that the kernel kills while loading. `info` describes the file, and that it would be killed is part of the description. `disasm` shows the memory of the process, and there is none.
 
 A reader that closes the pipe early, as in `tailjump info FILE | head -1`, does not change the exit code.

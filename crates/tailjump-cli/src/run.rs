@@ -1,0 +1,211 @@
+/*
+ * @file run.rs
+ * @brief The run command.
+ * @author Santiago Caicedo
+ * @date 2026-12-27
+ * @since 0.3.0
+ * @copyright Apache-2.0
+ */
+
+//! @brief The `run` command.
+
+use std::io::{self, Write};
+use std::time::Duration;
+
+use tailjump::{NoRun, Outcome, Run, RunLimit, RunOptions, SystemCallRecord, escape_data};
+
+use crate::args::{EmulationOptions, Format};
+use crate::exit::Exit;
+use crate::input;
+use crate::output;
+
+/// @brief Runs a file inside the emulator.
+///
+/// @param options The arguments of the command.
+///
+/// @return The exit code.
+pub fn run(options: &EmulationOptions) -> Exit {
+    let (name, file) = match input::open(&options.file, options.max_size) {
+        Ok(input) => input,
+        Err(exit) => return exit,
+    };
+    // The program finds what the analyst typed, as if a shell had started it.
+    let own_name = options.file.as_os_str();
+    let arguments = std::iter::once(own_name)
+        .chain(options.arguments.iter().map(AsRef::as_ref))
+        .map(|argument| argument.as_encoded_bytes().to_vec())
+        .collect();
+    let run_options = RunOptions {
+        arguments,
+        max_instructions: options.max_instructions,
+        timeout: Duration::from_secs(options.timeout),
+        max_output: options.max_output,
+        strict_syscalls: options.strict_syscalls,
+        ..RunOptions::default()
+    };
+    let result = match tailjump::run(&file, &run_options) {
+        Ok(result) => result,
+        Err(error) => return explain(&name, &error, options.format),
+    };
+    let written = match options.format {
+        Format::Text => output::stream(|out| write_text(out, &name, &result)),
+        Format::Json => output::print_json(&result),
+    };
+    let exit = exit_of(&result.outcome);
+    if written.is_ok() && exit != Exit::Described {
+        output::complain(&format!("{name}: {}", describe(&result.outcome)));
+    }
+    output::finish(written, exit)
+}
+
+/// @brief Decides the exit code of a run.
+///
+/// @param outcome How the program ended.
+///
+/// @return The exit code. That of the program is only in the report.
+const fn exit_of(outcome: &Outcome) -> Exit {
+    match outcome {
+        Outcome::Exited { .. } => Exit::Described,
+        Outcome::Killed { .. } => Exit::Killed,
+        Outcome::Limit { .. } => Exit::Truncated,
+        // The enum is open. The others are about what the emulator lacks.
+        _ => Exit::Unsupported,
+    }
+}
+
+/// @brief Reports a program that did not start.
+///
+/// @param name Name of the file, already escaped.
+///
+/// @param error Why.
+///
+/// @param format Format of the output.
+///
+/// @return The exit code.
+fn explain(name: &str, error: &NoRun, format: Format) -> Exit {
+    let (what, exit) = match error.kind() {
+        "limit" => ("exceeds a limit", Exit::LimitExceeded),
+        "arguments" => ("cannot receive its arguments", Exit::Usage),
+        "interpreter" => ("is not supported", Exit::Unsupported),
+        "refused" => ("is not a program that Linux would execute", Exit::Refused),
+        _ => ("would be killed by Linux while loading", Exit::Refused),
+    };
+    match format {
+        Format::Text => {
+            let number = match error {
+                NoRun::Refused(rejected) => format!(" ({})", rejected.errno()),
+                _ => String::new(),
+            };
+            output::complain(&format!("{name} {what}{number}: {error}"));
+            exit
+        }
+        Format::Json => output::finish(output::print_json(error), exit),
+    }
+}
+
+/// @brief Explains in one line how a program ended.
+///
+/// @param outcome How it ended.
+///
+/// @return The explanation.
+fn describe(outcome: &Outcome) -> String {
+    match outcome {
+        Outcome::Exited { code } => format!("exited with code {code}"),
+        Outcome::Killed {
+            signal,
+            message,
+            address,
+            ..
+        } => format!("killed by {signal} at {address}: {message}"),
+        Outcome::UnsupportedInstruction {
+            address,
+            bytes,
+            mnemonic,
+        } => {
+            format!("the emulator does not have the instruction {mnemonic} ({bytes}) at {address}")
+        }
+        Outcome::UnsupportedSystemCall(call) => format!(
+            "the emulator does not have the system call {} at {}",
+            called(call),
+            call.address
+        ),
+        Outcome::Limit { limit } => match limit {
+            RunLimit::Instructions => "it reached the limit set by --max-instructions",
+            RunLimit::Time => "it reached the limit set by --timeout",
+            RunLimit::Output => "it reached the limit set by --max-output",
+            // The enum is open. The other limit has no option.
+            _ => "it used all the memory that the emulator gives",
+        }
+        .to_owned(),
+        // The enum is open, and this version has no other outcome.
+        _ => "for an unknown reason".to_owned(),
+    }
+}
+
+/// @brief Names a system call.
+///
+/// @param call The call.
+///
+/// @return Its name and its number.
+fn called(call: &SystemCallRecord) -> String {
+    format!(
+        "{} ({})",
+        call.name.unwrap_or("without a name"),
+        call.number
+    )
+}
+
+/// @brief Writes the result as text.
+///
+/// Each line that the program wrote goes after the name of its stream, so it
+/// cannot pass for a line of the report.
+///
+/// @param out Destination.
+///
+/// @param name Name of the file, already escaped.
+///
+/// @param result The result.
+///
+/// @return Nothing.
+///
+/// @retval `Err(io::Error)` The destination failed.
+fn write_text(out: &mut dyn Write, name: &str, result: &Run) -> io::Result<()> {
+    writeln!(out, "file         {name}")?;
+    writeln!(out, "outcome      {}", describe(&result.outcome))?;
+    if let Some(instructions) = result.instructions {
+        writeln!(out, "instructions {instructions}")?;
+    }
+    if result.output.is_empty() {
+        writeln!(out, "output       none")?;
+    } else {
+        writeln!(out, "\noutput")?;
+    }
+    for piece in &result.output {
+        let bytes = piece.data.as_bytes();
+        let bytes = bytes.strip_suffix(b"\n").unwrap_or(bytes);
+        for line in bytes.split(|byte| *byte == b'\n') {
+            writeln!(out, "  {}  {}", piece.stream, escape_data(line))?;
+        }
+    }
+    let unknown = &result.unknown_system_calls;
+    if unknown.total > 0 {
+        writeln!(
+            out,
+            "\nsystem calls that the emulator does not have: {}",
+            unknown.total
+        )?;
+        for call in &unknown.first {
+            write!(out, "  {}  {}", call.address, called(call))?;
+            for argument in &call.arguments {
+                write!(out, " {argument}")?;
+            }
+            writeln!(out)?;
+        }
+        let kept = u64::try_from(unknown.first.len()).unwrap_or(u64::MAX);
+        let rest = unknown.total.saturating_sub(kept);
+        if rest > 0 {
+            writeln!(out, "  and {rest} more")?;
+        }
+    }
+    Ok(())
+}
