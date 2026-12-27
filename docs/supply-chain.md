@@ -141,7 +141,8 @@ The [published result](https://scorecard.dev/viewer/?uri=github.com/santyxswc/ta
 | Branch-Protection | `main` is protected. Scorecard cannot read every setting with the token of a workflow, so its score can be lower than the settings deserve |
 | Code-Review, Contributors | Low, and accurate: one person maintains the project, and nobody else approves the changes |
 | Maintained | Low until the repository is 90 days old |
-| CII-Best-Practices, Packaging | Not addressed: there is no badge and no package in a registry |
+| CII-Best-Practices | The project has the passing badge of OpenSSF Best Practices, [project 18891](https://www.bestpractices.dev/projects/18891). The answers are kept in `.bestpractices.json` |
+| Packaging | Not addressed: there is no package in a registry yet |
 
 ### Unicorn
 

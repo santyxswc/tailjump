@@ -1,6 +1,6 @@
 {
   "description_good_status": "Met",
-  "description_good_justification": "The README opens with what tailjump is and states what version 0.1 does today: https://github.com/santyxswc/tailjump#readme",
+  "description_good_justification": "The README opens with what tailjump is and states what the current version does today: https://github.com/santyxswc/tailjump#readme",
   "interact_status": "Met",
   "interact_justification": "The README says how to obtain the software, where to send questions, bug reports and requests, and how to contribute: https://github.com/santyxswc/tailjump#feedback-and-contributing",
   "contribution_status": "Met",

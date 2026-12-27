@@ -2,6 +2,8 @@
 
 [English](README.md) | **Español**
 
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18891/badge)](https://www.bestpractices.dev/projects/18891) [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/santyxswc/tailjump/badge)](https://scorecard.dev/viewer/?uri=github.com/santyxswc/tailjump)
+
 Un emulador de x86-64 en modo usuario y un desempaquetador genérico de ELF, escritos en Rust. Un binario de Linux empaquetado se desempaqueta solo dentro del emulador; tailjump encuentra el punto de entrada original y reconstruye el ejecutable. La muestra nunca corre en la máquina real.
 
 El nombre es el término de ingeniería inversa para el último salto del stub de un packer: el que entrega el control al programa que escondía.
