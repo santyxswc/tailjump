@@ -10,7 +10,8 @@
 //! @brief Tests of the system calls about memory.
 //!
 //! The results of the tables are those of Linux: `samples/src/calls.asm` makes
-//! the same calls, and `samples/run.sh` compares them with the running kernel.
+//! the same calls, except for those whose result depends on the machine, and
+//! `samples/run.sh` compares them with the running kernel.
 
 use tailjump_core::mem::{Limit, Limits};
 use tailjump_linux::binfmt::Layout;

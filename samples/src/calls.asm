@@ -5,6 +5,18 @@
 ;          its position and the value of RAX in hexadecimal, or a word if the
 ;          value depends on the machine. samples/run.sh compares the output on
 ;          this machine with that of the emulator.
+;
+;          The answers cannot depend on the machine, so this is left out, and
+;          the tests of tailjump-linux have it:
+;          - The end of the address space of 47 bits. With five-level page
+;            tables the kernel lets a program map memory above it, and munmap
+;            up to there removes everything. BEYOND is too much for both.
+;          - Address 0 with MAP_FIXED: vm.mmap_min_addr decides it.
+;          - Large mappings that can be written, even with MAP_NORESERVE:
+;            vm.overcommit_memory decides them.
+;          - Opening the program to write to it, or to truncate it: some
+;            kernels (from 6.11 on, until it was reverted) allow it while it
+;            runs.
 ; @author Santiago Caicedo
 ; @date 2026-12-27
 ; @since 0.4.0
@@ -53,7 +65,7 @@ B               equ 0x20000000
 C               equ 0x30000000
 D               equ 0x38000000
 PAGE            equ 0x1000
-TOP             equ 0x7ffffffff000
+BEYOND          equ 1 << 56
 TERABYTE        equ 1 << 40
 
 ; What is printed: the value, or only that it is not an error.
@@ -73,10 +85,9 @@ table:
         row VALUE, MMAP, 0, 0, RW, PRIVATE, 99, 0
         row VALUE, MMAP, 0, 0, RW, PRIVATE | ANON, -1, 0
         row VALUE, MMAP, 0, -1, RW, PRIVATE | ANON, -1, 0
-        row VALUE, MMAP, 0, TOP + PAGE, RW, PRIVATE | ANON, -1, 0
+        row VALUE, MMAP, 0, BEYOND, RW, PRIVATE | ANON, -1, 0
         row VALUE, MMAP, A + 1, PAGE, RW, PRIVATE | ANON | FIXED, -1, 0
-        row VALUE, MMAP, 0, PAGE, RW, PRIVATE | ANON | FIXED, -1, 0
-        row VALUE, MMAP, TOP, PAGE, RW, PRIVATE | ANON | FIXED, -1, 0
+        row VALUE, MMAP, BEYOND, PAGE, RW, PRIVATE | ANON | FIXED, -1, 0
         row VALUE, MMAP, 0, PAGE, RW, ANON, -1, 0
         row VALUE, MMAP, 0, PAGE, RW, VALIDATE | ANON, -1, 0
         row VALUE, MMAP, A, 3 * PAGE, RW, PRIVATE | ANON | FIXED, -1, 0
@@ -88,9 +99,8 @@ table:
         row SUCCESS, MMAP, 1, PAGE, RW, PRIVATE | ANON, -1, 0
         row SUCCESS, MMAP, 0, PAGE, RW, PRIVATE | ANON | LOW, -1, 0
         row SUCCESS, MMAP, 0, PAGE, RW, SHARED | ANON, -1, 0
-        ; a terabyte that is not reserved: without NORESERVE it depends on
-        ; the settings of the machine
-        row SUCCESS, MMAP, 0, TERABYTE, RW, PRIVATE | ANON | NORESERVE, -1, 0
+        row SUCCESS, MMAP, 0, PAGE, RW, PRIVATE | ANON | NORESERVE, -1, 0
+        ; a terabyte that cannot be written, which no setting counts
         row SUCCESS, MMAP, 0, TERABYTE, NONE, PRIVATE | ANON, -1, 0
         ; open, whose first descriptor is 3
         row VALUE, OPEN, 8, 0
@@ -100,8 +110,6 @@ table:
         row VALUE, OPEN, nowhere, 0
         row VALUE, OPEN, own_slash, 0
         row VALUE, OPEN, own_child, 0
-        row VALUE, OPEN, own, 0q2
-        row VALUE, OPEN, own, 0q1000
         row VALUE, OPEN, own, 0q300
         row VALUE, OPEN, own, 0q200000
         row VALUE, OPEN, own, 0q400000
@@ -155,7 +163,7 @@ table:
         ; munmap and mprotect: a hole in the middle of A
         row VALUE, MUNMAP, A + 1, PAGE
         row VALUE, MUNMAP, A, 0
-        row VALUE, MUNMAP, A, TOP
+        row VALUE, MUNMAP, A, BEYOND
         row VALUE, MUNMAP, -PAGE, PAGE
         row VALUE, MUNMAP, D, PAGE
         row VALUE, MUNMAP, A + PAGE, 1

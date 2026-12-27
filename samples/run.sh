@@ -39,6 +39,19 @@ written() {
     sed -n "s/^  $1  //p" "$work/report"
 }
 
+# Prints the first lines that are different in what the program wrote to one
+# stream, here and in the emulator, without anything that a terminal obeys. The
+# answer can depend on the machine, so it also says what machine it is.
+show_difference() {
+    levels=4
+    if grep -qw la57 /proc/cpuinfo; then levels=5; fi
+    {
+        echo "kernel $(uname -r), page tables of $levels levels, $1:"
+        written "$1" | diff -a -U 1 --label 'this machine' --label emulator "$work/$1" - |
+            head -n 40 | cut -c 1-200 | cat -v
+    } | sed 's/^/    /' >&2
+}
+
 # Runs a program on this machine and in the emulator, and compares what it writes
 # and its exit code. The arguments are the program and those that it receives.
 # What it writes has to be printable, and end in a line break.
@@ -58,7 +71,10 @@ conform() {
     grep -q "^outcome      exited with code $expected\$" "$work/report" ||
         fail "$program: exit code $expected, got: $(grep '^outcome' "$work/report")"
     for stream in stdout stderr; do
-        written "$stream" | cmp -s - "$work/$stream" || fail "$program: another $stream"
+        written "$stream" | cmp -s - "$work/$stream" || {
+            fail "$program: another $stream"
+            show_difference "$stream"
+        }
     done
     "$tailjump" run --format json "$program" -- "$@" >"$work/first" 2>/dev/null || true
     "$tailjump" run --format json "$program" -- "$@" >"$work/second" 2>/dev/null || true
