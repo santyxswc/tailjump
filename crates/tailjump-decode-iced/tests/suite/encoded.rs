@@ -184,9 +184,13 @@ impl Generator<'_> {
         let raw = self.random.next() << (64 - bits);
         let value = match self.mnemonic {
             _ if kind == Kind::imm8_const_1 => 1,
-            Mnemonic::Shl | Mnemonic::Shr | Mnemonic::Sar | Mnemonic::Ret => {
-                (raw >> (64 - bits)).cast_signed()
-            }
+            Mnemonic::Bt
+            | Mnemonic::Ret
+            | Mnemonic::Sar
+            | Mnemonic::Shl
+            | Mnemonic::Shld
+            | Mnemonic::Shr
+            | Mnemonic::Shrd => (raw >> (64 - bits)).cast_signed(),
             _ => raw.cast_signed() >> (64 - bits),
         };
         self.instruction.set_op_kind(index, op_kind);

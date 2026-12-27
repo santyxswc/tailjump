@@ -201,7 +201,12 @@ pub fn check_shape(inst: &Inst) {
         | Mnemonic::Xor => {
             matches!(inst.operands(), [to, from] if place(to, width) && value(from, width))
         }
-        Mnemonic::Dec | Mnemonic::Inc | Mnemonic::Neg | Mnemonic::Not => {
+        Mnemonic::Dec
+        | Mnemonic::Div
+        | Mnemonic::Inc
+        | Mnemonic::Mul
+        | Mnemonic::Neg
+        | Mnemonic::Not => {
             matches!(inst.operands(), [to] if place(to, width))
         }
         Mnemonic::Pop => stack(width) && matches!(inst.operands(), [to] if place(to, width)),
@@ -220,13 +225,19 @@ pub fn check_shape(inst: &Inst) {
             }
             _ => false,
         },
-        Mnemonic::Sar | Mnemonic::Shl | Mnemonic::Shr => match inst.operands() {
-            [to, Operand::Imm(count)] => place(to, width) && (0..256).contains(count),
-            [to, Operand::Reg(count)] => {
-                place(to, width) && count.gpr() == Gpr::Rcx && count.width() == Width::W8
-            }
-            _ => false,
-        },
+        Mnemonic::Sar | Mnemonic::Shl | Mnemonic::Shr => {
+            matches!(inst.operands(), [to, by] if place(to, width) && count(by))
+        }
+        Mnemonic::Shld | Mnemonic::Shrd => {
+            width > Width::W8
+                && matches!(inst.operands(), [to, fill, by]
+                    if place(to, width) && register(fill, width) && count(by))
+        }
+        Mnemonic::Bt => {
+            width > Width::W8
+                && matches!(inst.operands(), [base, number]
+                    if place(base, width) && (byte(number) || register(number, width)))
+        }
         Mnemonic::Xchg => {
             matches!(inst.operands(), [to, from] if place(to, width) && register(from, width))
         }
@@ -237,7 +248,7 @@ pub fn check_shape(inst: &Inst) {
             }
             _ => false,
         },
-        Mnemonic::Cmovcc(_) => {
+        Mnemonic::Bsf | Mnemonic::Cmovcc(_) => {
             width > Width::W8
                 && matches!(inst.operands(), [to, from] if register(to, width) && place(from, width))
         }
@@ -298,9 +309,12 @@ fn fits_without_choice(inst: &Inst) -> bool {
         }
         Mnemonic::Cdqe => width > Width::W8 && inst.operands().is_empty(),
         Mnemonic::Leave => stack(width) && inst.operands().is_empty(),
-        Mnemonic::Cld | Mnemonic::Endbr64 | Mnemonic::Nop | Mnemonic::Std | Mnemonic::Syscall => {
-            width == Width::W64 && inst.operands().is_empty()
-        }
+        Mnemonic::Cld
+        | Mnemonic::Endbr64
+        | Mnemonic::Hlt
+        | Mnemonic::Nop
+        | Mnemonic::Std
+        | Mnemonic::Syscall => width == Width::W64 && inst.operands().is_empty(),
         _ => false,
     }
 }
@@ -372,6 +386,24 @@ fn place(operand: &Operand, width: Width) -> bool {
 /// @return Whether it is.
 fn constant(operand: &Operand, width: Width) -> bool {
     matches!(operand, Operand::Imm(value) if extend(*value, width) == *value)
+}
+
+/// @brief Tells whether an operand is a constant without sign of one byte.
+///
+/// @param operand The operand.
+///
+/// @return Whether it is.
+fn byte(operand: &Operand) -> bool {
+    matches!(operand, Operand::Imm(value) if (0..256).contains(value))
+}
+
+/// @brief Tells whether an operand is the count of a shift.
+///
+/// @param operand The operand.
+///
+/// @return Whether it is a constant of one byte or CL.
+fn count(operand: &Operand) -> bool {
+    byte(operand) || *operand == Operand::Reg(tailjump_core::inst::Reg::new(Gpr::Rcx, Width::W8))
 }
 
 /// @brief Tells whether an operand can be read with a size.

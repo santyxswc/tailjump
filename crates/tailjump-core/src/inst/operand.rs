@@ -112,8 +112,8 @@ pub enum Operand {
     ///
     /// It is sign-extended to 64 bits from the operand size, whatever the
     /// encoding stores: `mov eax, 0xffffffff` and `and eax, -1` both hold -1.
-    /// The count of a shift and the operand of `ret` are not signed and are
-    /// zero-extended. The count is not masked.
+    /// The count of a shift, the number of a bit and the operand of `ret` are not
+    /// signed and are zero-extended. The first two are not masked.
     Imm(i64),
     /// @brief Address that a relative branch goes to.
     Target(u64),

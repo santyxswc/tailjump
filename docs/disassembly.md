@@ -85,7 +85,7 @@ These are the only differences that are not counted as disagreements. Each one d
 
 ### Result
 
-Run of 2026-12-25, GNU objdump (GNU Binutils for Debian) 2.44:
+Run of 2026-12-27, GNU objdump (GNU Binutils for Debian) 2.44:
 
 | Samples | Files | Same address | Disagreements | Same name | Same operands |
 | --- | --- | --- | --- | --- | --- |
@@ -156,8 +156,8 @@ The same run counts the instructions that direct branches reach from the entry p
 
 | Samples | Instructions | Represented | Not represented, by count |
 | --- | --- | --- | --- |
-| plain | 33,174 | 98.19 % | `movups` 90, `shufps` 90, `movdqu` 75, `movd` 60, `hlt` 45, `por` 45, `pshufd` 45, `pslld` 45, `psrld` 45, `movaps` 15, `movq` 15, `punpcklqdq` 15, `pxor` 15 |
-| packed | 14,953 | 99.22 % | `hlt` 117 |
+| plain | 33,174 | 98.33 % | `movups` 90, `shufps` 90, `movdqu` 75, `movd` 60, `por` 45, `pshufd` 45, `pslld` 45, `psrld` 45, `movaps` 15, `movq` 15, `punpcklqdq` 15, `pxor` 15 |
+| packed | 14,953 | 100 % | none |
 
 In the packed samples this is the stub, and not the program inside. Most samples are variants of a few programs, so the same instruction is counted many times. Code that is only reached through a register or a table is not counted.
 

@@ -16,5 +16,6 @@ Decisions that shape tailjump, written in the [MADR](https://adr.github.io/madr/
 | [0010](0010-memory-as-objects-and-mappings.md) | Model memory as objects and the mappings that point at them |
 | [0011](0011-iced-x86-behind-an-adapter.md) | Decode with iced-x86, behind an adapter that also writes the text |
 | [0012](0012-addresses-without-randomization.md) | Load programs at the addresses of a process without randomization |
+| [0013](0013-one-instruction-per-call-complete-or-not-at-all.md) | Execute one instruction per call, completely or not at all |
 
 A record is not edited once accepted, except to fix errors. A decision that changes gets a new record that supersedes the old one.

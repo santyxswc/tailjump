@@ -92,6 +92,16 @@ impl Bounds {
         self.usable
     }
 
+    /// @brief Tells whether the processor accepts an address.
+    ///
+    /// @param address The address.
+    ///
+    /// @return Whether it is canonical. It can be, and be impossible to map.
+    #[must_use]
+    pub fn is_canonical(&self, address: u64) -> bool {
+        self.check_canonical(address, address).is_ok()
+    }
+
     /// @brief Looks for an address that is not canonical.
     ///
     /// @param first Address of the first byte of an access.

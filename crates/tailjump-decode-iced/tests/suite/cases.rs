@@ -97,6 +97,9 @@ pub fn supported() -> Vec<Case> {
     one_operand(&mut cases);
     shifts(&mut cases);
     multiplication(&mut cases);
+    division(&mut cases);
+    bits(&mut cases);
+    double_shifts(&mut cases);
     moves(&mut cases);
     moves_by_width(&mut cases);
     conditional(&mut cases);
@@ -343,6 +346,66 @@ fn multiplication(cases: &mut Vec<Case>) {
             &[reg(Rdx, W64), reg(Rcx, W64), by],
         ),
     ]);
+}
+
+/// @brief `mul` and `div`.
+///
+/// @param cases Receives the cases.
+fn division(cases: &mut Vec<Case>) {
+    for (name, direct, memory) in [(Mnemonic::Mul, 0xe1, 0x23), (Mnemonic::Div, 0xf1, 0x33)] {
+        for (prefix, op, width) in [
+            ("", 0xf6, W8),
+            ("66 ", 0xf7, W16),
+            ("", 0xf7, W32),
+            ("48 ", 0xf7, W64),
+        ] {
+            let text = |modrm: u8| format!("{prefix}{op:02x} {modrm:02x}");
+            let mem = Operand::Mem(at(Rbx, width));
+            cases.push(case(&text(direct), name, width, &[reg(Rcx, width)]));
+            cases.push(case(&text(memory), name, width, &[mem]));
+        }
+    }
+    cases.push(case("f6 f4", Mnemonic::Div, W8, &[high(Rax)]));
+}
+
+/// @brief `bt` and `bsf`. The number of a bit is not signed and not masked.
+///
+/// @param cases Receives the cases.
+fn bits(cases: &mut Vec<Case>) {
+    let (bt, bsf) = (Mnemonic::Bt, Mnemonic::Bsf);
+    for (prefix, width) in [("66 ", W16), ("", W32), ("48 ", W64)] {
+        let (rcx, rdx) = (reg(Rcx, width), reg(Rdx, width));
+        let mem = Operand::Mem(at(Rbx, width));
+        let mut add = |text: &str, name, operands: &[Operand]| {
+            cases.push(case(&format!("{prefix}{text}"), name, width, operands));
+        };
+        // The register that is written second is the number of the bit.
+        add("0f a3 d1", bt, &[rcx, rdx]);
+        add("0f a3 13", bt, &[mem, rdx]);
+        add("0f ba e1 ff", bt, &[rcx, Operand::Imm(255)]);
+        add("0f ba 23 05", bt, &[mem, Operand::Imm(5)]);
+        add("0f bc d1", bsf, &[rdx, rcx]);
+        add("0f bc 13", bsf, &[rdx, mem]);
+    }
+}
+
+/// @brief `shld` and `shrd`.
+///
+/// @param cases Receives the cases.
+fn double_shifts(cases: &mut Vec<Case>) {
+    for (name, op) in [(Mnemonic::Shld, 0xa4_u8), (Mnemonic::Shrd, 0xac)] {
+        for (prefix, width) in [("66 ", W16), ("", W32), ("48 ", W64)] {
+            let (to, fill) = (reg(Rcx, width), reg(Rdx, width));
+            let (mem, by_cl) = (Operand::Mem(at(Rbx, width)), op + 1);
+            let mut add = |text: String, operands: &[Operand]| {
+                cases.push(case(&format!("{prefix}{text}"), name, width, operands));
+            };
+            add(format!("0f {op:02x} d1 ff"), &[to, fill, Operand::Imm(255)]);
+            add(format!("0f {op:02x} 13 07"), &[mem, fill, Operand::Imm(7)]);
+            add(format!("0f {by_cl:02x} d1"), &[to, fill, reg(Rcx, W8)]);
+            add(format!("0f {by_cl:02x} 13"), &[mem, fill, reg(Rcx, W8)]);
+        }
+    }
 }
 
 /// @brief The forms of `mov` with an immediate, an address or a byte.
@@ -664,6 +727,7 @@ fn no_operands(cases: &mut Vec<Case>) {
         case("48 98", Mnemonic::Cdqe, W64, &[]),
         case("fc", Mnemonic::Cld, W64, &[]),
         case("fd", Mnemonic::Std, W64, &[]),
+        case("f4", Mnemonic::Hlt, W64, &[]),
         case("0f 05", Mnemonic::Syscall, W64, &[]),
         case("f3 0f 1e fa", Mnemonic::Endbr64, W64, &[]),
         case("90", nop, W64, &[]),
@@ -838,10 +902,15 @@ pub fn unsupported() -> Vec<(Vec<u8>, &'static str)> {
         ("0f 31", "rdtsc"),
         ("0f 0b", "ud2"),
         ("cc", "int3"),
-        ("f4", "hlt"),
         ("e2 fe", "loop"),
         ("a6", "cmpsb"),
-        ("48 f7 f1", "div"),
+        // Neighbours of the instructions that it has.
+        ("48 f7 f9", "idiv"),
+        ("0f bd c1", "bsr"),
+        ("f3 0f bc c1", "tzcnt"),
+        ("0f ab d1", "bts"),
+        ("0f ba e9 01", "bts"),
+        ("d1 d1", "rcl"),
         ("0f 58 c1", "addps"),
         ("c5 f8 58 c1", "vaddps"),
         ("62 f1 7c 48 58 c1", "vaddps"),

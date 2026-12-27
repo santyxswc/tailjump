@@ -10,11 +10,22 @@
 //! @brief Integration tests of the core.
 
 mod access;
+mod arithmetic;
+mod atomicity;
+mod control;
+mod cpu;
+mod fetch;
+mod machine;
 mod mapping;
 mod messages;
 mod model;
+mod moves;
+mod multiplication;
 mod object;
 mod random;
 mod range;
 mod scenarios;
+mod shifts;
+mod strings;
 mod support;
+mod undefined;

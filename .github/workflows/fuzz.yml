@@ -1,6 +1,7 @@
 # @file fuzz.yml
-# @brief Fuzzes the parser, the loader, the decoder and the disassembly of
-#        hostile input: briefly on every change to them, longer once a week.
+# @brief Fuzzes the parser, the loader, the decoder, the disassembly and the
+#        execution of instructions on hostile input: briefly on every change
+#        to them, longer once a week.
 # @author Santiago Caicedo
 # @date 2026-12-24
 # @since 0.1.0

@@ -65,8 +65,8 @@ fn every_mnemonic_is_listed_once() {
     let mut names: Vec<&str> = Mnemonic::ALL.iter().map(|m| m.name()).collect();
     // Entries with the same name are together, so this leaves one of each.
     names.dedup();
-    assert_eq!(names.len(), 42);
-    assert_eq!(written.len(), 39 + 3 * Condition::ALL.len());
+    assert_eq!(names.len(), 49);
+    assert_eq!(written.len(), 46 + 3 * Condition::ALL.len());
 }
 
 #[test]
@@ -82,6 +82,7 @@ fn a_condition_is_part_of_what_is_written() {
 #[test]
 fn only_four_registers_have_a_high_byte() {
     for (number, gpr) in Gpr::ALL.into_iter().enumerate() {
+        assert_eq!(usize::from(gpr.number()), number);
         let high = Reg::high_byte(gpr);
         assert_eq!(high.is_some(), number < 4);
         if let Some(high) = high {
@@ -99,6 +100,11 @@ fn only_four_registers_have_a_high_byte() {
 #[test]
 fn sizes_and_factors_are_powers_of_two() {
     assert_eq!(Width::ALL.map(Width::bytes), [1, 2, 4, 8]);
+    for width in Width::ALL {
+        assert_eq!(width.bits(), 8 * u32::from(width.bytes()));
+        assert_eq!(width.mask().trailing_ones(), width.bits());
+        assert_eq!(width.mask().count_ones(), width.bits());
+    }
     let scales = [Scale::One, Scale::Two, Scale::Four, Scale::Eight];
     assert_eq!(scales.map(Scale::factor), [1, 2, 4, 8]);
 }

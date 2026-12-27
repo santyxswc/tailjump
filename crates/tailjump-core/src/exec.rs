@@ -1,0 +1,1017 @@
+/*
+ * @file exec.rs
+ * @brief The effect of each instruction on the processor and the memory.
+ * @author Santiago Caicedo
+ * @date 2026-12-27
+ * @since 0.3.0
+ * @copyright Apache-2.0
+ */
+
+//! @brief The effect of each instruction on the processor and the memory.
+//!
+//! [`step`] fetches, decodes and executes the instruction at RIP. [`fetch`] and
+//! [`execute`] are its two halves, for whoever wants to look at the instruction
+//! or already has it. There is no loop here, and nothing that observes.
+//!
+//! ```
+//! use tailjump_core::cpu::Cpu;
+//! use tailjump_core::exec::{Step, StepError, execute};
+//! use tailjump_core::inst::{Gpr, Inst, Mnemonic, Operand, Reg, Width};
+//! use tailjump_core::mem::AddressSpace;
+//!
+//! fn push_rax(cpu: &mut Cpu, space: &mut AddressSpace) -> Result<(), StepError> {
+//!     let rax = Operand::Reg(Reg::new(Gpr::Rax, Width::W64));
+//!     let push = Inst::new(Mnemonic::Push, Width::W64, 1, &[rax]).expect("one operand");
+//!     let (rsp, rip) = (cpu.gpr(Gpr::Rsp), cpu.rip());
+//!
+//!     // If the stack cannot be written this returns, and RSP is the same.
+//!     assert_eq!(execute(cpu, space, &push)?, Step::Finished);
+//!     assert_eq!((cpu.gpr(Gpr::Rsp), cpu.rip()), (rsp - 8, rip + 1));
+//!     Ok(())
+//! }
+//! ```
+//!
+//! # An instruction happens or does not
+//!
+//! After an error the registers, the flags and the memory are what they were.
+//! No instruction of the list writes to two places of memory, so the order is
+//! always the same: everything that can fail is read or checked, then the one
+//! write to memory is done, which is complete or nothing, and the registers
+//! change at the end.
+//!
+//! # Repeated string instructions
+//!
+//! With a repeat prefix, a call does one iteration, as a processor does when it
+//! is traced. RIP stays on the instruction until the last one. A fault in the
+//! middle therefore leaves the registers at the iteration that failed, and
+//! calling again continues from there.
+//!
+//! # What the architecture leaves undefined
+//!
+//! [`undefined`] says which flags and results are undefined, and has the table
+//! of what is produced for them.
+
+mod alu;
+mod error;
+mod operand;
+mod undefined;
+
+use alloc::string::ToString;
+
+pub use error::{Exception, Protection, StepError};
+pub use undefined::{Undefined, undefined};
+
+use crate::cpu::{Cpu, Flags};
+use crate::inst::{DecodeError, Decoder, Gpr, Inst, Mem, Mnemonic, Operand, Reg, Repeat, Width};
+use crate::mem::{Access, AddressSpace};
+use alu::{Outcome, Product};
+
+/// @brief What an executed instruction leaves to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[must_use]
+pub enum Step {
+    /// @brief Nothing. RIP is at the next instruction to execute.
+    Finished,
+    /// @brief One iteration of a repeated string instruction is done, and there
+    /// are more. RIP is still at the instruction.
+    Repeating,
+    /// @brief The program calls the kernel, and the caller has to answer. RIP
+    /// and RCX have the address of the next instruction, and R11 has RFLAGS.
+    Syscall,
+}
+
+/// @brief Where execution goes after an instruction.
+enum Flow {
+    /// @brief To the next one.
+    Next,
+    /// @brief To the same one again.
+    Again,
+    /// @brief To an address that has been checked.
+    Jump(u64),
+    /// @brief To the kernel.
+    Kernel,
+}
+
+/// @brief Executes the instruction at RIP, or one iteration of it.
+///
+/// @param cpu The processor.
+///
+/// @param space The memory.
+///
+/// @param decoder What reads the bytes.
+///
+/// @return What is left to do.
+///
+/// @retval `Err(StepError)` The instruction was not executed. Nothing changed.
+pub fn step<D: Decoder>(
+    cpu: &mut Cpu,
+    space: &mut AddressSpace,
+    decoder: &D,
+) -> Result<Step, StepError> {
+    let inst = fetch(cpu, space, decoder)?;
+    execute(cpu, space, &inst)
+}
+
+/// @brief Reads and decodes the instruction at RIP.
+///
+/// Only the bytes that the instruction has are needed: one that ends just
+/// before a page that cannot be executed is read without a fault.
+///
+/// @param cpu The processor.
+///
+/// @param space The memory.
+///
+/// @param decoder What reads the bytes.
+///
+/// @return The instruction.
+///
+/// @retval `Err(StepError::Exception)` The bytes cannot be executed, or are not
+/// an instruction.
+///
+/// @retval `Err(StepError::Unsupported)` The decoder has no representation for
+/// the instruction.
+pub fn fetch<D: Decoder>(cpu: &Cpu, space: &AddressSpace, decoder: &D) -> Result<Inst, StepError> {
+    let rip = cpu.rip();
+    let refuse = |fault| Exception::access(fault, false);
+    // As long as the longest instruction.
+    let mut buffer = [0; 15];
+    let available = space.accessible_prefix(rip, Inst::MAX_LENGTH.into(), Access::Execute);
+    let length = usize::try_from(available).unwrap_or_default();
+    let bytes = buffer.get_mut(..length).unwrap_or_default();
+    space.fetch(rip, bytes).map_err(refuse)?;
+    match decoder.decode(bytes, rip) {
+        Ok(inst) => Ok(inst),
+        Err(DecodeError::NeedMoreBytes) => {
+            // The next byte is the one that the processor cannot fetch.
+            let next = rip.wrapping_add(available);
+            if available < Inst::MAX_LENGTH.into() {
+                space.check(next, 1, Access::Execute).map_err(refuse)?;
+            }
+            // With all the bytes a decoder never asks for more.
+            Err(Exception::InvalidOpcode.into())
+        }
+        Err(DecodeError::Invalid) => Err(Exception::InvalidOpcode.into()),
+        Err(DecodeError::Unsupported { length, mnemonic }) => {
+            Err(StepError::Unsupported { length, mnemonic })
+        }
+    }
+}
+
+/// @brief Executes a decoded instruction, or one iteration of it.
+///
+/// @param cpu The processor, with RIP at the instruction.
+///
+/// @param space The memory.
+///
+/// @param inst The instruction, decoded for that address.
+///
+/// @return What is left to do.
+///
+/// @retval `Err(StepError::Exception)` The processor raises an exception.
+///
+/// @retval `Err(StepError::Unsupported)` The operands are not those that
+/// [`Mnemonic`] documents. A decoder does not produce such an instruction.
+///
+/// @retval `Err(StepError::Limit)` Memory needs more pages than were granted.
+///
+/// @post After an error, the processor and the memory have not changed.
+pub fn execute(cpu: &mut Cpu, space: &mut AddressSpace, inst: &Inst) -> Result<Step, StepError> {
+    let next = cpu.rip().wrapping_add(inst.length().into());
+    let mut executor = Executor {
+        cpu,
+        space,
+        inst,
+        next,
+    };
+    let (rip, step) = match executor.run()? {
+        Flow::Next => (next, Step::Finished),
+        Flow::Again => (cpu.rip(), Step::Repeating),
+        Flow::Jump(target) => (target, Step::Finished),
+        Flow::Kernel => (next, Step::Syscall),
+    };
+    cpu.set_rip(rip);
+    Ok(step)
+}
+
+/// @brief An instruction and what it works on.
+struct Executor<'a> {
+    /// @brief The processor. RIP is not changed here.
+    cpu: &'a mut Cpu,
+    /// @brief The memory.
+    space: &'a mut AddressSpace,
+    /// @brief The instruction.
+    inst: &'a Inst,
+    /// @brief Address of the instruction after it.
+    next: u64,
+}
+
+impl Executor<'_> {
+    /// @brief Executes the instruction, without moving RIP.
+    ///
+    /// @return Where execution goes.
+    ///
+    /// @retval `Err(StepError)` It was not executed.
+    fn run(&mut self) -> Result<Flow, StepError> {
+        match self.inst.mnemonic() {
+            Mnemonic::Adc => self.combine(alu::adc),
+            Mnemonic::Add => self.combine(alu::add),
+            Mnemonic::And => self.combine(alu::and),
+            Mnemonic::Bsf => self.bsf(),
+            Mnemonic::Bswap => self.bswap(),
+            Mnemonic::Bt => self.bt(),
+            Mnemonic::Call => self.call(),
+            Mnemonic::Cdqe => self.cdqe(),
+            Mnemonic::Cld => {
+                self.cpu.set_flags(self.cpu.flags().without(Flags::DF));
+                Ok(Flow::Next)
+            }
+            Mnemonic::Cmp => self.compare(alu::sub),
+            Mnemonic::Dec => self.modify(alu::dec),
+            Mnemonic::Div => self.div(),
+            Mnemonic::Endbr64 | Mnemonic::Nop => Ok(Flow::Next),
+            Mnemonic::Hlt => Err(Exception::GeneralProtection(Protection::Privileged).into()),
+            Mnemonic::Imul => self.imul(),
+            Mnemonic::Inc => self.modify(alu::inc),
+            Mnemonic::Jmp => match self.inst.operands() {
+                [to] => self.target(to).map(Flow::Jump),
+                _ => Err(self.unsupported()),
+            },
+            Mnemonic::Lea => match self.inst.operands() {
+                [Operand::Reg(to), Operand::Mem(from)] => {
+                    self.cpu.write(*to, operand::offset(self.cpu, from));
+                    Ok(Flow::Next)
+                }
+                _ => Err(self.unsupported()),
+            },
+            Mnemonic::Leave => self.leave(),
+            Mnemonic::Lods => self.repeated(Self::lods),
+            Mnemonic::Mov | Mnemonic::Movzx => self.copy(|value, _| value),
+            Mnemonic::Movs => self.repeated(Self::movs),
+            Mnemonic::Movsx => {
+                self.copy(|value, width| alu::sign_extend(value, width).cast_unsigned())
+            }
+            Mnemonic::Mul => self.mul(),
+            Mnemonic::Neg => self.modify(alu::neg),
+            Mnemonic::Not => self.modify(alu::not),
+            Mnemonic::Or => self.combine(alu::or),
+            Mnemonic::Pop => self.pop(),
+            Mnemonic::Push => self.push(),
+            Mnemonic::Ret => self.ret(),
+            Mnemonic::Sar => self.shift(alu::sar),
+            Mnemonic::Sbb => self.combine(alu::sbb),
+            Mnemonic::Scas => self.repeated(Self::scas),
+            Mnemonic::Shl => self.shift(alu::shl),
+            Mnemonic::Shld => self.double_shift(alu::shld),
+            Mnemonic::Shr => self.shift(alu::shr),
+            Mnemonic::Shrd => self.double_shift(alu::shrd),
+            Mnemonic::Std => {
+                self.cpu.set_flags(self.cpu.flags() | Flags::DF);
+                Ok(Flow::Next)
+            }
+            Mnemonic::Stos => self.repeated(Self::stos),
+            Mnemonic::Sub => self.combine(alu::sub),
+            Mnemonic::Syscall => {
+                self.cpu.set_gpr(Gpr::Rcx, self.next);
+                self.cpu.set_gpr(Gpr::R11, self.cpu.rflags());
+                Ok(Flow::Kernel)
+            }
+            Mnemonic::Test => self.compare(alu::and),
+            Mnemonic::Xchg => self.xchg(),
+            Mnemonic::Xor => self.combine(alu::xor),
+            Mnemonic::Cmovcc(condition) => self.cmov(self.cpu.flags().holds(condition)),
+            Mnemonic::Jcc(condition) => {
+                let [to @ Operand::Target(_)] = self.inst.operands() else {
+                    return Err(self.unsupported());
+                };
+                if self.cpu.flags().holds(condition) {
+                    self.target(to).map(Flow::Jump)
+                } else {
+                    Ok(Flow::Next)
+                }
+            }
+            Mnemonic::Setcc(condition) => {
+                let [to] = self.inst.operands() else {
+                    return Err(self.unsupported());
+                };
+                self.write(to, self.cpu.flags().holds(condition).into())?;
+                Ok(Flow::Next)
+            }
+        }
+    }
+
+    /// @brief The error for operands that the mnemonic does not take.
+    ///
+    /// @return The error.
+    fn unsupported(&self) -> StepError {
+        StepError::Unsupported {
+            length: self.inst.length(),
+            mnemonic: self.inst.mnemonic().to_string(),
+        }
+    }
+
+    /// @brief Reads an operand.
+    ///
+    /// @param from The operand.
+    ///
+    /// @return Its value.
+    ///
+    /// @retval `Err(StepError::Exception)` It is in memory that cannot be read.
+    fn read(&self, from: &Operand) -> Result<u64, StepError> {
+        Ok(operand::read(self.cpu, self.space, from)?)
+    }
+
+    /// @brief Reads an operand that will be written afterwards.
+    ///
+    /// The processor asks for the permission to write before it reads, so that
+    /// is the one that a fault is about.
+    ///
+    /// @param from The operand.
+    ///
+    /// @return Its value.
+    ///
+    /// @retval `Err(StepError::Exception)` It is in memory that cannot be read
+    /// and written.
+    fn read_to_update(&self, from: &Operand) -> Result<u64, StepError> {
+        if let Operand::Mem(mem) = from {
+            let address = operand::address(self.cpu, mem);
+            self.space
+                .check(address, mem.width.bytes().into(), Access::Write)
+                .map_err(|fault| Exception::access(fault, operand::in_stack(mem)))?;
+        }
+        self.read(from)
+    }
+
+    /// @brief Writes an operand. It has to be the first change of all.
+    ///
+    /// @param to The operand.
+    ///
+    /// @param value The value. The bits that do not fit are dropped.
+    ///
+    /// @return Nothing.
+    ///
+    /// @retval `Err(StepError)` It is in memory that cannot be written, or it is
+    /// not a place. Nothing changed.
+    fn write(&mut self, to: &Operand, value: u64) -> Result<(), StepError> {
+        match to {
+            Operand::Reg(reg) => {
+                self.cpu.write(*reg, value);
+                Ok(())
+            }
+            Operand::Mem(mem) => {
+                let address = operand::address(self.cpu, mem);
+                self.store(address, value, mem.width, operand::in_stack(mem))
+            }
+            Operand::Imm(_) | Operand::Target(_) => Err(self.unsupported()),
+        }
+    }
+
+    /// @brief Writes to memory.
+    ///
+    /// @param address The address.
+    ///
+    /// @param value The value.
+    ///
+    /// @param width How much of it is written.
+    ///
+    /// @param stack Whether the access goes through the stack segment.
+    ///
+    /// @return Nothing.
+    ///
+    /// @retval `Err(StepError)` It cannot be written. Nothing changed.
+    fn store(
+        &mut self,
+        address: u64,
+        value: u64,
+        width: Width,
+        stack: bool,
+    ) -> Result<(), StepError> {
+        let bytes = value.to_le_bytes();
+        let bytes = bytes.get(..width.bytes().into()).unwrap_or_default();
+        self.space
+            .write(address, bytes)
+            .map_err(|error| StepError::write(error, stack))
+    }
+
+    /// @brief An operation on two operands that replaces the first.
+    ///
+    /// @param operation The operation.
+    ///
+    /// @return Where execution goes.
+    ///
+    /// @retval `Err(StepError)` It was not executed.
+    fn combine(
+        &mut self,
+        operation: fn(u64, u64, Width, Flags) -> Outcome,
+    ) -> Result<Flow, StepError> {
+        let [to, from] = self.inst.operands() else {
+            return Err(self.unsupported());
+        };
+        let width = self.inst.width();
+        let b = self.read(from)? & width.mask();
+        let a = self.read_to_update(to)? & width.mask();
+        let (result, flags) = operation(a, b, width, self.cpu.flags());
+        self.write(to, result)?;
+        self.cpu.set_flags(flags);
+        Ok(Flow::Next)
+    }
+
+    /// @brief An operation on two operands that only leaves the flags.
+    ///
+    /// @param operation The operation.
+    ///
+    /// @return Where execution goes.
+    ///
+    /// @retval `Err(StepError)` It was not executed.
+    fn compare(
+        &mut self,
+        operation: fn(u64, u64, Width, Flags) -> Outcome,
+    ) -> Result<Flow, StepError> {
+        let [left, right] = self.inst.operands() else {
+            return Err(self.unsupported());
+        };
+        let width = self.inst.width();
+        let a = self.read(left)? & width.mask();
+        let b = self.read(right)? & width.mask();
+        let (_, flags) = operation(a, b, width, self.cpu.flags());
+        self.cpu.set_flags(flags);
+        Ok(Flow::Next)
+    }
+
+    /// @brief An operation on one operand.
+    ///
+    /// @param operation The operation.
+    ///
+    /// @return Where execution goes.
+    ///
+    /// @retval `Err(StepError)` It was not executed.
+    fn modify(&mut self, operation: fn(u64, Width, Flags) -> Outcome) -> Result<Flow, StepError> {
+        let [to] = self.inst.operands() else {
+            return Err(self.unsupported());
+        };
+        let width = self.inst.width();
+        let a = self.read_to_update(to)? & width.mask();
+        let (result, flags) = operation(a, width, self.cpu.flags());
+        self.write(to, result)?;
+        self.cpu.set_flags(flags);
+        Ok(Flow::Next)
+    }
+
+    /// @brief A shift by a count.
+    ///
+    /// A count of zero writes the same value again. So memory has to be
+    /// writable, and the upper half of a 32-bit register is cleared.
+    ///
+    /// @param operation The operation. It receives the count as it is.
+    ///
+    /// @return Where execution goes.
+    ///
+    /// @retval `Err(StepError)` It was not executed.
+    fn shift(
+        &mut self,
+        operation: fn(u64, u64, Width, Flags) -> Outcome,
+    ) -> Result<Flow, StepError> {
+        let [to, count] = self.inst.operands() else {
+            return Err(self.unsupported());
+        };
+        let width = self.inst.width();
+        let count = self.read(count)?;
+        let a = self.read_to_update(to)? & width.mask();
+        let (result, flags) = operation(a, count, width, self.cpu.flags());
+        self.write(to, result)?;
+        self.cpu.set_flags(flags);
+        Ok(Flow::Next)
+    }
+
+    /// @brief A shift that takes the new bits from a register.
+    ///
+    /// @param operation The operation. It receives the count as it is.
+    ///
+    /// @return Where execution goes.
+    ///
+    /// @retval `Err(StepError)` It was not executed.
+    fn double_shift(
+        &mut self,
+        operation: fn(u64, u64, u64, Width, Flags) -> Outcome,
+    ) -> Result<Flow, StepError> {
+        let [to, fill, count] = self.inst.operands() else {
+            return Err(self.unsupported());
+        };
+        let width = self.inst.width();
+        let (fill, count) = (self.read(fill)? & width.mask(), self.read(count)?);
+        let a = self.read_to_update(to)? & width.mask();
+        let (result, flags) = operation(a, fill, count, width, self.cpu.flags());
+        self.write(to, result)?;
+        self.cpu.set_flags(flags);
+        Ok(Flow::Next)
+    }
+
+    /// @brief `mov`, `movzx` and `movsx`.
+    ///
+    /// @param extend Turns the value into one of 64 bits. It receives the size
+    /// of the source.
+    ///
+    /// @return Where execution goes.
+    ///
+    /// @retval `Err(StepError)` It was not executed.
+    fn copy(&mut self, extend: fn(u64, Width) -> u64) -> Result<Flow, StepError> {
+        let [to, from] = self.inst.operands() else {
+            return Err(self.unsupported());
+        };
+        let width = match from {
+            Operand::Reg(reg) => reg.width(),
+            Operand::Mem(mem) => mem.width,
+            Operand::Imm(_) | Operand::Target(_) => self.inst.width(),
+        };
+        let value = self.read(from)?;
+        self.write(to, extend(value, width))?;
+        Ok(Flow::Next)
+    }
+
+    /// @brief `cmovcc`. The source is read, and the destination written, also
+    /// when the condition does not hold.
+    ///
+    /// @param holds Whether it does.
+    ///
+    /// @return Where execution goes.
+    ///
+    /// @retval `Err(StepError)` It was not executed.
+    fn cmov(&mut self, holds: bool) -> Result<Flow, StepError> {
+        let [Operand::Reg(to), from] = self.inst.operands() else {
+            return Err(self.unsupported());
+        };
+        let value = self.read(from)?;
+        let kept = self.cpu.read(*to);
+        self.cpu.write(*to, if holds { value } else { kept });
+        Ok(Flow::Next)
+    }
+
+    /// @brief `xchg`.
+    ///
+    /// @return Where execution goes.
+    ///
+    /// @retval `Err(StepError)` It was not executed.
+    fn xchg(&mut self) -> Result<Flow, StepError> {
+        let [to, Operand::Reg(from)] = self.inst.operands() else {
+            return Err(self.unsupported());
+        };
+        let (a, b) = (self.read_to_update(to)?, self.cpu.read(*from));
+        self.write(to, b)?;
+        self.cpu.write(*from, a);
+        Ok(Flow::Next)
+    }
+
+    /// @brief `bswap`. The undefined result for 16 bits is zero.
+    ///
+    /// @return Where execution goes.
+    ///
+    /// @retval `Err(StepError)` It was not executed.
+    fn bswap(&mut self) -> Result<Flow, StepError> {
+        let [Operand::Reg(to)] = self.inst.operands() else {
+            return Err(self.unsupported());
+        };
+        let swapped = self.cpu.read(*to).swap_bytes();
+        let result = match to.width() {
+            Width::W64 => swapped,
+            Width::W32 => swapped >> 32,
+            Width::W16 | Width::W8 => 0,
+        };
+        self.cpu.write(*to, result);
+        Ok(Flow::Next)
+    }
+
+    /// @brief `bsf`. With a source of zero, the whole destination is kept.
+    ///
+    /// @return Where execution goes.
+    ///
+    /// @retval `Err(StepError)` It was not executed.
+    fn bsf(&mut self) -> Result<Flow, StepError> {
+        let [Operand::Reg(to), from] = self.inst.operands() else {
+            return Err(self.unsupported());
+        };
+        let value = self.read(from)?;
+        let flags = self.cpu.flags().without(Flags::ZF);
+        if value != 0 {
+            self.cpu.write(*to, value.trailing_zeros().into());
+        }
+        self.cpu.set_flags(flags | Flags::ZF.when(value == 0));
+        Ok(Flow::Next)
+    }
+
+    /// @brief `bt`. The flags other than CF are kept.
+    ///
+    /// @return Where execution goes.
+    ///
+    /// @retval `Err(StepError)` It was not executed.
+    fn bt(&mut self) -> Result<Flow, StepError> {
+        let [base, number] = self.inst.operands() else {
+            return Err(self.unsupported());
+        };
+        let width = self.inst.width();
+        let bit = self.read(number)?;
+        let base = match (base, number) {
+            (Operand::Mem(mem), Operand::Reg(reg)) => {
+                // Whole elements before or after the operand.
+                let bytes = alu::sign_extend(bit, reg.width()) >> 3;
+                let distance = bytes & i64::from(width.bytes()).wrapping_neg();
+                Operand::Mem(Mem {
+                    displacement: mem.displacement.wrapping_add(distance),
+                    ..*mem
+                })
+            }
+            _ => *base,
+        };
+        let inside = bit & u64::from(width.bits().wrapping_sub(1));
+        let value = self.read(&base)?;
+        let selected = value & 1_u64.rotate_left(alu::shift_count(inside, Width::W64));
+        let flags = self.cpu.flags().without(Flags::CF);
+        self.cpu.set_flags(flags | Flags::CF.when(selected != 0));
+        Ok(Flow::Next)
+    }
+
+    /// @brief `cbw`, `cwde` and `cdqe`.
+    ///
+    /// @return Where execution goes.
+    ///
+    /// @retval `Err(StepError)` It was not executed.
+    fn cdqe(&mut self) -> Result<Flow, StepError> {
+        let width = self.inst.width();
+        let half = match width {
+            Width::W8 => return Err(self.unsupported()),
+            Width::W16 => Width::W8,
+            Width::W32 => Width::W16,
+            Width::W64 => Width::W32,
+        };
+        let value = alu::sign_extend(self.cpu.gpr(Gpr::Rax), half);
+        self.cpu
+            .write(Reg::new(Gpr::Rax, width), value.cast_unsigned());
+        Ok(Flow::Next)
+    }
+
+    /// @brief Writes a pair of results: to RAX and RDX, or to AL and AH.
+    ///
+    /// @param low The one for RAX or AL.
+    ///
+    /// @param high The one for RDX or AH.
+    fn write_pair(&mut self, low: u64, high: u64) {
+        let width = self.inst.width();
+        if width == Width::W8 {
+            let both = (high << 8) | (low & width.mask());
+            self.cpu.write(Reg::new(Gpr::Rax, Width::W16), both);
+        } else {
+            self.cpu.write(Reg::new(Gpr::Rax, width), low);
+            self.cpu.write(Reg::new(Gpr::Rdx, width), high);
+        }
+    }
+
+    /// @brief Multiplies the accumulator into a pair of registers.
+    ///
+    /// @param from The other factor.
+    ///
+    /// @param operation The operation.
+    ///
+    /// @return Where execution goes.
+    ///
+    /// @retval `Err(StepError)` It was not executed.
+    fn multiply_accumulator(
+        &mut self,
+        from: &Operand,
+        operation: fn(u64, u64, Width) -> Product,
+    ) -> Result<Flow, StepError> {
+        let width = self.inst.width();
+        let b = self.read(from)? & width.mask();
+        let a = self.cpu.read(Reg::new(Gpr::Rax, width));
+        let product = operation(a, b, width);
+        self.write_pair(product.low, product.high);
+        let flags = alu::after_product(product.overflow, self.cpu.flags());
+        self.cpu.set_flags(flags);
+        Ok(Flow::Next)
+    }
+
+    /// @brief `mul`.
+    ///
+    /// @return Where execution goes.
+    ///
+    /// @retval `Err(StepError)` It was not executed.
+    fn mul(&mut self) -> Result<Flow, StepError> {
+        match self.inst.operands() {
+            [from] => self.multiply_accumulator(from, alu::mul),
+            _ => Err(self.unsupported()),
+        }
+    }
+
+    /// @brief `imul`, in its three forms.
+    ///
+    /// @return Where execution goes.
+    ///
+    /// @retval `Err(StepError)` It was not executed.
+    fn imul(&mut self) -> Result<Flow, StepError> {
+        let (to, a, b) = match self.inst.operands() {
+            [from] => return self.multiply_accumulator(from, alu::imul),
+            [to @ Operand::Reg(_), from] => (to, to, from),
+            [to @ Operand::Reg(_), from, by] => (to, from, by),
+            _ => return Err(self.unsupported()),
+        };
+        let width = self.inst.width();
+        let (a, b) = (self.read(a)? & width.mask(), self.read(b)? & width.mask());
+        let product = alu::imul(a, b, width);
+        self.write(to, product.low)?;
+        let flags = alu::after_product(product.overflow, self.cpu.flags());
+        self.cpu.set_flags(flags);
+        Ok(Flow::Next)
+    }
+
+    /// @brief `div`.
+    ///
+    /// @return Where execution goes.
+    ///
+    /// @retval `Err(StepError)` It was not executed.
+    fn div(&mut self) -> Result<Flow, StepError> {
+        let [from] = self.inst.operands() else {
+            return Err(self.unsupported());
+        };
+        let width = self.inst.width();
+        let divisor = self.read(from)? & width.mask();
+        let low = self.cpu.read(Reg::new(Gpr::Rax, width));
+        let high = if width == Width::W8 {
+            (self.cpu.gpr(Gpr::Rax) >> 8) & width.mask()
+        } else {
+            self.cpu.read(Reg::new(Gpr::Rdx, width))
+        };
+        let (quotient, remainder) =
+            alu::div(high, low, divisor, width).ok_or(Exception::DivideError)?;
+        self.write_pair(quotient, remainder);
+        self.cpu.set_flags(alu::after_division(self.cpu.flags()));
+        Ok(Flow::Next)
+    }
+
+    /// @brief The size of what an instruction pushes or pops.
+    ///
+    /// @return The size in bytes.
+    ///
+    /// @retval `Err(StepError::Unsupported)` The stack does not have elements of
+    /// that size.
+    fn stack_element(&self) -> Result<u64, StepError> {
+        match self.inst.width() {
+            Width::W16 => Ok(2),
+            Width::W64 => Ok(8),
+            Width::W8 | Width::W32 => Err(self.unsupported()),
+        }
+    }
+
+    /// @brief Reads an element of the stack.
+    ///
+    /// @param address Its address.
+    ///
+    /// @return The value.
+    ///
+    /// @retval `Err(StepError::Exception)` It cannot be read.
+    fn load_stack(&self, address: u64) -> Result<u64, StepError> {
+        let width = self.inst.width();
+        Ok(operand::load(self.space, address, width, true)?)
+    }
+
+    /// @brief Puts a value in the stack and moves RSP.
+    ///
+    /// @param value The value.
+    ///
+    /// @return Nothing.
+    ///
+    /// @retval `Err(StepError)` It cannot be written. RSP did not move.
+    fn push_value(&mut self, value: u64) -> Result<(), StepError> {
+        let size = self.stack_element()?;
+        let top = self.cpu.gpr(Gpr::Rsp).wrapping_sub(size);
+        self.store(top, value, self.inst.width(), true)?;
+        self.cpu.set_gpr(Gpr::Rsp, top);
+        Ok(())
+    }
+
+    /// @brief `push`. The operand is evaluated with RSP as it was.
+    ///
+    /// @return Where execution goes.
+    ///
+    /// @retval `Err(StepError)` It was not executed.
+    fn push(&mut self) -> Result<Flow, StepError> {
+        let [from] = self.inst.operands() else {
+            return Err(self.unsupported());
+        };
+        let value = self.read(from)?;
+        self.push_value(value)?;
+        Ok(Flow::Next)
+    }
+
+    /// @brief `pop`. The operand is evaluated with RSP already moved.
+    ///
+    /// @return Where execution goes.
+    ///
+    /// @retval `Err(StepError)` It was not executed.
+    fn pop(&mut self) -> Result<Flow, StepError> {
+        let [to] = self.inst.operands() else {
+            return Err(self.unsupported());
+        };
+        let size = self.stack_element()?;
+        let top = self.cpu.gpr(Gpr::Rsp);
+        let value = self.load_stack(top)?;
+        self.cpu.set_gpr(Gpr::Rsp, top.wrapping_add(size));
+        let written = self.write(to, value);
+        if written.is_err() {
+            self.cpu.set_gpr(Gpr::Rsp, top);
+        }
+        written.map(|()| Flow::Next)
+    }
+
+    /// @brief `leave`.
+    ///
+    /// @return Where execution goes.
+    ///
+    /// @retval `Err(StepError)` It was not executed.
+    fn leave(&mut self) -> Result<Flow, StepError> {
+        let size = self.stack_element()?;
+        let frame = self.cpu.gpr(Gpr::Rbp);
+        let value = self.load_stack(frame)?;
+        self.cpu.set_gpr(Gpr::Rsp, frame.wrapping_add(size));
+        self.cpu.write(Reg::new(Gpr::Rbp, self.inst.width()), value);
+        Ok(Flow::Next)
+    }
+
+    /// @brief Checks an address that execution would go to.
+    ///
+    /// Both vendors document that the branch is what faults if it is not
+    /// canonical, before it changes anything.
+    ///
+    /// @param address The address.
+    ///
+    /// @return The same address.
+    ///
+    /// @retval `Err(StepError::Exception)` It is not canonical.
+    fn check_target(&self, address: u64) -> Result<u64, StepError> {
+        if self.space.bounds().is_canonical(address) {
+            return Ok(address);
+        }
+        let cause = Protection::NonCanonical { address };
+        Err(Exception::GeneralProtection(cause).into())
+    }
+
+    /// @brief Finds where a branch goes.
+    ///
+    /// @param to Its operand.
+    ///
+    /// @return The address.
+    ///
+    /// @retval `Err(StepError)` The operand cannot be read, the address is not
+    /// canonical, or the branch is not one of 64 bits.
+    fn target(&self, to: &Operand) -> Result<u64, StepError> {
+        if self.inst.width() != Width::W64 {
+            return Err(self.unsupported());
+        }
+        self.check_target(self.read(to)?)
+    }
+
+    /// @brief `call`.
+    ///
+    /// @return Where execution goes.
+    ///
+    /// @retval `Err(StepError)` It was not executed.
+    fn call(&mut self) -> Result<Flow, StepError> {
+        let [to] = self.inst.operands() else {
+            return Err(self.unsupported());
+        };
+        let target = self.target(to)?;
+        self.push_value(self.next)?;
+        Ok(Flow::Jump(target))
+    }
+
+    /// @brief `ret`.
+    ///
+    /// @return Where execution goes.
+    ///
+    /// @retval `Err(StepError)` It was not executed.
+    fn ret(&mut self) -> Result<Flow, StepError> {
+        let released = match (self.inst.width(), self.inst.operands()) {
+            (Width::W64, []) => 0,
+            (Width::W64, [Operand::Imm(count)]) => count.cast_unsigned(),
+            _ => return Err(self.unsupported()),
+        };
+        let top = self.cpu.gpr(Gpr::Rsp);
+        let target = self.check_target(self.load_stack(top)?)?;
+        let top = top.wrapping_add(8).wrapping_add(released);
+        self.cpu.set_gpr(Gpr::Rsp, top);
+        Ok(Flow::Jump(target))
+    }
+
+    /// @brief Executes a string instruction, or one iteration of it.
+    ///
+    /// The prefix F2 on an instruction that does not compare is undefined, and
+    /// does the same as F3.
+    ///
+    /// @param element What it does with one element.
+    ///
+    /// @return Where execution goes.
+    ///
+    /// @retval `Err(StepError)` The iteration was not executed.
+    fn repeated(
+        &mut self,
+        element: fn(&mut Self) -> Result<(), StepError>,
+    ) -> Result<Flow, StepError> {
+        let repeat = self.inst.repeat();
+        if repeat == Repeat::Once {
+            element(self)?;
+            return Ok(Flow::Next);
+        }
+        // The prefix 67 also chooses the size of the counter.
+        let mut operands = self.inst.operands().iter();
+        let width = operands
+            .find_map(|operand| match operand {
+                Operand::Mem(mem) => Some(mem.address_width),
+                _ => None,
+            })
+            .unwrap_or(Width::W64);
+        let counter = Reg::new(Gpr::Rcx, width);
+        let Some(left) = self.cpu.read(counter).checked_sub(1) else {
+            return Ok(Flow::Next);
+        };
+        element(self)?;
+        self.cpu.write(counter, left);
+        let compares = self.inst.mnemonic() == Mnemonic::Scas;
+        let equal = self.cpu.flags().contains(Flags::ZF);
+        if left == 0 || (compares && equal != (repeat == Repeat::Rep)) {
+            Ok(Flow::Next)
+        } else {
+            Ok(Flow::Again)
+        }
+    }
+
+    /// @brief Moves the pointer of a string operand to the next element.
+    ///
+    /// @param mem The operand.
+    fn advance(&mut self, mem: &Mem) {
+        if let Some(base) = mem.base {
+            let pointer = Reg::new(base, mem.address_width);
+            let (address, size) = (self.cpu.read(pointer), u64::from(mem.width.bytes()));
+            let moved = if self.cpu.flags().contains(Flags::DF) {
+                address.wrapping_sub(size)
+            } else {
+                address.wrapping_add(size)
+            };
+            self.cpu.write(pointer, moved);
+        }
+    }
+
+    /// @brief One element of `movs`.
+    ///
+    /// @return Nothing.
+    ///
+    /// @retval `Err(StepError)` It was not copied.
+    fn movs(&mut self) -> Result<(), StepError> {
+        let [to @ Operand::Mem(target), from @ Operand::Mem(source)] = self.inst.operands() else {
+            return Err(self.unsupported());
+        };
+        let value = self.read(from)?;
+        self.write(to, value)?;
+        self.advance(target);
+        self.advance(source);
+        Ok(())
+    }
+
+    /// @brief One element of `stos`.
+    ///
+    /// @return Nothing.
+    ///
+    /// @retval `Err(StepError)` It was not stored.
+    fn stos(&mut self) -> Result<(), StepError> {
+        let [to @ Operand::Mem(target), Operand::Reg(from)] = self.inst.operands() else {
+            return Err(self.unsupported());
+        };
+        self.write(to, self.cpu.read(*from))?;
+        self.advance(target);
+        Ok(())
+    }
+
+    /// @brief One element of `lods`.
+    ///
+    /// @return Nothing.
+    ///
+    /// @retval `Err(StepError)` It was not loaded.
+    fn lods(&mut self) -> Result<(), StepError> {
+        let [Operand::Reg(to), from @ Operand::Mem(source)] = self.inst.operands() else {
+            return Err(self.unsupported());
+        };
+        let value = self.read(from)?;
+        self.cpu.write(*to, value);
+        self.advance(source);
+        Ok(())
+    }
+
+    /// @brief One element of `scas`.
+    ///
+    /// @return Nothing.
+    ///
+    /// @retval `Err(StepError)` It was not compared.
+    fn scas(&mut self) -> Result<(), StepError> {
+        let [Operand::Reg(_), Operand::Mem(source)] = self.inst.operands() else {
+            return Err(self.unsupported());
+        };
+        self.compare(alu::sub)?;
+        self.advance(source);
+        Ok(())
+    }
+}

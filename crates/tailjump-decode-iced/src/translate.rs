@@ -66,13 +66,17 @@ fn mnemonic(mnemonic: Iced) -> Option<Mnemonic> {
         Iced::Adc => Mnemonic::Adc,
         Iced::Add => Mnemonic::Add,
         Iced::And => Mnemonic::And,
+        Iced::Bsf => Mnemonic::Bsf,
         Iced::Bswap => Mnemonic::Bswap,
+        Iced::Bt => Mnemonic::Bt,
         Iced::Call => Mnemonic::Call,
         Iced::Cbw | Iced::Cwde | Iced::Cdqe => Mnemonic::Cdqe,
         Iced::Cld => Mnemonic::Cld,
         Iced::Cmp => Mnemonic::Cmp,
         Iced::Dec => Mnemonic::Dec,
+        Iced::Div => Mnemonic::Div,
         Iced::Endbr64 => Mnemonic::Endbr64,
+        Iced::Hlt => Mnemonic::Hlt,
         Iced::Imul => Mnemonic::Imul,
         Iced::Inc => Mnemonic::Inc,
         Iced::Jmp => Mnemonic::Jmp,
@@ -83,6 +87,7 @@ fn mnemonic(mnemonic: Iced) -> Option<Mnemonic> {
         Iced::Movsb | Iced::Movsw | Iced::Movsd | Iced::Movsq => Mnemonic::Movs,
         Iced::Movsx | Iced::Movsxd => Mnemonic::Movsx,
         Iced::Movzx => Mnemonic::Movzx,
+        Iced::Mul => Mnemonic::Mul,
         Iced::Neg => Mnemonic::Neg,
         Iced::Nop => Mnemonic::Nop,
         Iced::Not => Mnemonic::Not,
@@ -94,7 +99,9 @@ fn mnemonic(mnemonic: Iced) -> Option<Mnemonic> {
         Iced::Sbb => Mnemonic::Sbb,
         Iced::Scasb | Iced::Scasw | Iced::Scasd | Iced::Scasq => Mnemonic::Scas,
         Iced::Shl | Iced::Sal => Mnemonic::Shl,
+        Iced::Shld => Mnemonic::Shld,
         Iced::Shr => Mnemonic::Shr,
+        Iced::Shrd => Mnemonic::Shrd,
         Iced::Std => Mnemonic::Std,
         Iced::Stosb | Iced::Stosw | Iced::Stosd | Iced::Stosq => Mnemonic::Stos,
         Iced::Sub => Mnemonic::Sub,
@@ -270,7 +277,13 @@ fn operand(instruction: &Instruction, index: u32, mnemonic: Mnemonic) -> Option<
 fn immediate(instruction: &Instruction, index: u32, mnemonic: Mnemonic) -> Option<i64> {
     let unsigned = matches!(
         mnemonic,
-        Mnemonic::Sar | Mnemonic::Shl | Mnemonic::Shr | Mnemonic::Ret
+        Mnemonic::Bt
+            | Mnemonic::Ret
+            | Mnemonic::Sar
+            | Mnemonic::Shl
+            | Mnemonic::Shld
+            | Mnemonic::Shr
+            | Mnemonic::Shrd
     );
     Some(match instruction.op_kind(index) {
         OpKind::Immediate8 if unsigned => i64::from(instruction.immediate8()),

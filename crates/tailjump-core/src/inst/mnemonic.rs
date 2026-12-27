@@ -96,8 +96,9 @@ mnemonics! {
     ///
     /// The list is closed on purpose: a `match` without a catch-all arm has to
     /// deal with every operation, so the compiler finds what is missing when one
-    /// is added. It holds what the decompression stubs of UPX 3.96 to 5.3.1
-    /// execute, plus `nop`.
+    /// is added. It holds what the decompression stubs of UPX 3.96 to 5.3.1 and
+    /// the assembly samples of the project contain, plus a few integer
+    /// instructions of the same families.
     ///
     /// Each entry says which operands an instruction has. `r` is a register, `m`
     /// a memory operand and `i` an immediate, and the destination comes first.
@@ -109,8 +110,15 @@ mnemonics! {
         Add = "add",
         /// @brief Bitwise and. `r/m, r/m/i`.
         And = "and",
+        /// @brief Find the lowest bit that is set. `r, r/m`. ZF tells whether the
+        /// source is zero, and then the destination is undefined.
+        Bsf = "bsf",
         /// @brief Reverse the bytes. `r`. The result for 16 bits is undefined.
         Bswap = "bswap",
+        /// @brief Copy a bit to CF. `r/m, r/i`. The number of the bit is taken
+        /// modulo the width, except for `m, r`: it is then signed, and selects a
+        /// bit of any element before or after the operand.
+        Bt = "bt",
         /// @brief Near call. A target or `r/m`. Pushes the next address.
         Call = "call",
         /// @brief Sign-extend the lower half of the accumulator into the whole.
@@ -122,9 +130,15 @@ mnemonics! {
         Cmp = "cmp",
         /// @brief Subtract one, without changing CF. `r/m`.
         Dec = "dec",
+        /// @brief Unsigned division. `r/m` divides RDX:RAX, or AX for 8 bits. The
+        /// quotient goes to RAX and the remainder to RDX, or to AL and AH.
+        Div = "div",
         /// @brief Mark a valid target of an indirect branch. No operands, and
         /// no effect without CET, which the engine does not emulate.
         Endbr64 = "endbr64",
+        /// @brief Stop the processor. No operands. A program is not allowed to: it
+        /// is a general protection fault.
+        Hlt = "hlt",
         /// @brief Signed multiplication, in three forms. `r/m` multiplies the
         /// accumulator and writes RDX:RAX, or AX for 8 bits. `r, r/m` multiplies
         /// the destination. `r, r/m, i` multiplies the last two.
@@ -151,6 +165,9 @@ mnemonics! {
         /// @brief Copy with zero extension. `r, r/m`, and the source can be as
         /// wide as the destination.
         Movzx = "movzx",
+        /// @brief Unsigned multiplication. `r/m` multiplies the accumulator and
+        /// writes RDX:RAX, or AX for 8 bits.
+        Mul = "mul",
         /// @brief Negate. `r/m`.
         Neg = "neg",
         /// @brief Do nothing. No operands: what the long forms encode is dropped,
@@ -176,8 +193,14 @@ mnemonics! {
         Scas = "scas",
         /// @brief Shift left. `r/m, i` or `r/m, cl`. Includes the alias `sal`.
         Shl = "shl",
+        /// @brief Shift left, filling with the high bits of a register. `r/m, r, i`
+        /// or `r/m, r, cl`.
+        Shld = "shld",
         /// @brief Shift right, filling with zeros. `r/m, i` or `r/m, cl`.
         Shr = "shr",
+        /// @brief Shift right, filling with the low bits of a register. `r/m, r, i`
+        /// or `r/m, r, cl`.
+        Shrd = "shrd",
         /// @brief Set the direction flag. No operands.
         Std = "std",
         /// @brief Store the accumulator in a string element. `m, r`, which are
