@@ -227,7 +227,7 @@ fn bytes_that_are_not_an_instruction_do_not_stop_the_sweep() {
             "1 nop",
             "2 !cpuid",
             "4 !cpuid",
-            "6 !ud2",
+            "6 ud2",
             "8 ret"
         ]
     );

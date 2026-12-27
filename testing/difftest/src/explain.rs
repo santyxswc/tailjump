@@ -298,12 +298,12 @@ pub const EXPLANATIONS: &[Explanation] = &[
         processor: "unicorn",
         vendor: None,
         seen: &[ZEN_3, XEON_6],
-        what: "`scas` with the prefixes F2 and F3 is always `repne`.",
+        what: "`scas` and `cmps` with the prefixes F2 and F3 are always `repne`.",
         why: "The last of the two decides. The translator looks for F2 first.",
         link: translator!(6974),
         applies: |d| {
             let prefixes = prefixes(d.subject);
-            d.subject.operation == "scas"
+            compares_strings(d.subject)
                 && prefixes.contains(&0xf2)
                 && prefixes.contains(&0xf3)
                 && d.differences == [Difference::Rip]
@@ -317,12 +317,12 @@ pub const EXPLANATIONS: &[Explanation] = &[
         what: "The same where the processor stops after an iteration that is not the last. \
                Unicorn has ended and has set the flags, and the processor has not.",
         why: "It is the entry before this one together with \
-              `scas-flags-between-iterations`.",
+              `scas-flags-between-iterations`. It was not observed with `cmps` either.",
         link: translator!(6974),
         applies: |d| {
             let (before, other) = (&d.subject.before.cpu, &d.other.after.cpu);
             let prefixes = prefixes(d.subject);
-            d.subject.operation == "scas"
+            compares_strings(d.subject)
                 && prefixes.contains(&0xf2)
                 && prefixes.contains(&0xf3)
                 && d.other.end == End::Completed
@@ -354,8 +354,8 @@ pub const EXPLANATIONS: &[Explanation] = &[
         processor: "unicorn",
         vendor: None,
         seen: &[ZEN_3, XEON_6],
-        what: "The prefix 66 makes `call`, `jmp`, `jcc` and `ret` use 16 bits of the \
-               destination.",
+        what: "The prefix 66 makes `call`, `jmp`, `jcc`, `loop` and `ret` use 16 bits of \
+               the destination.",
         why: "AMD documents it, and its processors do it. Intel documents that the prefix \
               is ignored, and its processors do that. The decoder of the project follows \
               Intel, and so does the emulator.",
@@ -408,16 +408,17 @@ pub const EXPLANATIONS: &[Explanation] = &[
         processor: "native",
         vendor: Some(Vendor::Intel),
         seen: &[XEON_6],
-        what: "When a repeated `scas` stops after an iteration that is not the last, the \
-               flags are still those from before the instruction.",
+        what: "When a repeated `scas` or `cmps` stops after an iteration that is not the \
+               last, the flags are still those from before the instruction.",
         why: "The manual says it of a fault in the middle (volume 2, REP): the flags are \
               restored, because the instruction does not read them when it continues. \
               The stop after each iteration shows the same. They are right when it ends. A \
-              processor of AMD, and the emulator, update them in every iteration.",
+              processor of AMD, and the emulator, update them in every iteration. It was \
+              observed with `scas`. The manual says the same of `cmps`.",
         link: INTEL,
         applies: |d| {
             let (before, after) = (&d.subject.before.cpu, &d.outcome.after.cpu);
-            d.subject.operation == "scas"
+            compares_strings(d.subject)
                 && d.subject.repeats()
                 && d.outcome.end == End::Completed
                 && after.rip == before.rip
@@ -600,7 +601,17 @@ fn movsxd_reads_four_bytes(d: &Disagreement<'_>) -> bool {
 fn has_operand_size(subject: &Subject<'_>) -> bool {
     let prefixes = prefixes(subject);
     let wide = prefixes.last().is_some_and(|byte| byte & 0xf8 == 0x48);
-    matches!(subject.operation, "call" | "jmp" | "jcc" | "ret") && prefixes.contains(&0x66) && !wide
+    let branches = matches!(subject.operation, "call" | "jcc" | "jmp" | "loop" | "ret");
+    branches && prefixes.contains(&0x66) && !wide
+}
+
+/// @brief Tells whether a repeat of the instruction depends on ZF.
+///
+/// @param subject The instruction.
+///
+/// @return Whether it is one of the two string instructions that compare.
+fn compares_strings(subject: &Subject<'_>) -> bool {
+    matches!(subject.operation, "cmps" | "scas")
 }
 
 /// @brief The bytes of the instruction, divided.

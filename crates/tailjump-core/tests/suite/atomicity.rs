@@ -234,6 +234,10 @@ fn a_branch_to_an_address_that_is_not_canonical() {
         W64,
         &[Operand::Target(HOLE)],
     );
+    let count = inst(Mnemonic::Loop, W64, &[Operand::Target(HOLE)]);
+    let counting = start.clone().with(&[(Gpr::Rcx, 2)]);
+    assert_eq!(counting.clone().refuse(&count), protection(HOLE));
+    counting.with(&[(Gpr::Rcx, 1)]).run(&count);
     start.clone().run(&jump);
 }
 
@@ -242,6 +246,12 @@ fn hlt_is_privileged() {
     let error = Machine::new().refuse(&inst(Mnemonic::Hlt, W64, &[]));
     let cause = Exception::GeneralProtection(Protection::Privileged);
     assert_eq!(error, StepError::Exception(cause));
+}
+
+#[test]
+fn ud2_is_not_a_valid_instruction() {
+    let error = Machine::new().refuse(&inst(Mnemonic::Ud2, W64, &[]));
+    assert_eq!(error, StepError::Exception(Exception::InvalidOpcode));
 }
 
 #[test]
@@ -273,9 +283,11 @@ fn operands_that_no_decoder_gives_are_not_supported() {
         Mnemonic::Cld,
         Mnemonic::Endbr64,
         Mnemonic::Hlt,
+        Mnemonic::Int3,
         Mnemonic::Nop,
         Mnemonic::Std,
         Mnemonic::Syscall,
+        Mnemonic::Ud2,
     ];
     let mut cases = vec![
         (Mnemonic::Bswap, W8, vec![]),

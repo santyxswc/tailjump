@@ -208,7 +208,7 @@ ld -o "$out/blob-bss-asm" "$tools/blob.o"
 # Programs whose behavior samples/run.sh compares with the emulator. They are not
 # in the manifest, because they add nothing to what the others say about files.
 mkdir "$out/conformance"
-for program in strings errors stack; do
+for program in strings errors stack calls; do
     nasm -f elf64 -o "$tools/$program.o" "src/$program.asm"
     ld -o "$out/conformance/$program" "$tools/$program.o"
     case $program in
@@ -218,7 +218,12 @@ for program in strings errors stack; do
     code=0
     output=$("$out/conformance/$program" 2>/dev/null) || code=$?
     [ "$code" -eq "$expected" ] || die "$program ends with code $code, not $expected"
-    [ "$(printf '%s\n' "$output" | head -n 1)" = 'hello from tailjump' ] || die "$program prints $output"
+    case $program in
+        # Its output is compared with that of the emulator, in samples/run.sh.
+        calls) first='000 ffffffffffffffea' ;;
+        *) first='hello from tailjump' ;;
+    esac
+    [ "$(printf '%s\n' "$output" | head -n 1)" = "$first" ] || die "$program prints $output"
 done
 
 add_program hello-asm plain 'nasm, static, no libc'

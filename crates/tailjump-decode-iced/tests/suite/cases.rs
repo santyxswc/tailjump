@@ -646,6 +646,7 @@ fn stack_and_branches(cases: &mut Vec<Case>) {
         ),
         case("ff e0", jmp, W64, &[reg(Rax, W64)]),
         case("ff 23", jmp, W64, &[mem(W64)]),
+        case("e2 fe", Mnemonic::Loop, W64, &[Operand::Target(IP)]),
         case("c3", ret, W64, &[]),
         case("c2 ff ff", ret, W64, &[Operand::Imm(0xffff)]),
     ]);
@@ -663,8 +664,9 @@ fn strings(cases: &mut Vec<Case>) {
     ] {
         let (to, from) = (Operand::Mem(at(Rdi, width)), Operand::Mem(at(Rsi, width)));
         let accumulator = reg(Rax, width);
-        let group: [(Mnemonic, u8, [Operand; 2]); 4] = [
+        let group: [(Mnemonic, u8, [Operand; 2]); 5] = [
             (Mnemonic::Movs, 0xa4, [to, from]),
+            (Mnemonic::Cmps, 0xa6, [from, to]),
             (Mnemonic::Stos, 0xaa, [to, accumulator]),
             (Mnemonic::Lods, 0xac, [accumulator, from]),
             (Mnemonic::Scas, 0xae, [accumulator, to]),
@@ -728,6 +730,8 @@ fn no_operands(cases: &mut Vec<Case>) {
         case("fc", Mnemonic::Cld, W64, &[]),
         case("fd", Mnemonic::Std, W64, &[]),
         case("f4", Mnemonic::Hlt, W64, &[]),
+        case("cc", Mnemonic::Int3, W64, &[]),
+        case("0f 0b", Mnemonic::Ud2, W64, &[]),
         case("0f 05", Mnemonic::Syscall, W64, &[]),
         case("f3 0f 1e fa", Mnemonic::Endbr64, W64, &[]),
         case("90", nop, W64, &[]),
@@ -900,10 +904,8 @@ pub fn unsupported() -> Vec<(Vec<u8>, &'static str)> {
     [
         ("0f a2", "cpuid"),
         ("0f 31", "rdtsc"),
-        ("0f 0b", "ud2"),
-        ("cc", "int3"),
-        ("e2 fe", "loop"),
-        ("a6", "cmpsb"),
+        ("cd 80", "int"),
+        ("e3 fe", "jrcxz"),
         // Neighbours of the instructions that it has.
         ("48 f7 f9", "idiv"),
         ("0f bd c1", "bsr"),
@@ -920,6 +922,8 @@ pub fn unsupported() -> Vec<(Vec<u8>, &'static str)> {
         ("f3 48 0f 1e c8", "rdsspq"),
         // Names that the representation has, with operands that it does not.
         ("f2 0f 10 c1", "movsd"),
+        ("f2 0f c2 c1 08", "cmpsd"),
+        ("67 e2 fe", "loop"),
         ("8e e0", "mov"),
         ("8c 23", "mov"),
         ("0f 20 c0", "mov"),

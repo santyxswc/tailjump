@@ -13,7 +13,7 @@ use core::error::Error;
 use core::fmt;
 
 use super::limit::{Limit, Reservation};
-use super::page::{PageId, PageTable, PageVersion, Patch, ZEROS};
+use super::page::{PageId, PageSpan, PageTable, PageVersion, Patch, ZEROS};
 use super::range::{PAGE_SIZE, page_number, page_offset, pieces, wide};
 
 /// @brief Names an object of an address space.
@@ -224,6 +224,8 @@ impl Object {
     ///
     /// @param reservation Pays for the memory.
     ///
+    /// @param observe Receives each part of the write, in order.
+    ///
     /// @return Nothing.
     ///
     /// @retval `Err(Limit::Pages)` The reservation is too small.
@@ -234,6 +236,7 @@ impl Object {
         bytes: &[u8],
         generation: u64,
         reservation: &mut Reservation,
+        mut observe: impl FnMut(PageSpan),
     ) -> Result<(), Limit> {
         let end = offset.saturating_add(wide(bytes.len()));
         if end > self.size {
@@ -241,13 +244,20 @@ impl Object {
         }
         for piece in pieces(offset, bytes.len()) {
             let index = page_number(piece.position);
+            let (offset, length) = (page_offset(piece.position), piece.buffer.len());
             let patch = Patch {
-                offset: page_offset(piece.position),
+                offset,
                 bytes: bytes.get(piece.buffer).unwrap_or_default(),
                 generation,
             };
             let id = PageId::Object { object, index };
-            self.pages.write(index, id, &ZEROS, &patch, reservation)?;
+            let version = self.pages.write(index, id, &ZEROS, &patch, reservation)?;
+            observe(PageSpan {
+                version,
+                offset,
+                length,
+                copied_from: None,
+            });
         }
         Ok(())
     }

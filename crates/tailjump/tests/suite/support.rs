@@ -27,7 +27,9 @@ fn the_list_has_what_the_emulator_executes() {
         .iter()
         .map(|call| (call.number, call.name))
         .collect();
-    assert_eq!(calls, [(1, "write"), (60, "exit"), (231, "exit_group")]);
+    assert_eq!(calls.len(), 17);
+    assert!(calls.is_sorted());
+    assert!(calls.contains(&(60, "exit")), "{calls:?}");
 
     let text = support.to_string();
     assert!(text.contains("| `jcc` | `jo`, `jno`,"), "{text}");

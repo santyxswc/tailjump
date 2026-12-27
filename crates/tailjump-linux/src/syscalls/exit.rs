@@ -9,7 +9,7 @@
 
 //! @brief The system call exit.
 
-use super::{Answer, Context, End, SystemCall};
+use super::{Answer, Context, End, Failure, SystemCall};
 
 /// @brief The entry of the table.
 pub const CALL: SystemCall = SystemCall {
@@ -28,5 +28,5 @@ pub const CALL: SystemCall = SystemCall {
 pub(super) fn run(_context: &mut Context<'_>, arguments: &[u64; 6]) -> Answer {
     let [status, ..] = arguments;
     let [code, ..] = status.to_le_bytes();
-    Answer::End(End::Exit { code })
+    Err(Failure::End(End::Exit { code }))
 }

@@ -48,11 +48,11 @@ conform() {
     expected=0
     "$program" "$@" >"$work/stdout" 2>"$work/stderr" || expected=$?
     code=0
-    "$tailjump" run --strict-syscalls "$program" -- "$@" >"$work/report" 2>"$work/errors" || code=$?
+    "$tailjump" run --argv0 "$program" --strict-syscalls "$program" -- "$@" >"$work/report" 2>"$work/errors" || code=$?
     if [ "$program" = "$out/conformance/errors" ]; then
         # It makes a system call that does not exist, to see the error.
         code=0
-        "$tailjump" run "$program" -- "$@" >"$work/report" 2>"$work/errors" || code=$?
+        "$tailjump" run --argv0 "$program" "$program" -- "$@" >"$work/report" 2>"$work/errors" || code=$?
     fi
     [ "$code" -eq 0 ] || fail "$program: exit code 0, got $code: $(cat "$work/errors")"
     grep -q "^outcome      exited with code $expected\$" "$work/report" ||
@@ -64,6 +64,14 @@ conform() {
     "$tailjump" run --format json "$program" -- "$@" >"$work/second" 2>/dev/null || true
     cmp -s "$work/first" "$work/second" || fail "$program: two runs give different reports"
     conformant=$((conformant + 1))
+}
+
+# Runs a packed sample as conform does, with several arguments, which change
+# where its stack is.
+conform_packed() {
+    conform "$out/$1"
+    conform "$out/$1" one 'two words' ''
+    packed=$((packed + 1))
 }
 
 # Prints the kind of a sample, for the table: its name and its state.
@@ -99,6 +107,13 @@ survey() {
     # Without what changes from one sample to the next.
     why=$(printf '%s\n' "$why" | sed 's/ ([0-9a-f ]*) at 0x.*//; s/ at 0x[0-9a-f]*//g; s/address 0x[0-9a-f]*/an address/')
     calls=$(sed -n 's/^  0x[0-9a-f]*  \([a-z0-9_]*\) ([0-9]*) .*/\1/p' "$work/report" | awk '!seen[$0]++' | tr '\n' ' ')
+    # arch_prctl is the first thing that musl asks for, so the original program
+    # has started. That it started as on this machine is what
+    # cargo xtask syscall-diff checks.
+    case $(kind "$1" "$2"),$code,$calls in
+        UPX*,\ static*,0,* | UPX*,\ static*,5,* | UPX*,\ static*,7,arch_prctl\ *) ;;
+        UPX*,\ static*) fail "$1: it does not reach the original program: $why" ;;
+    esac
     printf '%s\t%s\t%s\t%s\n' "$(kind "$1" "$2")" "$code" "$why" "${calls% }" >>"$work/survey"
 }
 
@@ -110,6 +125,7 @@ trap 'exit 1' HUP INT TERM
 : >"$work/survey"
 
 conformant=0
+packed=0
 for program in hello-asm hello-asm-writable bss-asm blob-bss-asm freestanding freestanding-pie; do
     for variant in "$program" "$program.stripped" "$program.nosections"; do
         conform "$out/$variant"
@@ -119,7 +135,20 @@ conform "$out/conformance/strings"
 conform "$out/conformance/errors"
 conform "$out/conformance/stack"
 conform "$out/conformance/stack" one 'two words' '' ../../three
-echo "the same output and exit code as on this machine: $conformant runs"
+conform "$out/conformance/calls"
+# Those whose original program needs nothing that the emulator does not have.
+while read -r sample state _; do
+    case $state in
+        packed | tampered | evasive) ;;
+        *) continue ;;
+    esac
+    case $sample in
+        hello-asm.* | hello-asm-writable.* | bss-asm.* | blob-bss-asm.* | freestanding.* | \
+            freestanding-pie.*) conform_packed "$sample" ;;
+    esac
+done <"$manifest"
+[ "$packed" -ge 100 ] || fail "only $packed packed samples run to their end"
+echo "the same output and exit code as on this machine: $conformant runs, $packed packed samples"
 echo
 
 files=0

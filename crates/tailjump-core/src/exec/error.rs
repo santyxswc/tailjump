@@ -18,13 +18,16 @@ use crate::mem::{Fault, FaultKind, Limit, WriteError};
 /// @brief An exception that the emulated processor raises.
 ///
 /// It is something that the sample did, and an operating system would turn it
-/// into a signal. RIP stays on the instruction.
+/// into a signal. RIP stays on the instruction, except for a breakpoint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Exception {
     /// @brief #DE: a division by zero, or a quotient that does not fit.
     DivideError,
-    /// @brief #UD: the bytes are not an instruction.
+    /// @brief #BP: the program executed `int3`. It is a trap and not a fault:
+    /// the instruction is done, and RIP is at the next one.
+    Breakpoint,
+    /// @brief #UD: the bytes are not an instruction, or are `ud2`.
     ///
     /// @note It also covers an encoding of more than 15 bytes, for which a
     /// processor raises #GP: a decoder does not tell one from the other.
@@ -90,6 +93,7 @@ impl fmt::Display for Exception {
             Self::DivideError => {
                 f.write_str("divide error: the divisor is zero or the quotient does not fit")
             }
+            Self::Breakpoint => f.write_str("breakpoint: the program executed `int3`"),
             Self::InvalidOpcode => {
                 f.write_str("invalid opcode: the bytes are not a valid instruction")
             }
@@ -112,7 +116,8 @@ impl fmt::Display for Exception {
 
 impl Error for Exception {}
 
-/// @brief Why an instruction was not executed. Nothing has changed.
+/// @brief Why an instruction was not executed. Nothing has changed, except RIP
+/// after [`Exception::Breakpoint`].
 ///
 /// Only the first case belongs to the emulated machine. The other two say
 /// something about the emulator, and must not be shown to the sample as faults.

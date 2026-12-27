@@ -110,7 +110,7 @@ Unpacking does not rely on the packer's metadata. The emulator follows every byt
 
 ## Limitations today
 
-Almost everything. `run` has three system calls and the [instructions of this list](docs/support/x86-64-linux.md), so programs with a C library and packed files do not run to their end. `disasm` is a linear sweep, so data inside code is shown as instructions. Nothing is unpacked yet. What 1.0 will and will not cover is in [ADR 0001](docs/adr/0001-scope-of-1-0.md). In short: 64-bit static ELF files for Linux on x86-64; no Windows or macOS samples, no 32-bit code, no threads, no x87 or AVX.
+Almost everything. `run` has the [instructions and system calls of this list](docs/support/x86-64-linux.md), so programs with a C library do not run to their end. `disasm` is a linear sweep, so data inside code is shown as instructions. Files packed with UPX unpack themselves inside `run`, but nothing writes the result yet. What 1.0 will and will not cover is in [ADR 0001](docs/adr/0001-scope-of-1-0.md). In short: 64-bit static ELF files for Linux on x86-64; no Windows or macOS samples, no 32-bit code, no threads, no x87 or AVX.
 
 tailjump is an emulator with declared limits, not a malware sandbox. That a sample unpacks says nothing about whether it is benign.
 

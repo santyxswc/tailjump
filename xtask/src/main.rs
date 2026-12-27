@@ -15,6 +15,7 @@ mod kernel_diff;
 mod layers;
 mod load_diff;
 mod support;
+mod syscall_diff;
 mod workspace;
 
 use std::process::ExitCode;
@@ -36,7 +37,10 @@ const USAGE: &str = "usage: cargo xtask <subcommand> [arguments]
   difftest [--cases N] [--sequences N] [--seed S] [--only NAME] [--index I] [--jobs N]
            [--reference native|unicorn|both] [--save DIR] [--write-doc]
       compare the processor of this machine with Unicorn, one instruction at a
-      time";
+      time
+  syscall-diff [DIR]
+      run the packed samples of DIR, samples/out by default, on the running
+      kernel and in the emulator, and compare them up to the original program";
 
 /// @brief A subcommand: takes the arguments after its name.
 type Subcommand = fn(&[String]) -> Result<(), String>;
@@ -54,6 +58,7 @@ fn subcommand(name: &str) -> Option<Subcommand> {
         "load-diff" => Some(load_diff::run),
         "support" => Some(support::run),
         "difftest" => Some(difftest::run),
+        "syscall-diff" => Some(syscall_diff::run),
         _ => None,
     }
 }

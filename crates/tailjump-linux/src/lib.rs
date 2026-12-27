@@ -12,8 +12,11 @@
 //!
 //! * [`binfmt`]: maps an ELF file into memory as `execve` does, and makes its
 //!   stack.
-//! * [`syscalls`]: answers the system calls of the program, a few so far.
+//! * [`syscalls`]: answers the system calls of the program.
+//! * [`effects`]: what those calls do to the memory, for whoever has to know.
+//! * [`exec`]: all of that at once, up to a process that is ready to run.
 //! * [`process`]: what the simulated kernel keeps for it, such as its output.
+//! * [`files`]: the only files that it can open.
 //! * [`signal`]: what an exception of the processor becomes.
 //!
 //! The sample is assumed to be hostile, and nothing here reaches the kernel of
@@ -36,7 +39,11 @@
 extern crate alloc;
 
 pub mod binfmt;
+mod descriptors;
+pub mod effects;
 pub mod errno;
+pub mod exec;
+pub mod files;
 pub mod process;
 pub mod signal;
 pub mod syscalls;

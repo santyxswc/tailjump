@@ -1,0 +1,5 @@
+# cmpsb where neither of the two can be read. The page fault is about RDI.
+code a6
+rip 0x100000bc
+rflags 0x202
+rdi 0xff15adde96c

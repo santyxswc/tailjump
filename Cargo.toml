@@ -77,7 +77,13 @@ external = ["clap", "serde", "serde_json"]
 
 [workspace.metadata.layers.xtask]
 layer = "tool"
-depends-on = ["tailjump", "tailjump-core", "tailjump-elf", "tailjump-linux"]
+depends-on = [
+    "tailjump",
+    "tailjump-core",
+    "tailjump-decode-iced",
+    "tailjump-elf",
+    "tailjump-linux",
+]
 external = ["proc-macro2", "serde_json", "syn"]
 
 # The reference processors of the differential tests (docs/adr/0005).

@@ -165,7 +165,7 @@ fn extend(value: i64, width: Width) -> i64 {
 fn check_prefixes_and_memory(inst: &Inst) {
     let string = matches!(
         inst.mnemonic(),
-        Mnemonic::Lods | Mnemonic::Movs | Mnemonic::Scas | Mnemonic::Stos
+        Mnemonic::Cmps | Mnemonic::Lods | Mnemonic::Movs | Mnemonic::Scas | Mnemonic::Stos
     );
     assert!(string || inst.repeat() == Repeat::Once, "{inst:?}");
     if inst.lock() {
@@ -178,7 +178,8 @@ fn check_prefixes_and_memory(inst: &Inst) {
             memory += 1;
         }
     }
-    assert!(memory <= 1 || inst.mnemonic() == Mnemonic::Movs, "{inst:?}");
+    let two = matches!(inst.mnemonic(), Mnemonic::Cmps | Mnemonic::Movs);
+    assert!(memory <= 1 || two, "{inst:?}");
 }
 
 /// @brief Asserts that the operands are those that the documentation of the
@@ -260,7 +261,9 @@ pub fn check_shape(inst: &Inst) {
         Mnemonic::Setcc(_) => {
             width == Width::W8 && matches!(inst.operands(), [to] if place(to, width))
         }
-        Mnemonic::Jcc(_) => width == Width::W64 && matches!(inst.operands(), [Operand::Target(_)]),
+        Mnemonic::Jcc(_) | Mnemonic::Loop => {
+            width == Width::W64 && matches!(inst.operands(), [Operand::Target(_)])
+        }
         Mnemonic::Call | Mnemonic::Jmp => {
             width == Width::W64
                 && match inst.operands() {
@@ -295,6 +298,10 @@ fn fits_without_choice(inst: &Inst) -> bool {
             matches!(inst.operands(), [to, from]
                 if element(to, Gpr::Rdi, width) && element(from, Gpr::Rsi, width))
         }
+        Mnemonic::Cmps => {
+            matches!(inst.operands(), [left, right]
+                if element(left, Gpr::Rsi, width) && element(right, Gpr::Rdi, width))
+        }
         Mnemonic::Stos => {
             matches!(inst.operands(), [to, from]
                 if element(to, Gpr::Rdi, width) && accumulator(from, width))
@@ -312,9 +319,11 @@ fn fits_without_choice(inst: &Inst) -> bool {
         Mnemonic::Cld
         | Mnemonic::Endbr64
         | Mnemonic::Hlt
+        | Mnemonic::Int3
         | Mnemonic::Nop
         | Mnemonic::Std
-        | Mnemonic::Syscall => width == Width::W64 && inst.operands().is_empty(),
+        | Mnemonic::Syscall
+        | Mnemonic::Ud2 => width == Width::W64 && inst.operands().is_empty(),
         _ => false,
     }
 }

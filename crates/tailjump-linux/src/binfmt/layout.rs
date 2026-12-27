@@ -9,7 +9,7 @@
 
 //! @brief The numbers that decide where the kernel puts an image.
 
-use tailjump_core::mem::{Bounds, PAGE_SIZE, PageRange, Paging};
+use tailjump_core::mem::{AddressSpace, Bounds, PAGE_SIZE, PageRange, Paging, Search};
 use tailjump_elf::LoadLimits;
 
 /// @brief `DEFAULT_MAP_WINDOW` of x86-64, whatever the paging is.
@@ -36,6 +36,11 @@ pub struct Layout {
     /// interpreter goes here, and so does the program break of one without. It
     /// is not a multiple of the page size.
     pub dynamic_base: u64,
+    /// @brief Size of `[vvar]` and `[vdso]`, which the kernel maps before the
+    /// program starts. The emulator does not have them, and leaves the place
+    /// without access, so that what comes later has the same addresses. It
+    /// depends on the version of the kernel. Zero reserves nothing.
+    pub vdso_size: u64,
 }
 
 impl Layout {
@@ -51,6 +56,7 @@ impl Layout {
         minimum_address: 65536,
         mmap_base: 0x7fff_f7ff_f000,
         dynamic_base: 0x5555_5555_4aaa,
+        vdso_size: 8 * PAGE_SIZE,
     };
 
     /// @brief The same with five-level page tables. Only the task size is
@@ -66,6 +72,47 @@ impl Layout {
     #[must_use]
     pub const fn task_size(&self) -> u64 {
         self.paging.lower_half_end().saturating_sub(PAGE_SIZE)
+    }
+
+    /// @brief Where the heap of a position-independent program starts.
+    ///
+    /// @return `ELF_ET_DYN_BASE`, rounded up to a page.
+    pub(crate) const fn default_break(&self) -> u64 {
+        let rounded = self.dynamic_base.saturating_add(PAGE_SIZE - 1);
+        rounded & !(PAGE_SIZE - 1)
+    }
+
+    /// @brief Looks for a free range as `mmap` without an address does
+    /// (`arch_get_unmapped_area_topdown`, `arch/x86/kernel/sys_x86_64.c`).
+    ///
+    /// @param space The memory.
+    ///
+    /// @param size Size in whole pages.
+    ///
+    /// @param high Whether the hint is above the map window.
+    ///
+    /// @return Its first address, or `None` if there is no such range.
+    pub(crate) fn find_range(&self, space: &AddressSpace, size: u64, high: bool) -> Option<u64> {
+        let search = |start: u64, end: u64, order| {
+            let start = start.max(space.bounds().usable().start());
+            let window = PageRange::new(start, end.checked_sub(start)?).ok()?;
+            let range = space.find_free(size, window, order)?;
+            Some(range.start())
+        };
+        let (above, end) = if high {
+            let task_size = self.task_size();
+            (task_size.saturating_sub(self.map_window), task_size)
+        } else {
+            (0, self.map_window)
+        };
+        let top = self.mmap_base.saturating_add(above);
+        // The second search only finds something if there is no room below the
+        // mmap base. It starts at TASK_UNMAPPED_BASE.
+        search(0, top, Search::TopDown).or_else(|| {
+            let third = self.map_window.div_euclid(3);
+            let bottom = third.checked_next_multiple_of(PAGE_SIZE)?;
+            search(bottom, end, Search::BottomUp)
+        })
     }
 
     /// @brief The same limits for [`tailjump_elf::Elf::load_check`].

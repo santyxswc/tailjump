@@ -124,7 +124,7 @@ To turn a reproducer into a regression test:
    ./dev.sh nightly cargo fuzz tmin --target x86_64-unknown-linux-gnu <target> fuzz/artifacts/<target>/<file>
    ```
 
-2. For the target `decode`, add the bytes to the tables in `crates/tailjump-decode-iced/tests/suite/cases.rs`; the first eight bytes of the input are the address. For the targets `step` and `run`, the first byte is the length of the code, the code follows and the rest is the state, as `State::new` reads it in `crates/tailjump-decode-iced/tests/suite/state.rs`. For `step`, the regression test goes in `crates/tailjump-core/tests/suite/` with the decoded instruction, or in `execution.rs` next to that file with the bytes; for `run`, add the program to `programs.rs`, also there, and a test to `machine.rs`. For the target `syscall`, call `check` of `crates/tailjump-linux/tests/suite/calls.rs` with the same numbers in `syscalls.rs`, next to it. For the others, write a test in the `tests/suite/` of the crate at fault that builds the same file from its parts, with the helpers in `build.rs`, or from its bytes (`od -An -v -tx1 <file>`), and asserts the property that failed. Never add the file itself.
+2. For the target `decode`, add the bytes to the tables in `crates/tailjump-decode-iced/tests/suite/cases.rs`; the first eight bytes of the input are the address. For the targets `step` and `run`, the first byte is the length of the code, the code follows and the rest is the state, as `State::new` reads it in `crates/tailjump-decode-iced/tests/suite/state.rs`. For `step`, the regression test goes in `crates/tailjump-core/tests/suite/` with the decoded instruction, or in `execution.rs` next to that file with the bytes; for `run`, add the program to `programs.rs`, also there, and a test to `machine.rs`. For the target `syscall`, call `check` of a `Session` of `crates/tailjump-linux/tests/suite/calls.rs` with the same numbers in `syscalls.rs`, next to it. For the others, write a test in the `tests/suite/` of the crate at fault that builds the same file from its parts, with the helpers in `build.rs`, or from its bytes (`od -An -v -tx1 <file>`), and asserts the property that failed. Never add the file itself.
 3. See the test fail, fix the code, and see the test pass and the target accept the reproducer.
 
 ## Samples
@@ -141,6 +141,8 @@ To build them, check what `tailjump info` reports about each one, compare `tailj
 ./dev.sh sh samples/e2e.sh
 ./dev.sh sh samples/disasm.sh                         # about a minute
 ./dev.sh sh samples/run.sh
+TAILJUMP_SECCOMP=unconfined ./dev.sh sh -c \
+  'TAILJUMP_KERNEL_DIFF=1 cargo run --release -p xtask -- syscall-diff'
 ```
 
 `samples/out/MANIFEST` lists what was built and in which state, such as plain, packed or tampered. The states are described in `samples/build.sh`, and the answer that each one must get about packing is checked by `samples/e2e.sh`. Building takes about 30 seconds and 30 MB.
@@ -148,6 +150,8 @@ To build them, check what `tailjump info` reports about each one, compare `tailj
 `samples/disasm.sh` fails on a disagreement that no category of [docs/disassembly.md](docs/disassembly.md) explains. Find out which tool is right before adding one. `--operands DIR` leaves every operand that differs in `DIR`.
 
 `samples/run.sh` runs the programs that the emulator supports here and in the emulator, and compares them. When a sample that did not run starts to work, add it to that list, and update the table of [docs/running.md](docs/running.md).
+
+`syscall-diff` runs each packed sample on the kernel and in the emulator, up to the original program, and compares the initial stack, the system calls and the memory. After a change to a system call, add its cases to `samples/src/calls.asm` too: it makes calls that are wrong on purpose, and `samples/run.sh` compares what they return here and in the emulator.
 
 After adding an instruction or a system call, write the list of `docs/support` again. CI fails if it is out of date:
 

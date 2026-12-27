@@ -110,7 +110,7 @@ El desempaquetado no depende de los metadatos del packer. El emulador sigue cada
 
 ## Limitaciones hoy
 
-Casi todas. `run` tiene tres syscalls y las [instrucciones de esta lista](docs/support/x86-64-linux.md), así que los programas con biblioteca de C y los archivos empaquetados no llegan a su final. `disasm` es un barrido lineal, así que los datos que haya dentro del código aparecen como instrucciones. Todavía no se desempaqueta nada. Lo que la 1.0 cubrirá y lo que no está en el [ADR 0001](docs/adr/0001-scope-of-1-0.md). En resumen: archivos ELF estáticos de 64 bits para Linux en x86-64; sin muestras de Windows ni de macOS, sin código de 32 bits, sin hilos y sin x87 ni AVX.
+Casi todas. `run` tiene las [instrucciones y syscalls de esta lista](docs/support/x86-64-linux.md), así que los programas con biblioteca de C no llegan a su final. `disasm` es un barrido lineal, así que los datos que haya dentro del código aparecen como instrucciones. Los archivos empaquetados con UPX se desempaquetan solos dentro de `run`, pero nada escribe todavía el resultado. Lo que la 1.0 cubrirá y lo que no está en el [ADR 0001](docs/adr/0001-scope-of-1-0.md). En resumen: archivos ELF estáticos de 64 bits para Linux en x86-64; sin muestras de Windows ni de macOS, sin código de 32 bits, sin hilos y sin x87 ni AVX.
 
 tailjump es un emulador con límites declarados, no un sandbox de malware. Que una muestra se desempaquete no dice nada de si es benigna.
 

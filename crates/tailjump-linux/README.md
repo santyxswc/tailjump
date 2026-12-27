@@ -25,8 +25,10 @@ fn demonstrate(file: &[u8], space: &mut AddressSpace) -> Result<(), Box<dyn std:
 }
 ```
 
-`binfmt` also makes the initial stack, with the arguments and a short auxiliary vector. It is well formed and not yet the one of Linux: there is no environment, and the entries about the user, the processor and the vDSO are missing.
+`binfmt` also makes the initial stack: the arguments, the environment and the auxiliary vector, in the order and at the addresses of Linux. `exec` does all of it, and gives a processor, a memory and a process that are ready to run.
 
-`syscalls` answers the system calls of the program. Each one is a file and an entry in a table; there are `write`, `exit` and `exit_group`. `write` keeps the output in the `Process`, up to a limit. Any other call returns `ENOSYS` and is recorded, or ends the run if the process is strict. `signal` says which signal an exception of the processor becomes.
+`syscalls` answers the system calls of the program. Each one is a file and an entry in a table. They are those that the stubs of UPX need, about memory, files and output, with the errors of Linux in the same order. Any other call returns `ENOSYS` and is recorded, or ends the run if the process is strict. `dispatch_with` tells an observer every byte that a call writes and every change to the mappings. `signal` says which signal an exception of the processor becomes.
+
+`files` has the only files that exist for the program: itself, and those that the embedder gives as bytes. The crate has no way to reach the files of the host.
 
 The interpreter is not here yet. The crate is `no_std` with `alloc`, and its lints deny panics, unchecked indexing and unchecked arithmetic. How the kernel loads a file, and how that was measured, is in [the document about ELF loading](https://github.com/santyxswc/tailjump/blob/main/docs/elf-loading.md).

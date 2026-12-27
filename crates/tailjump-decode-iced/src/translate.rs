@@ -25,6 +25,10 @@ use tailjump_core::inst::{
 /// @return The instruction, or `None` if it is not supported.
 pub fn inst(instruction: &Instruction) -> Option<Inst> {
     let mnemonic = mnemonic(instruction.mnemonic())?;
+    if mnemonic == Mnemonic::Loop && instruction.code() != Code::Loop_rel8_64_RCX {
+        // With the prefix 67 it counts in ECX, and no operand would say it.
+        return None;
+    }
     let mut operands = [Operand::Imm(0); Inst::MAX_OPERANDS];
     let count = match mnemonic {
         // The long forms encode an operand that is not accessed.
@@ -54,8 +58,8 @@ pub fn length(instruction: &Instruction) -> u8 {
 
 /// @brief Translates the operation.
 ///
-/// Two names of iced-x86 are not enough to tell the operation: `Movsd` is also
-/// an SSE2 instruction, and `Mov` also reaches segment, control and debug
+/// Three names of iced-x86 are not enough to tell the operation: `Movsd` and
+/// `Cmpsd` are also SSE2 instructions, and `Mov` also reaches segment, control and debug
 /// registers. Those forms have an operand that [`register`] refuses.
 ///
 /// @param mnemonic The name that iced-x86 gives.
@@ -73,16 +77,19 @@ fn mnemonic(mnemonic: Iced) -> Option<Mnemonic> {
         Iced::Cbw | Iced::Cwde | Iced::Cdqe => Mnemonic::Cdqe,
         Iced::Cld => Mnemonic::Cld,
         Iced::Cmp => Mnemonic::Cmp,
+        Iced::Cmpsb | Iced::Cmpsw | Iced::Cmpsd | Iced::Cmpsq => Mnemonic::Cmps,
         Iced::Dec => Mnemonic::Dec,
         Iced::Div => Mnemonic::Div,
         Iced::Endbr64 => Mnemonic::Endbr64,
         Iced::Hlt => Mnemonic::Hlt,
         Iced::Imul => Mnemonic::Imul,
         Iced::Inc => Mnemonic::Inc,
+        Iced::Int3 => Mnemonic::Int3,
         Iced::Jmp => Mnemonic::Jmp,
         Iced::Lea => Mnemonic::Lea,
         Iced::Leave => Mnemonic::Leave,
         Iced::Lodsb | Iced::Lodsw | Iced::Lodsd | Iced::Lodsq => Mnemonic::Lods,
+        Iced::Loop => Mnemonic::Loop,
         Iced::Mov => Mnemonic::Mov,
         Iced::Movsb | Iced::Movsw | Iced::Movsd | Iced::Movsq => Mnemonic::Movs,
         Iced::Movsx | Iced::Movsxd => Mnemonic::Movsx,
@@ -107,6 +114,7 @@ fn mnemonic(mnemonic: Iced) -> Option<Mnemonic> {
         Iced::Sub => Mnemonic::Sub,
         Iced::Syscall => Mnemonic::Syscall,
         Iced::Test => Mnemonic::Test,
+        Iced::Ud2 => Mnemonic::Ud2,
         Iced::Xchg => Mnemonic::Xchg,
         Iced::Xor => Mnemonic::Xor,
         _ => return conditional(mnemonic),
@@ -219,7 +227,7 @@ fn width(code: Code, first: Option<&Operand>) -> Width {
 /// do nothing, such as `repz ret`.
 fn repeat(instruction: &Instruction, mnemonic: Mnemonic) -> Repeat {
     match mnemonic {
-        Mnemonic::Lods | Mnemonic::Movs | Mnemonic::Scas | Mnemonic::Stos => {
+        Mnemonic::Cmps | Mnemonic::Lods | Mnemonic::Movs | Mnemonic::Scas | Mnemonic::Stos => {
             if instruction.has_repne_prefix() {
                 Repeat::Repne
             } else if instruction.has_rep_prefix() {

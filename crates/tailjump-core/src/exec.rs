@@ -34,6 +34,7 @@
 //! # An instruction happens or does not
 //!
 //! After an error the registers, the flags and the memory are what they were.
+//! The one exception is `int3`, a trap: RIP is after it, as in a processor.
 //! No instruction of the list writes to two places of memory, so the order is
 //! always the same: everything that can fail is read or checked, then the one
 //! write to memory is done, which is complete or nothing, and the registers
@@ -175,7 +176,8 @@ pub fn fetch<D: Decoder>(cpu: &Cpu, space: &AddressSpace, decoder: &D) -> Result
 ///
 /// @retval `Err(StepError::Limit)` Memory needs more pages than were granted.
 ///
-/// @post After an error, the processor and the memory have not changed.
+/// @post After an error, the processor and the memory have not changed, except
+/// RIP after [`Exception::Breakpoint`].
 pub fn execute(cpu: &mut Cpu, space: &mut AddressSpace, inst: &Inst) -> Result<Step, StepError> {
     perform(cpu, space, inst, None).map(|effect| effect.step)
 }
@@ -231,7 +233,7 @@ pub(crate) fn perform(
 
 /// @brief An instruction and what it works on.
 struct Executor<'a> {
-    /// @brief The processor. RIP is not changed here.
+    /// @brief The processor. Only `int3` changes RIP here.
     cpu: &'a mut Cpu,
     /// @brief The memory.
     space: &'a mut AddressSpace,
@@ -264,12 +266,17 @@ impl Executor<'_> {
                 Ok(Flow::Next)
             }
             Mnemonic::Cmp => self.compare(alu::sub),
+            Mnemonic::Cmps => self.repeated(Self::cmps),
             Mnemonic::Dec => self.modify(alu::dec),
             Mnemonic::Div => self.div(),
             Mnemonic::Endbr64 | Mnemonic::Nop => Ok(Flow::Next),
             Mnemonic::Hlt => Err(Exception::GeneralProtection(Protection::Privileged).into()),
             Mnemonic::Imul => self.imul(),
             Mnemonic::Inc => self.modify(alu::inc),
+            Mnemonic::Int3 => {
+                self.cpu.set_rip(self.next);
+                Err(Exception::Breakpoint.into())
+            }
             Mnemonic::Jmp => match self.inst.operands() {
                 [to] => self.target(to).map(Flow::Jump),
                 _ => Err(self.unsupported()),
@@ -283,6 +290,7 @@ impl Executor<'_> {
             },
             Mnemonic::Leave => self.leave(),
             Mnemonic::Lods => self.repeated(Self::lods),
+            Mnemonic::Loop => self.count_down(),
             Mnemonic::Mov | Mnemonic::Movzx => self.copy(|value, _| value),
             Mnemonic::Movs => self.repeated(Self::movs),
             Mnemonic::Movsx => {
@@ -314,6 +322,7 @@ impl Executor<'_> {
                 Ok(Flow::Kernel)
             }
             Mnemonic::Test => self.compare(alu::and),
+            Mnemonic::Ud2 => Err(Exception::InvalidOpcode.into()),
             Mnemonic::Xchg => self.xchg(),
             Mnemonic::Xor => self.combine(alu::xor),
             Mnemonic::Cmovcc(condition) => self.cmov(self.cpu.flags().holds(condition)),
@@ -921,6 +930,25 @@ impl Executor<'_> {
         self.check_target(self.read(to)?)
     }
 
+    /// @brief `loop`. As in the other branches, the address is checked only if
+    /// execution goes there.
+    ///
+    /// @return Where execution goes.
+    ///
+    /// @retval `Err(StepError)` It was not executed.
+    fn count_down(&mut self) -> Result<Flow, StepError> {
+        let [to @ Operand::Target(_)] = self.inst.operands() else {
+            return Err(self.unsupported());
+        };
+        let left = self.cpu.gpr(Gpr::Rcx).wrapping_sub(1);
+        let flow = match left {
+            0 => Flow::Next,
+            _ => Flow::Jump(self.target(to)?),
+        };
+        self.cpu.set_gpr(Gpr::Rcx, left);
+        Ok(flow)
+    }
+
     /// @brief `call`. An exception of the stack comes before one of the
     /// destination.
     ///
@@ -995,7 +1023,7 @@ impl Executor<'_> {
         };
         element(self)?;
         self.cpu.write(counter, left);
-        let compares = self.inst.mnemonic() == Mnemonic::Scas;
+        let compares = matches!(self.inst.mnemonic(), Mnemonic::Cmps | Mnemonic::Scas);
         let equal = self.cpu.flags().contains(Flags::ZF);
         if left == 0 || (compares && equal != (repeat == Repeat::Rep)) {
             Ok(Flow::Next)
@@ -1033,6 +1061,27 @@ impl Executor<'_> {
         self.write(to, value)?;
         self.advance(target);
         self.advance(source);
+        Ok(())
+    }
+
+    /// @brief One element of `cmps`.
+    ///
+    /// The second operand is read first. If neither can be read, that decides
+    /// which address the exception is about.
+    ///
+    /// @return Nothing.
+    ///
+    /// @retval `Err(StepError)` It was not compared.
+    fn cmps(&mut self) -> Result<(), StepError> {
+        let [from @ Operand::Mem(source), to @ Operand::Mem(target)] = self.inst.operands() else {
+            return Err(self.unsupported());
+        };
+        let b = self.read(to)?;
+        let a = self.read(from)?;
+        let (_, flags) = alu::sub(a, b, self.inst.width(), self.cpu.flags());
+        self.cpu.set_flags(flags);
+        self.advance(source);
+        self.advance(target);
         Ok(())
     }
 

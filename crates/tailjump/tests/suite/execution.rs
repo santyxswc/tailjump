@@ -67,6 +67,7 @@ fn a_program_that_crashes_is_a_result() {
         // push es, which 64-bit code does not have
         (b"\x06", "SIGILL", "invalid_opcode", 0),
         (b"\xf4", "SIGSEGV", "general_protection", 0),
+        (b"\x0f\x0b", "SIGILL", "invalid_opcode", 0),
         // xor eax, eax; mov [rax], eax
         (b"\x31\xc0\x89\x00", "SIGSEGV", "page_fault", 1),
         // mov rsp, 1 << 63; push rax
@@ -109,20 +110,21 @@ fn an_instruction_that_is_not_supported_is_described() {
         "instructions": 1,
         "output": [],
         "unknown_system_calls": { "total": 0, "first": [] },
+        "missing_files": { "total": 0, "first": [] },
     });
     assert_eq!(report(&run), expected);
 }
 
 #[test]
 fn an_unknown_system_call_returns_or_ends_the_run() {
-    // mov eax, 319; syscall; mov edi, eax; mov eax, 60; syscall
-    let code = b"\xb8\x3f\x01\0\0\x0f\x05\x89\xc7\xb8\x3c\0\0\0\x0f\x05";
+    // mov eax, 39; syscall; mov edi, eax; mov eax, 60; syscall
+    let code = b"\xb8\x27\0\0\0\x0f\x05\x89\xc7\xb8\x3c\0\0\0\x0f\x05";
     let run = result(code, &RunOptions::default());
     // -38 in 8 bits.
     assert_eq!(run.outcome, Outcome::Exited { code: 218 });
     assert_eq!(run.unknown_system_calls.total, 1);
     let call = run.unknown_system_calls.first[0].clone();
-    assert_eq!((call.number, call.name), (319, Some("memfd_create")));
+    assert_eq!((call.number, call.name), (39, Some("getpid")));
     assert_eq!(call.address, Hex(CODE + 5));
 
     let strict = RunOptions {
@@ -134,7 +136,7 @@ fn an_unknown_system_call_returns_or_ends_the_run() {
     assert_eq!(run.instructions, Some(2));
     let report = report(&run);
     assert_eq!(report["outcome"]["kind"], "unsupported_system_call");
-    assert_eq!(report["outcome"]["name"], "memfd_create");
+    assert_eq!(report["outcome"]["name"], "getpid");
 }
 
 #[test]
@@ -250,4 +252,144 @@ fn what_cannot_start_is_an_error() {
     assert_eq!(error, NoRun::Stack(StackError::TooLong));
     assert_eq!(error.kind(), "arguments");
     assert_ne!(error.to_string(), "");
+}
+
+/// @brief `exit(0)`: mov eax, 60; xor edi, edi; syscall.
+const EXIT: &[u8] = b"\xb8\x3c\0\0\0\x31\xff\x0f\x05";
+
+/// @brief Makes a program that writes its stack, from RSP to the end.
+///
+/// @return The code.
+fn stack_printer() -> Vec<u8> {
+    // mov rdx, 0x7ffffffff000; sub rdx, rsp; mov rsi, rsp; mov edi, 1;
+    // mov eax, 1; syscall
+    let code = b"\x48\xba\0\xf0\xff\xff\xff\x7f\0\0\x48\x29\xe2\x48\x89\xe6\
+        \xbf\x01\0\0\0\xb8\x01\0\0\0\x0f\x05";
+    [&code[..], EXIT].concat()
+}
+
+/// @brief Checks that a program finds some strings at the end of its stack.
+///
+/// @param options What it receives.
+///
+/// @param strings The name, the arguments, the environment and the path.
+fn finds(options: &RunOptions, strings: &[&str]) {
+    let run = result(&stack_printer(), options);
+    assert_eq!(run.outcome, Outcome::Exited { code: 0 });
+    let written = run.output[0].data.as_bytes();
+    let mut end = strings.join("\0").into_bytes();
+    end.extend([0; 9]);
+    assert!(written.ends_with(&end), "{:?}", run.output[0].data);
+    let count = 1 + options.arguments.len() as u64;
+    assert_eq!(written[..8], count.to_le_bytes());
+}
+
+#[test]
+fn a_program_sees_nothing_of_this_machine_unless_it_is_given() {
+    let environment = [
+        "SHELL=/bin/sh",
+        "PWD=/home/user",
+        "LOGNAME=user",
+        "HOME=/home/user",
+        "LANG=C.UTF-8",
+        "USER=user",
+        "PATH=/usr/local/bin:/usr/bin:/bin",
+    ];
+    let own = "/home/user/program";
+    finds(
+        &RunOptions::default(),
+        &[&[own], &environment[..], &[own]].concat(),
+    );
+    let options = RunOptions {
+        program_path: b"/tmp/x".to_vec(),
+        program_name: Some(b"[kworker]".to_vec()),
+        arguments: vec![b"one".to_vec(), b"".to_vec()],
+        environment: vec![b"A=b".to_vec()],
+        ..RunOptions::default()
+    };
+    finds(&options, &["[kworker]", "one", "", "A=b", "/tmp/x"]);
+}
+
+/// @brief Makes a program that opens a path, reads up to 16 bytes of it to its
+/// stack and writes them.
+///
+/// @param path The path.
+///
+/// @return The code.
+fn reader(path: &[u8]) -> Vec<u8> {
+    let code = [
+        // lea rdi, [rip + 57], after the code; xor esi, esi; mov eax, 2; syscall
+        &b"\x48\x8d\x3d\x39\0\0\0\x31\xf6\xb8\x02\0\0\0\x0f\x05"[..],
+        // mov edi, eax; mov rsi, rsp; mov edx, 16; xor eax, eax; syscall
+        b"\x89\xc7\x48\x89\xe6\xba\x10\0\0\0\x31\xc0\x0f\x05",
+        // xor edx, edx; test eax, eax; cmovns edx, eax; mov edi, 1; mov eax, 1;
+        // syscall
+        b"\x31\xd2\x85\xc0\x0f\x49\xd0\xbf\x01\0\0\0\xb8\x01\0\0\0\x0f\x05",
+        EXIT,
+    ]
+    .concat();
+    let gap = 64 - code.len();
+    [&code[..], &vec![0x90; gap], path, b"\0"].concat()
+}
+
+#[test]
+fn a_program_opens_only_what_it_was_given() {
+    let options = RunOptions {
+        files: vec![(b"/etc/passwd".to_vec(), b"nobody here\n".to_vec())],
+        ..RunOptions::default()
+    };
+    let run = result(&reader(b"/etc/passwd"), &options);
+    assert_eq!(run.output[0].data.as_bytes(), b"nobody here\n");
+    assert_eq!(run.missing_files.total, 0);
+
+    let run = result(&reader(b"/proc/self/exe"), &RunOptions::default());
+    assert_eq!(&run.output[0].data.as_bytes()[..4], b"\x7fELF");
+
+    // The host has the file, and the program does not get it.
+    let path = b"../../../../../../../../etc/passwd\x1b";
+    for path in [&path[..], &path[..path.len() - 1]] {
+        let run = result(&reader(path), &RunOptions::default());
+        assert_eq!(run.outcome, Outcome::Exited { code: 0 });
+        assert_eq!(run.output, []);
+        assert_eq!(run.missing_files.first[0].as_bytes(), path);
+        assert_eq!(report(&run)["missing_files"]["total"], 1);
+    }
+
+    let wrong = RunOptions {
+        files: vec![(b"".to_vec(), Vec::new())],
+        ..RunOptions::default()
+    };
+    let error = tailjump::run(&program(EXIT, 0x1000), &wrong).expect_err("no path");
+    assert_eq!(error.kind(), "arguments");
+    assert_ne!(error.to_string(), "");
+    let large = RunOptions {
+        files: vec![(b"/a".to_vec(), vec![1; 1 << 20])],
+        max_memory: 1 << 20,
+        ..RunOptions::default()
+    };
+    // The files do not count for the limit of the program.
+    let run = result(EXIT, &large);
+    assert_eq!(run.outcome, Outcome::Exited { code: 0 });
+}
+
+#[test]
+fn a_breakpoint_kills_the_program_after_it() {
+    let run = result(b"\x90\xcc\x90", &RunOptions::default());
+    let outcome = &report(&run)["outcome"];
+    assert_eq!(outcome["signal"], "SIGTRAP");
+    assert_eq!(outcome["exception"], "breakpoint");
+    assert_eq!(outcome["address"], format!("{:#x}", CODE + 2));
+}
+
+#[test]
+fn a_program_that_maps_without_end_reaches_a_limit() {
+    // mov r10d, 0x4022; mov r8, -1; mov edx, 3; mov esi, 4096; again: xor edi,
+    // edi; mov eax, 9; syscall; xor edx, 2; jmp again. Two mappings in a row
+    // have other permissions, so they are not one.
+    let code = b"\x41\xba\x22\x40\0\0\x49\xc7\xc0\xff\xff\xff\xff\xba\x03\0\0\0\
+        \xbe\0\x10\0\0\x31\xff\xb8\x09\0\0\0\x0f\x05\x83\xf2\x02\xeb\xf2";
+    let run = result(code, &RunOptions::default());
+    let limit = RunLimit::Mappings;
+    assert_eq!(run.outcome, Outcome::Limit { limit });
+    assert_eq!(report(&run)["outcome"]["limit"], "mappings");
 }

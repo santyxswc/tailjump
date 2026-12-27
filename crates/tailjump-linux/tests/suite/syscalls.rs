@@ -21,7 +21,8 @@ use tailjump_linux::process::{Call, Process, Stream, UnknownCalls};
 use tailjump_linux::signal::Signal;
 use tailjump_linux::syscalls::{End, TABLE, dispatch, name};
 
-use crate::calls::{MEMORY, OUTPUT_LIMIT, check, memory};
+use crate::calls::{FIRST_PATH, MEMORY, NUMBERS, OUTPUT_LIMIT, PATH_ROOM, PATHS, Session, memory};
+use crate::linux::Linux;
 use crate::random::Random;
 
 /// @brief Writes and gives what the program finds in RAX.
@@ -65,7 +66,26 @@ fn the_table_has_a_name_for_each_number_and_no_number_twice() {
         .iter()
         .map(|call| (call.number, call.name()))
         .collect();
-    assert_eq!(names, [(1, "write"), (60, "exit"), (231, "exit_group")]);
+    let expected = [
+        (0, "read"),
+        (1, "write"),
+        (2, "open"),
+        (3, "close"),
+        (8, "lseek"),
+        (9, "mmap"),
+        (10, "mprotect"),
+        (11, "munmap"),
+        (12, "brk"),
+        (17, "pread64"),
+        (26, "msync"),
+        (60, "exit"),
+        (77, "ftruncate"),
+        (89, "readlink"),
+        (231, "exit_group"),
+        (257, "openat"),
+        (319, "memfd_create"),
+    ];
+    assert_eq!(names, expected);
 }
 
 #[test]
@@ -163,13 +183,12 @@ fn what_does_not_fit_in_the_limit_ends_the_run() {
 
 #[test]
 fn unknown_calls_are_kept_up_to_a_limit() {
-    let (mut space, mut process) = (memory(), Process::new(OUTPUT_LIMIT));
+    let mut linux = Linux::new();
     let many = UnknownCalls::KEPT as u64 + 10;
     for number in 0..many {
-        let arguments = [number, 2, 3, 4, 5, 6];
-        let _ = check(&mut space, &mut process, false, 5000 + number, arguments);
+        assert_eq!(linux.call(5000 + number, &[number, 2, 3, 4, 5, 6]), -38);
     }
-    let calls = process.unknown_calls();
+    let calls = linux.process.unknown_calls();
     assert_eq!(calls.total(), many);
     assert_eq!(calls.first().len(), UnknownCalls::KEPT);
     let second = Call {
@@ -182,46 +201,92 @@ fn unknown_calls_are_kept_up_to_a_limit() {
 
 #[test]
 fn a_strict_process_ends_at_an_unknown_call() {
-    let mut process = Process::new(OUTPUT_LIMIT).with_strict_calls(true);
+    let mut linux = Linux::new();
+    linux.process = Process::new(OUTPUT_LIMIT).with_strict_calls(true);
     // The kernel does not look at the upper half of RAX.
-    let number = 0xffff_ffff_0000_0009;
-    let flow = check(&mut memory(), &mut process, true, number, [0; 6]);
-    assert!(matches!(flow, ControlFlow::Break(End::Unknown(call)) if call.number == 9));
-    assert_eq!(process.unknown_calls().total(), 1);
+    let end = linux.try_call(0xffff_ffff_0000_0027, &[]);
+    assert!(matches!(end, Err(End::Unknown(call)) if call.number == 39));
+    assert_eq!(linux.process.unknown_calls().total(), 1);
 }
 
 #[test]
 fn any_call_with_any_argument_keeps_the_rules() {
     let mut random = Random::new(0x2026_1227_0000_0001);
-    let numbers = [1, 1, 1, 1, 1, 1, 60, 231, 9, 1 << 32 | 1, u64::MAX];
-    let mut ends = 0;
-    for round in 0..300 {
-        let strict = round % 3 == 0;
-        let mut space = memory();
-        let mut process = Process::new(OUTPUT_LIMIT).with_strict_calls(strict);
-        for _ in 0..20 {
-            let number = random.pick(&numbers);
-            let mut arguments = [(); 6].map(|()| random.next());
-            if random.below(8) != 0 {
-                arguments[0] = random.below(4) as u64;
-                arguments[1] = MEMORY + random.below(6 * 4096) as u64;
-                arguments[2] = random.below(3 * 4096) as u64;
+    let sizes = [0, 1, 4096, 5000, 3 * 4096, 1 << 21, 1 << 40, u64::MAX];
+    let (mut ends, mut successes) = (0, [0; NUMBERS.len()]);
+    for round in 0..1500 {
+        let mut session = Session::new(round % 3 == 0);
+        for _ in 0..30 {
+            let index = random.below(NUMBERS.len());
+            let number = NUMBERS[index];
+            if matches!(number, 60 | 231 | 5000) && random.below(8) != 0 {
+                continue;
             }
-            if check(&mut space, &mut process, strict, number, arguments).is_break() {
+            let mut arguments = [(); 6].map(|()| match random.below(8) {
+                0 => random.next(),
+                1 => random.pick(&sizes),
+                2 => MEMORY + random.below(6 * 4096) as u64,
+                3 => MEMORY + 4096 * random.below(16) as u64,
+                4 => FIRST_PATH + PATH_ROOM * random.below(PATHS.len()) as u64,
+                _ => random.below(64) as u64,
+            });
+            match number {
+                0 | 1 | 3 | 8 | 17 | 77 if random.below(4) != 0 => {
+                    arguments[0] = random.below(6) as u64;
+                    arguments[1] = arguments[1].max(random.below(9000) as u64);
+                }
+                9 if random.below(4) != 0 => {
+                    arguments[1] = random.pick(&sizes);
+                    arguments[2] = random.below(8) as u64;
+                    arguments[3] = random.pick(&[0x22, 0x32, 0x21, 1, 2, 0x11, 0x12, 0x62]);
+                    arguments[4] = random.below(6) as u64;
+                    arguments[5] = 4096 * random.below(3) as u64;
+                }
+                2 | 89 | 319 if random.below(4) != 0 => {
+                    arguments[0] = FIRST_PATH + PATH_ROOM * random.below(PATHS.len()) as u64;
+                    arguments[1] = MEMORY + 4096;
+                }
+                _ => {}
+            }
+            let pages = session.mapped_pages();
+            if session.check(number, arguments).is_break() {
                 ends += 1;
                 break;
             }
+            successes[index] += u32::from(session.mapped_pages() != pages);
         }
     }
     assert!(ends > 100, "{ends}");
+    // mmap, munmap and brk are not only refused.
+    for number in [9, 11, 12] {
+        let index = NUMBERS.iter().position(|known| *known == number);
+        let count = successes[index.expect("it is there")];
+        assert!(count > 100, "{number}: {count}");
+    }
 }
 
 #[test]
 fn errors_have_the_numbers_and_names_of_linux() {
     for (error, code, name) in [
+        (Errno::Eperm, 1, "EPERM"),
+        (Errno::Enoent, 2, "ENOENT"),
         (Errno::Ebadf, 9, "EBADF"),
+        (Errno::Enomem, 12, "ENOMEM"),
+        (Errno::Eacces, 13, "EACCES"),
         (Errno::Efault, 14, "EFAULT"),
+        (Errno::Eexist, 17, "EEXIST"),
+        (Errno::Enodev, 19, "ENODEV"),
+        (Errno::Enotdir, 20, "ENOTDIR"),
+        (Errno::Einval, 22, "EINVAL"),
+        (Errno::Emfile, 24, "EMFILE"),
+        (Errno::Etxtbsy, 26, "ETXTBSY"),
+        (Errno::Efbig, 27, "EFBIG"),
+        (Errno::Espipe, 29, "ESPIPE"),
+        (Errno::Enametoolong, 36, "ENAMETOOLONG"),
         (Errno::Enosys, 38, "ENOSYS"),
+        (Errno::Eloop, 40, "ELOOP"),
+        (Errno::Eoverflow, 75, "EOVERFLOW"),
+        (Errno::Eopnotsupp, 95, "EOPNOTSUPP"),
     ] {
         assert_eq!((error.code(), &*error.to_string()), (code, name));
         assert_eq!(error.register().cast_signed(), -i64::from(code));
@@ -234,6 +299,7 @@ fn exceptions_become_the_signals_of_linux() {
     for (exception, number, name) in [
         (Exception::DivideError, 8, "SIGFPE"),
         (Exception::InvalidOpcode, 4, "SIGILL"),
+        (Exception::Breakpoint, 5, "SIGTRAP"),
         (Exception::StackFault { address: 1 }, 7, "SIGBUS"),
         (
             Exception::GeneralProtection(Protection::Privileged),

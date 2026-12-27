@@ -20,6 +20,8 @@ use tailjump_core::mem::FaultKind;
 pub enum Signal {
     /// @brief `SIGILL`.
     Sigill,
+    /// @brief `SIGTRAP`.
+    Sigtrap,
     /// @brief `SIGBUS`.
     Sigbus,
     /// @brief `SIGFPE`.
@@ -36,6 +38,7 @@ impl Signal {
     pub const fn number(self) -> u8 {
         match self {
             Self::Sigill => 4,
+            Self::Sigtrap => 5,
             Self::Sigbus => 7,
             Self::Sigfpe => 8,
             Self::Sigsegv => 11,
@@ -52,6 +55,7 @@ impl Signal {
     pub const fn of(exception: &Exception) -> Self {
         match exception {
             Exception::DivideError => Self::Sigfpe,
+            Exception::Breakpoint => Self::Sigtrap,
             Exception::InvalidOpcode => Self::Sigill,
             Exception::StackFault { .. } => Self::Sigbus,
             Exception::PageFault(fault) => match fault.kind {
@@ -74,6 +78,7 @@ impl fmt::Display for Signal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Sigill => "SIGILL",
+            Self::Sigtrap => "SIGTRAP",
             Self::Sigbus => "SIGBUS",
             Self::Sigfpe => "SIGFPE",
             Self::Sigsegv => "SIGSEGV",

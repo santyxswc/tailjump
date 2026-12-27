@@ -132,14 +132,17 @@ pub fn undefined(inst: &Inst, cpu: &Cpu, space: &AddressSpace) -> Undefined {
         | Mnemonic::Cdqe
         | Mnemonic::Cld
         | Mnemonic::Cmp
+        | Mnemonic::Cmps
         | Mnemonic::Dec
         | Mnemonic::Endbr64
         | Mnemonic::Hlt
         | Mnemonic::Inc
+        | Mnemonic::Int3
         | Mnemonic::Jmp
         | Mnemonic::Lea
         | Mnemonic::Leave
         | Mnemonic::Lods
+        | Mnemonic::Loop
         | Mnemonic::Mov
         | Mnemonic::Movs
         | Mnemonic::Movsx
@@ -156,6 +159,7 @@ pub fn undefined(inst: &Inst, cpu: &Cpu, space: &AddressSpace) -> Undefined {
         | Mnemonic::Stos
         | Mnemonic::Sub
         | Mnemonic::Syscall
+        | Mnemonic::Ud2
         | Mnemonic::Xchg
         | Mnemonic::Cmovcc(_)
         | Mnemonic::Jcc(_)

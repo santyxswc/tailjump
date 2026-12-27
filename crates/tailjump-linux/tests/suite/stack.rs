@@ -42,15 +42,42 @@ fn start(
     path: &[u8],
     arguments: &[&[u8]],
 ) -> Result<(AddressSpace, Image, u64), StackError> {
+    start_with(file, limits, path, arguments, &[])
+}
+
+/// @brief Loads a file with its stack and an environment.
+///
+/// @param file The file.
+///
+/// @param limits What the memory grants.
+///
+/// @param path The path of the program.
+///
+/// @param arguments The arguments.
+///
+/// @param environment The environment.
+///
+/// @return The memory, the image and the value of RSP.
+///
+/// @retval `Err(StackError)` The stack was not made.
+fn start_with(
+    file: &[u8],
+    limits: Limits,
+    path: &[u8],
+    arguments: &[&[u8]],
+    environment: &[&[u8]],
+) -> Result<(AddressSpace, Image, u64), StackError> {
     let layout = Layout::default();
     let elf = parse(file).expect("the file should be accepted");
     let mut space = AddressSpace::new(layout.bounds().expect("usable addresses"), limits);
     map_stack(&mut space, &layout)?;
     let image = load(file, &elf, &mut space, &layout).expect("the file should load");
-    let arguments: Vec<_> = arguments.iter().map(|argument| argument.to_vec()).collect();
+    let owned = |strings: &[&[u8]]| strings.iter().map(|it| it.to_vec()).collect::<Vec<_>>();
+    let (arguments, environment) = (owned(arguments), owned(environment));
     let launch = Launch {
         path,
         arguments: &arguments,
+        environment: &environment,
         random: RANDOM,
     };
     let pointer = fill_stack(&mut space, &layout, &elf, &image, &launch)?;
@@ -94,8 +121,9 @@ fn simple() -> Vec<u8> {
 #[test]
 fn a_program_finds_its_arguments_and_its_auxiliary_vector() {
     let arguments: [&[u8]; 3] = [b"name", b"", b"../x\x1b\xff"];
+    let environment: [&[u8]; 2] = [b"A=b", b"no equals sign"];
     let (space, image, pointer) =
-        start(&simple(), LIMITS, b"./path", &arguments).expect("it starts");
+        start_with(&simple(), LIMITS, b"./path", &arguments, &environment).expect("it starts");
     assert_eq!(pointer % 16, 0);
     assert_eq!(word(&space, pointer), 3);
     let mut at = pointer + 8;
@@ -103,24 +131,61 @@ fn a_program_finds_its_arguments_and_its_auxiliary_vector() {
         assert_eq!(string(&space, word(&space, at)), argument);
         at += 8;
     }
-    // The ends of the arguments and of the environment.
-    assert_eq!((word(&space, at), word(&space, at + 8)), (0, 0));
-    at += 16;
+    assert_eq!(word(&space, at), 0);
+    at += 8;
+    for variable in environment {
+        assert_eq!(string(&space, word(&space, at)), variable);
+        at += 8;
+    }
+    assert_eq!(word(&space, at), 0);
+    at += 8;
     let mut entries = Vec::new();
     while word(&space, at) != 0 {
         entries.push((word(&space, at), word(&space, at + 8)));
         at += 16;
     }
     assert_eq!(word(&space, at + 8), 0);
-    let [.., (25, random), (31, path)] = entries[..] else {
-        panic!("{entries:x?}");
+    let value = |kind| {
+        let entry = entries.iter().find(|(other, _)| *other == kind);
+        entry.expect("it is there").1
     };
+    let [random, path, platform] = [value(25), value(31), value(15)];
+    // The types are those of `linux/auxvec.h`, in the order of the kernel.
+    let expected = [
+        (33, 0),
+        (51, 2048),
+        (16, 1 << 15),
+        (6, 4096),
+        (17, 100),
+        (3, BASE + 64),
+        (4, 56),
+        (5, 1),
+        (7, 0),
+        (8, 0),
+        (9, image.entry),
+        (11, 1000),
+        (12, 1000),
+        (13, 1000),
+        (14, 1000),
+        (23, 0),
+        (25, random),
+        (26, 0),
+        (31, path),
+        (15, platform),
+        (27, 28),
+        (28, 32),
+    ];
+    assert_eq!(entries, expected);
     assert_eq!(bytes(&space, random, 16), RANDOM);
-    assert_eq!(random % 16, 0);
     assert_eq!(string(&space, path), b"./path");
-    // AT_PAGESZ, AT_PHDR, AT_PHENT, AT_PHNUM and AT_ENTRY.
-    let expected = [(6, 4096), (3, BASE + 64), (4, 56), (5, 1), (9, image.entry)];
-    assert_eq!(entries[..5], expected);
+    assert_eq!(string(&space, platform), b"x86_64");
+    // From the end down: the path, the environment and the arguments, and the
+    // name of the platform after them.
+    assert_eq!(path, TOP - 8 - 7);
+    let first = word(&space, pointer + 8);
+    assert_eq!(first, path - 15 - 4 - 7 - 1 - 5);
+    assert_eq!(platform, (first & !15) - 7);
+    assert_eq!(random, platform - 16);
     // The last eight bytes are zero.
     assert_eq!(word(&space, TOP - 8), 0);
 }
@@ -142,14 +207,26 @@ fn headers_outside_the_segments_are_not_announced() {
     for segment in [elsewhere, before] {
         let (space, _, pointer) = start(&fixed(&[segment]), LIMITS, b"", &[]).expect("it starts");
         assert_eq!(word(&space, pointer), 0);
-        // After the two ends: AT_PAGESZ and then AT_ENTRY.
-        assert_eq!(word(&space, pointer + 24), 6);
-        assert_eq!(word(&space, pointer + 40), 9);
+        // AT_PHDR, after the two ends and five entries. The kernel gives a zero.
+        assert_eq!(word(&space, pointer + 24 + 5 * 16), 3);
+        assert_eq!(word(&space, pointer + 24 + 5 * 16 + 8), 0);
     }
 }
 
 #[test]
-fn the_stack_is_aligned_with_any_number_of_arguments() {
+fn the_stack_is_aligned_with_any_number_and_size_of_arguments() {
+    for size in 0..16 {
+        let argument = vec![b'a'; size];
+        let (space, _, pointer) = start(&simple(), LIMITS, b"a", &[&argument]).expect("it starts");
+        assert_eq!(pointer % 16, 0, "{size}");
+        // AT_RANDOM is the entry 16, after one argument and the two ends.
+        let random = word(&space, pointer + 32 + 16 * 16 + 8);
+        assert_eq!(
+            (bytes(&space, random, 16), random % 16),
+            (RANDOM.to_vec(), 9)
+        );
+        assert_eq!(string(&space, random + 16), b"x86_64");
+    }
     for count in 0..5 {
         let arguments = vec![&b"abc"[..]; count];
         let (space, _, pointer) = start(&simple(), LIMITS, b"a", &arguments).expect("it starts");
@@ -228,6 +305,10 @@ fn arguments_that_execve_refuses_are_errors() {
         let error = start(&simple(), LIMITS, path, &arguments).expect_err("it is refused");
         assert_eq!(error, expected);
         assert_ne!(error.to_string(), "");
+    }
+    for (variable, expected) in [(&b"A\0"[..], StackError::Nul), (&long, StackError::TooLong)] {
+        let error = start_with(&simple(), LIMITS, b"a", &[], &[variable]);
+        assert_eq!(error.err(), Some(expected));
     }
     let largest = start(&simple(), LIMITS, b"a", &[&long[1..]]);
     assert!(largest.is_ok());

@@ -9,7 +9,7 @@
 
 //! @brief Objects: content, size, life and limits.
 
-use tailjump_core::mem::{Limit, Limits, ObjectError, Overlap, PageId};
+use tailjump_core::mem::{Limit, Limits, ObjectError, Overlap, PageId, PageSpan};
 
 use crate::support::{
     BASE, LIMITS, PAGE, R, RW, beyond, pages, peek, private, refused, shared, space, space_with,
@@ -48,6 +48,40 @@ fn a_write_past_the_end_grows_the_object_with_zeros() {
     space.write_object(object, 5, &[4]).expect("it fits");
     space.write_object(object, 1 << 40, &[]).expect("no bytes");
     assert_eq!(space.object_size(object), Ok(9002));
+}
+
+#[test]
+fn a_write_to_an_object_tells_the_pages_that_its_mappings_have() {
+    let mut space = space();
+    let object = space.create_object(&[1; 10]).expect("there is room");
+    space
+        .map(pages(BASE, 2), RW, shared(object, 0), Overlap::Refuse)
+        .expect("the range is free");
+    let mut spans: Vec<PageSpan> = Vec::new();
+    space
+        .write_object_with(object, 4090, &[2; 10], |span| spans.push(span))
+        .expect("it fits");
+    let [first, second] = spans[..] else {
+        panic!("{spans:?}");
+    };
+    assert_eq!((first.offset, first.length), (4090, 6));
+    assert_eq!((second.offset, second.length), (0, 4));
+    assert_eq!((first.copied_from, second.copied_from), (None, None));
+    assert_eq!(space.page_at(BASE), Ok(first.version));
+    assert_eq!(space.page_at(BASE + PAGE), Ok(second.version));
+    // The same page as a write through the mapping.
+    let mut again: Vec<PageSpan> = Vec::new();
+    space
+        .write_with(BASE + 4090, &[3; 10], |span| again.push(span))
+        .expect("it is writable");
+    assert_eq!(again[0].version.page, first.version.page);
+    assert_eq!(again[1].version.page, second.version.page);
+
+    // Nothing is told if nothing is done.
+    let nothing = |_| panic!("there is no write");
+    assert_eq!(space.write_object_with(object, 0, &[], nothing), Ok(()));
+    let result = space.write_object_with(object, u64::MAX, &[1], nothing);
+    assert_eq!(result, Err(Limit::ObjectSize.into()));
 }
 
 #[test]

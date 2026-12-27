@@ -21,12 +21,7 @@ fn the_contract_holds() {
     let mut emulator = emulated::create().expect("the regions are mapped");
     println!("{}", emulator.model());
     match difftest::contract::check(emulator.as_mut()) {
-        // The two that raise an exception on purpose are not in the list of the
-        // engine yet.
-        Ok(passed) => assert_eq!(
-            passed.unsupported,
-            ["ud2", "int3 is reported after the instruction"]
-        ),
+        Ok(passed) => assert_eq!(passed.unsupported, [""; 0]),
         Err(wrong) => panic!("{}", wrong.join("\n")),
     }
 }

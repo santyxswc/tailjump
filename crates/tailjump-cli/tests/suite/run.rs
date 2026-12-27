@@ -64,9 +64,9 @@ fn the_code_of_the_program_is_only_in_the_report() {
 
 #[test]
 fn two_runs_give_the_same_bytes() {
-    // It writes 256 bytes of its stack, where AT_RANDOM and the names are:
-    // mov eax, 1; mov edi, 1; mov rsi, rsp; mov edx, 256; syscall; exit.
-    let code = b"\xb8\x01\0\0\0\xbf\x01\0\0\0\x48\x89\xe6\xba\0\x01\0\0\x0f\x05";
+    // It writes 768 bytes of its stack, where AT_RANDOM and the names are:
+    // mov eax, 1; mov edi, 1; mov rsi, rsp; mov edx, 768; syscall; exit.
+    let code = b"\xb8\x01\0\0\0\xbf\x01\0\0\0\x48\x89\xe6\xba\0\x02\0\0\x0f\x05";
     let path = write("run-twice", &program_with(&[code, EXIT].concat(), 0x200));
     let run = || command("run", &path, &["--format", "json", "--", "a", "b"]);
     let (first, second) = (run(), run());
@@ -210,11 +210,11 @@ fn what_the_emulator_lacks_has_its_own_code() {
     );
 
     // mov eax, 5000; syscall, and then the same with a name.
-    let code = [&b"\xb8\x88\x13\0\0\x0f\x05\xb8\x09\0\0\0\x0f\x05"[..], EXIT].concat();
+    let code = [&b"\xb8\x88\x13\0\0\x0f\x05\xb8\x27\0\0\0\x0f\x05"[..], EXIT].concat();
     let path = write("run-calls", &program_with(&code, 0x200));
     let text = stdout(command("run", &path, &[]), 0);
     assert!(text.contains("does not have: 2\n"), "{text}");
-    assert!(text.contains("  0x40010c  mmap (9) 0x0 "), "{text}");
+    assert!(text.contains("  0x40010c  getpid (39) 0x0 "), "{text}");
     let text = stdout(command("run", &path, &["--strict-syscalls"]), 6);
     assert!(
         text.contains("the system call without a name (5000) at 0x400105"),
@@ -275,4 +275,154 @@ fn the_support_command_lists_what_there_is() {
     let arguments = ["support", "--format", "json"];
     let output = tailjump().args(arguments).output().expect("it starts");
     assert_eq!(json(&stdout(output, 0))["schema"], "tailjump.support/1");
+}
+
+/// @brief Code that writes some bytes of the stack to the standard output and
+/// ends: mov eax, 1; mov edi, 1; lea rsi, [rsp + 16]; mov rsi, [rsi - 8 * SKIP];
+/// mov edx, SIZE; syscall; exit.
+///
+/// @param skip 1 for the name of the program, 0 for the first argument.
+///
+/// @param size How many bytes to write.
+///
+/// @return The code.
+fn argument_printer(skip: u8, size: u8) -> Vec<u8> {
+    let offset = 0_u8.wrapping_sub(8 * skip);
+    let call = b"\xb8\x01\0\0\0\xbf\x01\0\0\0\x48\x8d\x74\x24\x10\x48\x8b\x76";
+    [&call[..], &[offset, 0xba, size, 0, 0, 0, 0x0f, 0x05], EXIT].concat()
+}
+
+#[test]
+fn the_program_does_not_see_the_path_of_its_file() {
+    let path = write("run-path", &program_with(&argument_printer(1, 19), 0x200));
+    let text = stdout(command("run", &path, &[]), 0);
+    assert!(text.contains("  stdout  /home/user/program\\x00"), "{text}");
+    let options = [
+        "--program-path",
+        "/tmp/../x",
+        "--argv0",
+        "[another name here]",
+    ];
+    let text = stdout(command("run", &path, &options), 0);
+    assert!(text.contains("  stdout  [another name here]\n"), "{text}");
+    let options = ["--program-path", "/tmp/another/place/"];
+    let text = stdout(command("run", &path, &options), 0);
+    assert!(text.contains("  stdout  /tmp/another/place/\n"), "{text}");
+}
+
+#[test]
+fn the_environment_is_what_the_options_say() {
+    // It goes after the name, whose size is 4 with its NUL.
+    let path = write("run-env", &program_with(&argument_printer(1, 31), 0x200));
+    let run = |options: &[&str]| {
+        let options = [&["--argv0", "abc"], options].concat();
+        stdout(command("run", &path, &options), 0)
+    };
+    let text = run(&[]);
+    assert!(
+        text.contains(r"abc\x00SHELL=/bin/sh\x00PWD=/home/u"),
+        "{text}"
+    );
+    let text = run(&["--env", "SHELL=x", "--env", "SHE=y"]);
+    assert!(
+        text.contains(r"abc\x00SHELL=x\x00PWD=/home/user\x00"),
+        "{text}"
+    );
+    let text = run(&[
+        "--clear-env",
+        "--env",
+        "A=1",
+        "--env",
+        "B=2=3",
+        "--env",
+        "A=",
+    ]);
+    assert!(
+        text.contains(r"abc\x00A=\x00B=2=3\x00/home/user/prog"),
+        "{text}"
+    );
+    for wrong in ["A", "=b", ""] {
+        let output = command("run", &path, &["--env", wrong]);
+        assert_eq!(output.status.code(), Some(2), "{wrong}");
+    }
+}
+
+/// @brief The program asks for a file of this machine by its real path and by
+/// one that climbs. It gets neither, and the file is as it was.
+#[test]
+fn a_file_of_this_machine_does_not_exist_for_the_program() {
+    let canary = write("run-canary", b"the canary\n");
+    let path = canary.to_str().expect("the directory is UTF-8");
+    let climbing = format!("../../../../../../../..{path}");
+    // lea rdi, [rip + 57]; mov esi, FLAGS; mov eax, 2; syscall; mov edi, eax;
+    // neg edi; mov eax, 60; syscall
+    for (index, name) in [path, &climbing].into_iter().enumerate() {
+        // O_RDONLY, and O_RDWR with O_CREAT and O_TRUNC.
+        for flags in [[0, 0], [0x42, 2]] {
+            let mut code = b"\x48\x8d\x3d\x39\0\0\0\xbe".to_vec();
+            code.extend([flags[0], flags[1], 0, 0]);
+            code.extend(b"\xb8\x02\0\0\0\x0f\x05\x89\xc7\xf7\xdf\xb8\x3c\0\0\0\x0f\x05");
+            code.resize(64, 0);
+            code.extend(name.as_bytes());
+            code.push(0);
+            if code.len() > 0x100 {
+                // The path of the directory is too long for the file.
+                return;
+            }
+            let file = format!("run-open-{index}-{}", flags[0]);
+            let file = write(&file, &program_with(&code, 0x200));
+            let text = stdout(command("run", &file, &[]), 0);
+            // ENOENT
+            assert!(text.contains("exited with code 2\n"), "{text}");
+            let expected = format!("files that do not exist for the program: 1\n  {name}\n");
+            assert!(text.contains(&expected), "{text}");
+            let content = std::fs::read(&canary).expect("it is still there");
+            assert_eq!(content, b"the canary\n");
+        }
+    }
+}
+
+#[test]
+fn a_terabyte_of_memory_is_refused() {
+    // xor edi, edi; mov rsi, 1 << 40; mov edx, 3; mov r10d, 0x22; mov r8, -1;
+    // xor r9d, r9d; mov eax, 9; syscall; mov edi, eax; neg edi; mov eax, 60;
+    // syscall
+    let code = b"\x31\xff\x48\xbe\0\0\0\0\0\x01\0\0\xba\x03\0\0\0\x41\xba\x22\0\0\0\
+        \x49\xc7\xc0\xff\xff\xff\xff\x45\x31\xc9\xb8\x09\0\0\0\x0f\x05\
+        \x89\xc7\xf7\xdf\xb8\x3c\0\0\0\x0f\x05";
+    let path = write("run-terabyte", &program_with(code, 0x200));
+    let text = stdout(command("run", &path, &[]), 0);
+    // ENOMEM
+    assert!(text.contains("exited with code 12\n"), "{text}");
+}
+
+#[test]
+fn memory_in_too_many_pieces_ends_the_run() {
+    // mov r10d, 0x4022; mov r8, -1; mov edx, 3; mov esi, 4096; again: xor edi,
+    // edi; mov eax, 9; syscall; xor edx, 2; jmp again
+    let code = b"\x41\xba\x22\x40\0\0\x49\xc7\xc0\xff\xff\xff\xff\xba\x03\0\0\0\
+        \xbe\0\x10\0\0\x31\xff\xb8\x09\0\0\0\x0f\x05\x83\xf2\x02\xeb\xf2";
+    let path = write("run-pieces", &program_with(code, 0x200));
+    let text = stdout(command("run", &path, &[]), 5);
+    assert!(
+        text.contains("divided its memory in too many pieces"),
+        "{text}"
+    );
+}
+
+#[test]
+fn many_missing_files_are_counted_and_not_all_shown() {
+    // mov ebx, 300; again: lea rdi, [rip + 57]; xor esi, esi; mov eax, 2;
+    // syscall; dec ebx; jnz again; exit
+    let mut code = b"\xbb\x2c\x01\0\0\x48\x8d\x3d\x34\0\0\0\x31\xf6\xb8\x02\0\0\0\
+        \x0f\x05\xff\xcb\x75\xec"
+        .to_vec();
+    code.extend(EXIT);
+    code.resize(64, 0);
+    code.extend(b"/a\x1b[2J\0");
+    let path = write("run-missing", &program_with(&code, 0x200));
+    let text = stdout(command("run", &path, &[]), 0);
+    assert!(text.contains("for the program: 300\n"), "{text}");
+    assert_eq!(text.matches(r"  /a\x1b[2J").count(), 256);
+    assert!(text.ends_with("  and 44 more\n"), "{text}");
 }
