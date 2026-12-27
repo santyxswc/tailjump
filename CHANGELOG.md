@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-27
+
+tailjump now executes. It has the integer instructions that the UPX stubs use, checked against a real processor and against Unicorn, and it runs static programs without a C library. It does not unpack anything yet.
+
 ### Added
 
 - `tailjump run` executes a static program inside the emulator and reports how it ended, what it wrote and which system calls it lacked, as text or JSON (`tailjump.run/1`). It has limits of instructions, time, output and memory, and escapes everything the program writes. Programs without a C library run to their end; `docs/running.md` says what stops the others. The library has the same as `run`.
@@ -46,6 +50,7 @@ The first release. tailjump inspects x86-64 ELF files for Linux. It does not emu
 - `tailjump`, the library behind the command.
 - A static binary for Linux on x86-64 and on arm64. Each archive has a CycloneDX bill of materials and signed provenance, and the build is reproducible.
 
-[Unreleased]: https://github.com/santyxswc/tailjump/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/santyxswc/tailjump/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/santyxswc/tailjump/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/santyxswc/tailjump/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/santyxswc/tailjump/releases/tag/v0.1.0

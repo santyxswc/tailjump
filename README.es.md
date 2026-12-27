@@ -6,7 +6,7 @@ Un emulador de x86-64 en modo usuario y un desempaquetador genérico de ELF, esc
 
 El nombre es el término de ingeniería inversa para el último salto del stub de un packer: el que entrega el control al programa que escondía.
 
-> **Estado: inicial.** La versión 0.2 inspecciona archivos ELF, dice si parecen empaquetados y los desensambla. El código, camino de la 0.3, también corre programas estáticos pequeños en el emulador. Lo que existe es [`tailjump-elf`](crates/tailjump-elf), un parser que acepta lo que carga el kernel de Linux ([cómo sigue al cargador](docs/elf-loading.md)), y el comando [`tailjump`](crates/tailjump-cli): `info` describe un archivo ELF y `disasm` lista sus instrucciones, sin ejecutarlo, y `run` lo ejecuta dentro del emulador. Las decisiones de las que parte el proyecto están en [`docs/adr`](docs/adr/README.md) y las amenazas que tiene que resistir en [`docs/threat-model.md`](docs/threat-model.md). Todavía no se desempaqueta nada.
+> **Estado: inicial.** La versión 0.3 inspecciona archivos ELF, dice si parecen empaquetados, los desensambla y corre programas estáticos pequeños en el emulador. Lo que existe es [`tailjump-elf`](crates/tailjump-elf), un parser que acepta lo que carga el kernel de Linux ([cómo sigue al cargador](docs/elf-loading.md)), y el comando [`tailjump`](crates/tailjump-cli): `info` describe un archivo ELF y `disasm` lista sus instrucciones, sin ejecutarlo, y `run` lo ejecuta dentro del emulador. Las decisiones de las que parte el proyecto están en [`docs/adr`](docs/adr/README.md) y las amenazas que tiene que resistir en [`docs/threat-model.md`](docs/threat-model.md). Todavía no se desempaqueta nada.
 
 ## Pruébalo
 
@@ -65,8 +65,8 @@ Tiene límites de instrucciones, tiempo, memoria y salida, y escapa todo lo que 
 Cada [versión publicada](https://github.com/santyxswc/tailjump/releases) trae un binario estático para Linux en x86-64 y en arm64. No hay que instalarlo ni necesita bibliotecas. Con la [CLI de GitHub](https://cli.github.com) y la sesión iniciada:
 
 ```sh
-archive=tailjump-0.2.0-x86_64-unknown-linux-musl.tar.gz   # o aarch64
-gh release download v0.2.0 --repo santyxswc/tailjump --pattern "$archive" --pattern SHA256SUMS
+archive=tailjump-0.3.0-x86_64-unknown-linux-musl.tar.gz   # o aarch64
+gh release download v0.3.0 --repo santyxswc/tailjump --pattern "$archive" --pattern SHA256SUMS
 sha256sum --check --ignore-missing SHA256SUMS
 gh attestation verify "$archive" --repo santyxswc/tailjump \
   --signer-workflow santyxswc/tailjump/.github/workflows/build-release.yml
