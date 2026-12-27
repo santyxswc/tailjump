@@ -20,6 +20,8 @@
 use libfuzzer_sys::fuzz_target;
 use tailjump_decode_iced::IcedDecoder;
 
+#[path = "../../crates/tailjump-decode-iced/tests/suite/state.rs"]
+mod state;
 #[path = "../../crates/tailjump-decode-iced/tests/suite/stepping.rs"]
 mod stepping;
 
@@ -31,11 +33,11 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     let length = usize::from(*length).min(LONGEST).min(rest.len());
-    let (code, state) = rest.split_at(length);
-    let mut bytes = state.iter();
+    let (code, rest) = rest.split_at(length);
+    let mut bytes = rest.iter();
     // What the input does not say is zero.
     let mut next = || bytes.next().copied().unwrap_or_default();
-    let mut state = stepping::State::new(&mut next, code);
+    let mut state = state::State::new(&mut next, code);
     // Whether it is executed is not a property: the module checks both cases.
     let _ = stepping::check(&IcedDecoder, &mut state);
 });

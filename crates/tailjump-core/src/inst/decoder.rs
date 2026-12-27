@@ -42,6 +42,23 @@ pub trait Decoder {
     fn decode(&self, bytes: &[u8], ip: u64) -> Result<Inst, DecodeError>;
 }
 
+/// @brief A borrowed decoder is a decoder, so that whoever needs one can own it
+/// or share it.
+impl<D: Decoder + ?Sized> Decoder for &D {
+    /// @brief Asks the decoder behind the reference.
+    ///
+    /// @param bytes The code.
+    ///
+    /// @param ip Address of the first byte.
+    ///
+    /// @return The instruction.
+    ///
+    /// @retval `Err(DecodeError)` What the decoder answers.
+    fn decode(&self, bytes: &[u8], ip: u64) -> Result<Inst, DecodeError> {
+        (**self).decode(bytes, ip)
+    }
+}
+
 /// @brief Why there is no [`Inst`] for some bytes.
 ///
 /// The address and the bytes are not repeated here, because the caller has just

@@ -12,16 +12,21 @@
 //! `battery`, `cases` and `properties` know nothing of iced-x86: they are what
 //! every implementation of `Decoder` has to pass. The fuzz target uses the last
 //! two as well. `execution` runs encodings, which `tailjump-core` cannot do
-//! because it does not know any decoder, and `stepping` has what holds for each
-//! step, also for the fuzz target.
+//! because it does not know any decoder, and `machine` runs the programs of
+//! `programs`. `stepping` has what holds for each step and `running` for each
+//! run, from the states of `state`. The fuzz targets use these four as well.
 
 mod battery;
 mod cases;
 mod disassembly;
 mod encoded;
 mod execution;
+mod machine;
+mod programs;
 mod properties;
 mod random;
+mod running;
+mod state;
 mod stepping;
 
 use tailjump_decode_iced::IcedDecoder;

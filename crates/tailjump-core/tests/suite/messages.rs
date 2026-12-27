@@ -13,6 +13,7 @@ use std::collections::BTreeSet;
 use std::error::Error;
 
 use tailjump_core::exec::{Exception, Protection, StepError};
+use tailjump_core::machine::Exhausted;
 use tailjump_core::mem::{
     Access, BoundsError, Limit, MapError, ObjectError, ProtectError, RangeError, WriteError,
 };
@@ -63,6 +64,7 @@ fn messages_are_distinct() {
             length: 2,
             mnemonic: "cpuid".to_owned(),
         },
+        &Exhausted::Instructions,
     ]);
 }
 
@@ -75,6 +77,7 @@ fn a_wrapped_cause_keeps_its_message() {
         ProtectError::from(limit).to_string(),
         WriteError::from(limit).to_string(),
         StepError::Limit(limit).to_string(),
+        Exhausted::Memory(limit).to_string(),
     ] {
         assert_eq!(wrapped, limit.to_string());
     }

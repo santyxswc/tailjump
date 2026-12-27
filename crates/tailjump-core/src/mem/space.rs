@@ -112,6 +112,14 @@ impl AddressSpace {
         self.pool.used()
     }
 
+    /// @brief Gives the generation of the last change of content.
+    ///
+    /// @return While it is the same, and the mappings are too, every page is as
+    /// it was.
+    pub(crate) const fn generation(&self) -> u64 {
+        self.generation
+    }
+
     /// @brief Starts a change of content.
     ///
     /// @return The generation for the pages that change.

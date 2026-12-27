@@ -8,7 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- In `tailjump-core`, the state of the processor (`cpu`) and the effect of every instruction of the list on it and on the memory (`exec`). A call executes one instruction, or one iteration of a repeated one, and an instruction that fails changes nothing. Exceptions of the processor, instructions that the emulator does not have and exhausted limits are different errors. A function says which results the architecture leaves undefined. There is no run loop and no system call yet, so the command still executes nothing.
+- In `tailjump-core`, the state of the processor (`cpu`) and the effect of every instruction of the list on it and on the memory (`exec`). A call executes one instruction, or one iteration of a repeated one, and an instruction that fails changes nothing. Exceptions of the processor, instructions that the emulator does not have and exhausted limits are different errors. A function says which results the architecture leaves undefined.
+- In `tailjump-core`, the machine (`machine`): a processor and its memory, with a loop that runs until something needs attention and returns the reason. It has a budget in which every iteration of a `rep` counts, time slices, and hooks that observe instructions, writes and branches and can ask for a stop. Cloning it is a snapshot. It keeps decoded instructions, and code that changes itself is never executed from an old copy. There is no system call yet, so the command still executes nothing.
 - Seven instructions more: `bsf`, `bt`, `div`, `hlt`, `mul`, `shld` and `shrd`. `tailjump disasm` no longer marks them, and it marks nothing in the code of the UPX stubs that direct branches reach.
 
 ## [0.2.0] - 2026-12-25
