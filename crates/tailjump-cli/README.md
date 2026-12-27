@@ -9,7 +9,8 @@ tailjump disasm <FILE> [--format text|json] [--max-size BYTES]
                 [--max-instructions COUNT]
 tailjump run <FILE> [--format text|json] [--max-size BYTES]
              [--max-instructions COUNT] [--timeout SECONDS] [--max-output BYTES]
-             [--strict-syscalls] [-- ARGS...]
+             [--strict-syscalls] [--program-path PATH] [--argv0 NAME]
+             [--env NAME=VALUE]... [--clear-env] [-- ARGS...]
 tailjump support [--format md|json]
 ```
 
@@ -23,7 +24,7 @@ The line `packing` says `packed`, `inconclusive` or `not packed`. It is a heuris
 
 `--max-instructions` is ten million unless it is given. A listing that reaches it ends there, says so, and exits with 5.
 
-`run` executes a static program and reports how it ended, what it wrote and which system calls the emulator does not have. It stops after 500 million instructions, 60 seconds or 1 MiB of output unless other limits are given. The program receives the path as it was typed and what follows `--`. Few programs run to their end yet: [this document](https://github.com/santyxswc/tailjump/blob/main/docs/running.md) says which, and describes the report.
+`run` executes a static program and reports how it ended, what it wrote and which system calls and files it asked for in vain. It stops after 500 million instructions, 60 seconds or 1 MiB of output unless other limits are given. The program receives what follows `--`, and sees `/home/user/program` as its path unless `--program-path` or `--argv0` say something else. Programs packed with UPX unpack themselves, and those with a C library do not run to their end yet: [this document](https://github.com/santyxswc/tailjump/blob/main/docs/running.md) says which, and describes the report.
 
 `support` lists the instructions and the system calls that the emulator has.
 
@@ -53,7 +54,7 @@ Every other error is one line on the standard error that starts with `tailjump: 
 | 2 | The arguments are wrong, or too long for the program that `run` starts |
 | 3 | The input was refused: it is not a program that Linux would execute on x86-64. In `disasm` and `run`, also a file that the kernel would kill while loading, and in `disasm` `--entry` with an entry point outside executable memory |
 | 4 | A limit was exceeded: the input is larger than `--max-size`, or its image exceeds a limit of the loader |
-| 5 | The listing of `disasm` is not complete: it reached `--max-instructions` or the fixed limit of pages of zeros. In `run`, the program reached a limit of instructions, time, output or memory |
+| 5 | The listing of `disasm` is not complete: it reached `--max-instructions` or the fixed limit of pages of zeros. In `run`, the program reached a limit of instructions, time, output, memory or mappings |
 | 6 | `run` needs something that the emulator does not have: an instruction, a system call with `--strict-syscalls`, or the interpreter of a dynamically linked program |
 | 7 | In `run`, the program did something for which Linux would kill it |
 | 8 | Not used yet. It is for an unpacker that does not find the original entry point |

@@ -230,7 +230,7 @@ pub struct Passed {
     /// @brief How many cases it executed as expected.
     pub cases: usize,
     /// @brief The cases with an instruction that it does not support. Only one
-    /// that is not under test can be here, such as `int3`.
+    /// that is not under test can be here.
     pub unsupported: Vec<&'static str>,
 }
 

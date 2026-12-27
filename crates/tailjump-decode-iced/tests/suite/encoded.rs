@@ -375,7 +375,7 @@ fn names() -> BTreeMap<String, (Mnemonic, Option<Width>)> {
             ("q", Width::W64),
         ];
         match mnemonic {
-            Mnemonic::Lods | Mnemonic::Movs | Mnemonic::Scas | Mnemonic::Stos => {
+            Mnemonic::Cmps | Mnemonic::Lods | Mnemonic::Movs | Mnemonic::Scas | Mnemonic::Stos => {
                 for (suffix, width) in sizes {
                     names.insert(format!("{mnemonic}{suffix}"), (*mnemonic, Some(width)));
                 }
@@ -424,6 +424,10 @@ fn every_form_of_the_supported_instructions_survives_the_encoder() {
             continue;
         };
         let kinds = info.op_kinds();
+        // This one counts in ECX, and the representation cannot say it.
+        if code == Code::Loop_rel8_64_ECX {
+            continue;
+        }
         if !info.intel_decoder64() || !kinds.iter().all(|kind| expressible(*kind, mnemonic)) {
             continue;
         }

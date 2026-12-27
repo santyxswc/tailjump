@@ -11,25 +11,22 @@
 
 use tailjump_core::mem::Access;
 
-use super::{Answer, Context, End, SystemCall};
+use super::{Answer, Context, End, Failure, SystemCall, user};
+use crate::descriptors::{Descriptor, Mode};
+use crate::effects::Effect;
 use crate::errno::Errno;
-use crate::process::Stream;
 
 /// @brief The entry of the table.
 pub const CALL: SystemCall = SystemCall {
     number: 1,
-    support: "descriptors 1 and 2, whose output is captured; the others are not open",
+    support: "the two outputs, which are captured, and memfds",
     run,
 };
 
-/// @brief `MAX_RW_COUNT`: the most that one call writes, `INT_MAX` rounded down
-/// to a page.
-const MOST: u64 = 0x7fff_f000;
+/// @brief The largest size of a file, `MAX_LFS_FILESIZE`.
+pub(super) const LARGEST_FILE: u64 = i64::MAX.cast_unsigned();
 
-/// @brief Bytes that are copied at once.
-const CHUNK: usize = 4096;
-
-/// @brief `write(fd, buf, count)`, as if both descriptors were ordinary files:
+/// @brief `write(fd, buf, count)`, as if every descriptor were an ordinary file:
 /// if only the start of the buffer can be read, that part is written.
 ///
 /// @param context What a system call receives.
@@ -38,45 +35,48 @@ const CHUNK: usize = 4096;
 ///
 /// @return The bytes written, or why none was.
 fn run(context: &mut Context<'_>, arguments: &[u64; 6]) -> Answer {
-    let [descriptor, address, count, ..] = *arguments;
-    // The kernel takes the lower half of the descriptor.
-    let stream = match descriptor & 0xffff_ffff {
-        1 => Stream::Stdout,
-        2 => Stream::Stderr,
-        _ => return Answer::Error(Errno::Ebadf),
-    };
-    // `access_ok`: the whole buffer has to be below the end of the addresses of
-    // a program, mapped or not.
-    let top = context.space.bounds().usable().end();
-    if address.checked_add(count).is_none_or(|end| end > top) {
-        return Answer::Error(Errno::Efault);
-    }
-    let count = count.min(MOST);
-    let readable = context
-        .space
-        .accessible_prefix(address, count, Access::Read);
-    if readable == 0 && count > 0 {
-        return Answer::Error(Errno::Efault);
-    }
-
-    let output = &mut context.process.output;
-    let mut done: u64 = 0;
-    let mut buffer = [0; CHUNK];
-    while done < readable {
-        if output.room() == 0 {
-            return Answer::End(End::OutputLimit);
+    let [number, address, count, ..] = *arguments;
+    let process = &mut *context.process;
+    let space = &mut *context.space;
+    let effects = &mut context.effects;
+    match process.descriptors.get(number)? {
+        Descriptor::Output(stream) => {
+            let count = user::usable(space, address, count, Access::Read)?;
+            let output = &mut process.output;
+            user::copy_from(space, address, count, |_, _, bytes| {
+                let fits = bytes.len() <= output.room();
+                output.push(*stream, bytes);
+                fits.then_some(()).ok_or(Failure::End(End::OutputLimit))
+            })
         }
-        let size = readable.saturating_sub(done);
-        let size = usize::try_from(size).unwrap_or(CHUNK).min(CHUNK);
-        let size = size.min(output.room());
-        let piece = buffer.get_mut(..size).unwrap_or_default();
-        let from = address.saturating_add(done);
-        if context.space.read(from, piece).is_err() {
-            // The check above rules this out.
-            return Answer::Error(Errno::Efault);
+        Descriptor::File(file) if file.mode == Mode::ReadWrite => {
+            let count = user::usable(space, address, count, Access::Read)?;
+            let start = file.position;
+            let room = LARGEST_FILE.saturating_sub(start);
+            if room == 0 && count > 0 {
+                return Err(Errno::Efbig.into());
+            }
+            let object = file.object;
+            let written =
+                user::copy_from(space, address, count.min(room), |space, done, bytes| {
+                    let old = space.object_size(object)?;
+                    let offset = start.saturating_add(done);
+                    let new = old.max(offset.saturating_add(user::wide(bytes.len())));
+                    // It grows first, so that whoever follows the effects in
+                    // order does not take the bytes for zeros.
+                    if new > old {
+                        space.resize_object(object, new)?;
+                        effects.tell(Effect::Resize { object, old, new });
+                    }
+                    space.write_object_with(object, offset, bytes, |span| {
+                        let address = None;
+                        effects.tell(Effect::Write { address, span });
+                    })?;
+                    Ok(())
+                })?;
+            file.position = start.saturating_add(written);
+            Ok(written)
         }
-        output.push(stream, piece);
-        done = done.saturating_add(u64::try_from(size).unwrap_or(u64::MAX));
+        Descriptor::Input | Descriptor::File(_) => Err(Errno::Ebadf.into()),
     }
-    Answer::Value(readable)
 }

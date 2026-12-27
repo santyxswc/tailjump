@@ -42,6 +42,7 @@ fn string(mnemonic: Mnemonic, width: Width, address_width: Width, repeat: Repeat
         Mnemonic::Movs => [to, from],
         Mnemonic::Stos => [to, accumulator],
         Mnemonic::Lods => [accumulator, from],
+        Mnemonic::Cmps => [from, to],
         _ => [accumulator, to],
     };
     inst(mnemonic, width, &operands).with_repeat(repeat)
@@ -88,6 +89,7 @@ fn one_element_in_both_directions() {
                     u64::MAX,
                 ),
                 (Mnemonic::Scas, [source, moved(target)], 0, u64::MAX),
+                (Mnemonic::Cmps, [moved(source), moved(target)], 0, u64::MAX),
                 (Mnemonic::Lods, [moved(source), target], 0, {
                     let kept = if width == W32 { 0 } else { !width.mask() };
                     kept | element
@@ -98,7 +100,7 @@ fn one_element_in_both_directions() {
                 assert_eq!(counters(&machine), [5, pointers[0], pointers[1]]);
                 assert_eq!(machine.peek(target), memory, "{name} {width:?}");
                 assert_eq!(machine.gpr(Gpr::Rax), rax, "{name} {width:?}");
-                if name != Mnemonic::Scas {
+                if !matches!(name, Mnemonic::Cmps | Mnemonic::Scas) {
                     assert_eq!(machine.cpu.flags(), flags);
                 }
             }
@@ -133,6 +135,7 @@ fn a_count_of_zero_does_nothing() {
         Mnemonic::Movs,
         Mnemonic::Stos,
         Mnemonic::Lods,
+        Mnemonic::Cmps,
         Mnemonic::Scas,
     ] {
         for (width, count) in [(W64, 0), (W32, 0xffff_ffff_0000_0000)] {
@@ -202,6 +205,39 @@ fn scas_stops_at_the_condition() {
     let mut machine = start.with(&[(Gpr::Rcx, 1)]);
     machine.run(&string(Mnemonic::Scas, W8, W64, Repeat::Rep));
     assert!(machine.cpu.flags().contains(Flags::ZF));
+}
+
+#[test]
+fn cmps_subtracts_the_second_string_from_the_first() {
+    // 7 7 9 and 7 7 8.
+    let start = Machine::new()
+        .with(&[(Gpr::Rcx, 3), (Gpr::Rsi, DATA), (Gpr::Rdi, DATA + 8)])
+        .with_memory(DATA, 0x0009_0707)
+        .with_memory(DATA + 8, 0x0008_0707);
+    let mut machine = start.clone();
+    let equal = string(Mnemonic::Cmps, W8, W64, Repeat::Rep);
+    assert_eq!(machine.execute(&equal), Ok(Step::Repeating));
+    assert_eq!(machine.execute(&equal), Ok(Step::Repeating));
+    machine.run(&equal);
+    assert_eq!(counters(&machine), [0, DATA + 3, DATA + 11]);
+    let flags = machine.cpu.flags();
+    assert!(!flags.contains(Flags::ZF) && !flags.contains(Flags::CF));
+
+    // The other way round there is a borrow.
+    let mut machine = start.with(&[(Gpr::Rsi, DATA + 10), (Gpr::Rdi, DATA + 2)]);
+    let different = string(Mnemonic::Cmps, W8, W64, Repeat::Repne);
+    assert_eq!(machine.execute(&different), Ok(Step::Repeating));
+    assert!(machine.cpu.flags().contains(Flags::CF));
+    // What follows both is equal, and that stops this one.
+    machine.run(&different);
+    assert_eq!(counters(&machine)[0], 1);
+
+    // Each side can fault. If both do, the exception is about the second one.
+    let start = Machine::new().with(&[(Gpr::Rcx, 1)]);
+    for (rsi, rdi) in [(DATA - 1, DATA), (DATA, DATA - 1), (DATA - 2, DATA - 1)] {
+        let mut machine = start.clone().with(&[(Gpr::Rsi, rsi), (Gpr::Rdi, rdi)]);
+        assert_eq!(machine.refuse(&equal), page_fault(unmapped(DATA - 1)));
+    }
 }
 
 #[test]

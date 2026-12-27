@@ -11,6 +11,10 @@
 
 use alloc::vec::Vec;
 
+use crate::binfmt::Layout;
+use crate::descriptors::Descriptors;
+use crate::files::Files;
+
 /// @brief One of the two outputs of a process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Stream {
@@ -116,6 +120,16 @@ pub struct Call {
     pub next: u64,
 }
 
+impl Call {
+    /// @brief Gives the address of the `syscall` instruction.
+    ///
+    /// @return The address. The instruction has two bytes.
+    #[must_use]
+    pub const fn instruction(&self) -> u64 {
+        self.next.wrapping_sub(2)
+    }
+}
+
 /// @brief The calls to what the simulated kernel does not have.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct UnknownCalls {
@@ -156,6 +170,19 @@ impl UnknownCalls {
     }
 }
 
+/// @brief What the kernel knows about the addresses of a process, besides the
+/// mappings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Addresses {
+    /// @brief Where the kernel puts things.
+    pub layout: Layout,
+    /// @brief `mm->start_brk`: the lowest program break.
+    pub first_break: u64,
+    /// @brief `mm->brk`: the program break. It is any address, and the heap has
+    /// the whole page.
+    pub program_break: u64,
+}
+
 /// @brief A process of the simulated kernel.
 ///
 /// It is a part of the state of the emulation: a snapshot clones it together
@@ -169,6 +196,12 @@ pub struct Process {
     pub(crate) unknown: UnknownCalls,
     /// @brief Whether an unknown system call ends the run.
     pub(crate) strict: bool,
+    /// @brief Its open files.
+    pub(crate) descriptors: Descriptors,
+    /// @brief The files that it can open.
+    pub(crate) files: Files,
+    /// @brief The limits of its addresses.
+    pub(crate) addresses: Addresses,
 }
 
 impl Process {
@@ -177,9 +210,11 @@ impl Process {
     /// @param output_limit The most bytes that it can write to its outputs. One
     /// more ends the run.
     ///
-    /// @return The process. An unknown system call returns `ENOSYS`.
+    /// @return The process. An unknown system call returns `ENOSYS`, there are
+    /// no files, and the layout is the default one, whose heap is that of a
+    /// position-independent program.
     #[must_use]
-    pub const fn new(output_limit: usize) -> Self {
+    pub fn new(output_limit: usize) -> Self {
         Self {
             output: Output::new(output_limit),
             unknown: UnknownCalls {
@@ -187,7 +222,43 @@ impl Process {
                 total: 0,
             },
             strict: false,
+            descriptors: Descriptors::new(),
+            files: Files::default(),
+            addresses: Addresses {
+                layout: Layout::FOUR_LEVEL,
+                first_break: Layout::FOUR_LEVEL.default_break(),
+                program_break: Layout::FOUR_LEVEL.default_break(),
+            },
         }
+    }
+
+    /// @brief Gives files to the process.
+    ///
+    /// @param files The files. Their objects have to be held for as long as the
+    /// process exists.
+    ///
+    /// @return The process.
+    #[must_use]
+    pub fn with_files(self, files: Files) -> Self {
+        Self { files, ..self }
+    }
+
+    /// @brief Says where the addresses of the process are.
+    ///
+    /// @param layout The layout that was used to load it.
+    ///
+    /// @param program_break Where its heap starts,
+    /// [`Image::program_break`](crate::binfmt::Image::program_break).
+    ///
+    /// @return The process.
+    #[must_use]
+    pub fn with_addresses(self, layout: Layout, program_break: u64) -> Self {
+        let addresses = Addresses {
+            layout,
+            first_break: program_break,
+            program_break,
+        };
+        Self { addresses, ..self }
     }
 
     /// @brief Decides what an unknown system call does.
@@ -206,6 +277,14 @@ impl Process {
     #[must_use]
     pub const fn output(&self) -> &Output {
         &self.output
+    }
+
+    /// @brief Gives the files of the process.
+    ///
+    /// @return The files, and which ones it asked for in vain.
+    #[must_use]
+    pub const fn files(&self) -> &Files {
+        &self.files
     }
 
     /// @brief Gives the calls to what the simulated kernel does not have.

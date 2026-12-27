@@ -11,8 +11,12 @@
 
 mod build;
 mod calls;
+mod effects;
 mod failures;
+mod file_calls;
 mod image;
+mod linux;
+mod memory_calls;
 mod placement;
 mod properties;
 mod random;

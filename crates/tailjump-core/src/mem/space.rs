@@ -18,7 +18,7 @@ use super::bounds::Bounds;
 use super::limit::{Limit, Limits, Pool};
 use super::mapping::{Backing, MapError, Mapping, Overlap, Permissions, ProtectError, Search};
 use super::object::{Object, ObjectError, ObjectId};
-use super::page::{PageTable, ZEROS};
+use super::page::{PageSpan, PageTable, ZEROS};
 use super::range::{PAGE_SIZE, PageRange, page_number, page_offset, pieces, wide};
 
 /// @brief The memory of a program: its mappings, and the objects they point at.
@@ -447,7 +447,7 @@ impl AddressSpace {
         let id = ObjectId(self.next_object);
         let mut object = Object::new();
         let generation = self.next_generation();
-        object.write(id, 0, content, generation, &mut reservation)?;
+        object.write(id, 0, content, generation, &mut reservation, |_| ())?;
         self.objects.insert(id, object);
         self.next_object = self.next_object.wrapping_add(1);
         Ok(id)
@@ -561,6 +561,37 @@ impl AddressSpace {
         offset: u64,
         bytes: &[u8],
     ) -> Result<(), ObjectError> {
+        self.write_object_with(object, offset, bytes, |_| ())
+    }
+
+    /// @brief Writes bytes of an object, and tells which pages they went to.
+    ///
+    /// Whatever maps the object as shared leads to the same pages. What is
+    /// zero because the object grew is not told: [`AddressSpace::object_size`]
+    /// says whether it did.
+    ///
+    /// @param object The object.
+    ///
+    /// @param offset Offset of the first byte.
+    ///
+    /// @param bytes The bytes. If there are none, nothing happens.
+    ///
+    /// @param observe Receives each part of the write, in order. It is not
+    /// called if the write is not done.
+    ///
+    /// @return Nothing.
+    ///
+    /// @retval `Err(ObjectError::Unknown)` The object does not exist.
+    ///
+    /// @retval `Err(ObjectError::Limit)` It would be too large, or there are
+    /// not enough pages.
+    pub fn write_object_with(
+        &mut self,
+        object: ObjectId,
+        offset: u64,
+        bytes: &[u8],
+        observe: impl FnMut(PageSpan),
+    ) -> Result<(), ObjectError> {
         let state = self.object(object)?;
         if bytes.is_empty() {
             return Ok(());
@@ -572,8 +603,14 @@ impl AddressSpace {
         let frames = state.frames_to_write(offset, bytes.len());
         let mut reservation = self.pool.reserve(frames)?;
         let generation = self.next_generation();
-        self.object_mut(object)?
-            .write(object, offset, bytes, generation, &mut reservation)?;
+        self.object_mut(object)?.write(
+            object,
+            offset,
+            bytes,
+            generation,
+            &mut reservation,
+            observe,
+        )?;
         Ok(())
     }
 

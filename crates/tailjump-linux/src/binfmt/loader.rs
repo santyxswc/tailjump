@@ -365,7 +365,8 @@ impl Loader<'_> {
             // map window and opens the rest of the task size.
             let high = alignment <= PAGE_SIZE && page_offset(first.p_vaddr) != 0;
             let start = self
-                .find_range(reserve, high)
+                .layout
+                .find_range(&self.space, reserve, high)
                 .ok_or(LoadError::NoFreeRange { size: reserve })?;
             if alignment <= PAGE_SIZE {
                 let bias = start.wrapping_sub(page_start(first.p_vaddr));
@@ -380,37 +381,6 @@ impl Loader<'_> {
         Ok(Placement {
             bias: page_start(aligned.wrapping_sub(first.p_vaddr)),
             reserve,
-        })
-    }
-
-    /// @brief Looks for a free range as `mmap` without an address does
-    /// (`arch_get_unmapped_area_topdown`, `arch/x86/kernel/sys_x86_64.c`).
-    ///
-    /// @param size Size in whole pages.
-    ///
-    /// @param high Whether the hint is above the map window.
-    ///
-    /// @return Its first address, or `None` if there is no such range.
-    fn find_range(&self, size: u64, high: bool) -> Option<u64> {
-        let layout = self.layout;
-        let search = |start: u64, end: u64, order| {
-            let start = start.max(self.space.bounds().usable().start());
-            let window = PageRange::new(start, end.checked_sub(start)?).ok()?;
-            let range = self.space.find_free(size, window, order)?;
-            Some(range.start())
-        };
-        let (above, end) = if high {
-            let task_size = layout.task_size();
-            (task_size.saturating_sub(layout.map_window), task_size)
-        } else {
-            (0, layout.map_window)
-        };
-        let top = layout.mmap_base.saturating_add(above);
-        // The second search only finds something if a huge stack limit has
-        // pushed the mmap base down. It starts at TASK_UNMAPPED_BASE.
-        search(0, top, Search::TopDown).or_else(|| {
-            let bottom = page_align(layout.map_window.div_euclid(3));
-            search(bottom, end, Search::BottomUp)
         })
     }
 

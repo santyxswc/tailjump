@@ -39,7 +39,13 @@ pub fn check<D: Decoder>(decoder: &D, state: &mut State) -> Result<Step, StepErr
             check_progress(inst, *done, &before.cpu, &state.cpu);
         }
         Err(error) => {
-            assert_eq!(state.cpu, before.cpu, "{error}: {inst:?}");
+            let mut expected = before.cpu.clone();
+            if *error == StepError::Exception(Exception::Breakpoint) {
+                // It is a trap: RIP is after the instruction.
+                let length = inst.as_ref().map_or(0, Inst::length);
+                expected.set_rip(expected.rip().wrapping_add(length.into()));
+            }
+            assert_eq!(state.cpu, expected, "{error}: {inst:?}");
             assert_eq!(state.memory(), before.memory(), "{error}: {inst:?}");
             assert_ne!(error.to_string(), "");
             if let StepError::Exception(Exception::PageFault(fault)) = error {
@@ -79,7 +85,7 @@ fn check_progress(inst: &Inst, done: Step, before: &Cpu, after: &Cpu) {
     let next = before.rip() + u64::from(inst.length());
     let branches = matches!(
         inst.mnemonic(),
-        Mnemonic::Call | Mnemonic::Jcc(_) | Mnemonic::Jmp | Mnemonic::Ret
+        Mnemonic::Call | Mnemonic::Jcc(_) | Mnemonic::Jmp | Mnemonic::Loop | Mnemonic::Ret
     );
     assert_eq!(done == Step::Syscall, inst.mnemonic() == Mnemonic::Syscall);
     match done {

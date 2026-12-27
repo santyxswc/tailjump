@@ -11,16 +11,19 @@
 //!
 //! The fuzz target `syscall` uses this file too.
 
+use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 
 use tailjump_core::cpu::Cpu;
 use tailjump_core::inst::Gpr;
 use tailjump_core::mem::{
-    Access, AddressSpace, Backing, Limits, Overlap, PAGE_SIZE, PageRange, Permissions,
+    Access, AddressSpace, Backing, Limits, Overlap, PAGE_SIZE, PageId, PageRange, Permissions,
 };
 use tailjump_linux::binfmt::Layout;
-use tailjump_linux::process::{Process, Stream, UnknownCalls};
-use tailjump_linux::syscalls::{End, dispatch};
+use tailjump_linux::effects::{Effect, Observer};
+use tailjump_linux::files::{Files, MissingFiles};
+use tailjump_linux::process::{Call, Process, Stream, UnknownCalls};
+use tailjump_linux::syscalls::{End, dispatch_with, name};
 
 /// @brief First address of the memory.
 pub const MEMORY: u64 = 0x10_0000;
@@ -28,27 +31,49 @@ pub const MEMORY: u64 = 0x10_0000;
 /// @brief The most bytes that the process can write.
 pub const OUTPUT_LIMIT: usize = 0x5000;
 
+/// @brief The numbers of the system calls that there are, and one that is not.
+pub const NUMBERS: [u64; 18] = [
+    0, 1, 2, 3, 8, 9, 10, 11, 12, 17, 26, 60, 77, 89, 231, 257, 319, 5000,
+];
+
 /// @brief What each page of the memory is: `Some` with its permissions, or
 /// nothing.
-const PAGES: [Option<Permissions>; 5] = [
+const PAGES: [Option<Permissions>; 6] = [
     Some(Permissions::READ),
     Some(Permissions::READ.union(Permissions::WRITE)),
     None,
     Some(Permissions::NONE),
     Some(Permissions::READ.union(Permissions::EXECUTE)),
+    // The one with the paths.
+    Some(Permissions::READ),
 ];
 
-/// @brief Tells which byte is at an address that the process can read.
+/// @brief The paths at the start of the last page, [`PATH_ROOM`] bytes each.
+pub const PATHS: [&[u8]; 6] = [
+    b"/proc/self/exe",
+    b"/bin/program",
+    b"notes",
+    b"/etc/passwd",
+    b"../../x/",
+    b"",
+];
+
+/// @brief Address of the first path.
+pub const FIRST_PATH: u64 = MEMORY + 5 * PAGE_SIZE;
+
+/// @brief Where the heap starts.
+const HEAP: u64 = MEMORY + 8 * PAGE_SIZE;
+
+/// @brief Distance between two paths.
+pub const PATH_ROOM: u64 = 32;
+
+/// @brief The byte that the memory has at the start.
 ///
-/// @param address Any address.
+/// @param address The address.
 ///
-/// @return The byte, or `None` if it cannot be read.
-fn readable(address: u64) -> Option<u8> {
-    let page = address.checked_sub(MEMORY)? / PAGE_SIZE;
-    let permissions = (*PAGES.get(usize::try_from(page).ok()?)?)?;
-    permissions
-        .allow(Access::Read)
-        .then(|| address.to_le_bytes()[0] ^ address.to_le_bytes()[1])
+/// @return The byte.
+fn filler(address: u64) -> u8 {
+    address.to_le_bytes()[0] ^ address.to_le_bytes()[1]
 }
 
 /// @brief Makes the memory that [`PAGES`] describes.
@@ -59,8 +84,8 @@ pub fn memory() -> AddressSpace {
         pages: 64,
         mapping_size: u64::MAX,
         mappings: 16,
-        object_size: 0,
-        objects: 0,
+        object_size: u64::MAX,
+        objects: 6,
     };
     let bounds = Layout::default().bounds().expect("usable addresses");
     let mut space = AddressSpace::new(bounds, limits);
@@ -74,38 +99,141 @@ pub fn memory() -> AddressSpace {
         space
             .map(range, writable, Backing::Anonymous, Overlap::Refuse)
             .expect("it is free");
-        let bytes: Vec<u8> = (start..start + PAGE_SIZE)
-            .map(|address| address.to_le_bytes()[0] ^ address.to_le_bytes()[1])
-            .collect();
+        let mut bytes: Vec<u8> = (start..start + PAGE_SIZE).map(filler).collect();
+        if start == FIRST_PATH {
+            for (path, room) in PATHS.iter().zip(bytes.chunks_mut(32)) {
+                room.fill(0);
+                room[..path.len()].copy_from_slice(path);
+            }
+        }
         space.write(start, &bytes).expect("it is writable");
         space.protect(range, permissions).expect("it is mapped");
     }
     space
 }
 
-/// @brief What `write` has to do, worked out one byte at a time.
+/// @brief What a descriptor is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Open {
+    /// @brief The standard input.
+    Input,
+    /// @brief An output.
+    Output(Stream),
+    /// @brief Anything else.
+    File,
+}
+
+/// @brief A process with its memory, and what the test knows about it.
+pub struct Session {
+    /// @brief The memory.
+    space: AddressSpace,
+    /// @brief The process.
+    process: Process,
+    /// @brief Whether it was made strict.
+    strict: bool,
+    /// @brief The descriptors.
+    open: BTreeMap<u64, Open>,
+    /// @brief The program break.
+    program_break: u64,
+}
+
+/// @brief What a call told.
+struct Told(Vec<Effect>);
+
+impl Observer for Told {
+    /// @brief Keeps a change.
+    ///
+    /// @param _call The call.
+    ///
+    /// @param effect The change.
+    fn observe(&mut self, _call: &Call, effect: &Effect) {
+        self.0.push(*effect);
+    }
+}
+
+/// @brief Checks that a call told every change that it made to the pages near
+/// [`MEMORY`].
 ///
-/// @param arguments The descriptor, the address and the count.
+/// @param before The memory before it.
 ///
-/// @return The stream and the bytes.
+/// @param after The memory after it.
+///
+/// @param effects What it told.
+fn check_effects(before: &AddressSpace, after: &AddressSpace, effects: &[Effect]) {
+    for address in (0..64).map(|page| MEMORY + page * PAGE_SIZE) {
+        let access = |space: &AddressSpace| space.mapping_at(address).map(|it| it.permissions);
+        let mapped = |effect: &Effect| match effect {
+            Effect::Map { range, .. } | Effect::Unmap { range } | Effect::Protect { range, .. } => {
+                range.contains(address)
+            }
+            _ => false,
+        };
+        let moved = effects.iter().any(mapped);
+        assert!(moved || access(before) == access(after), "{address:#x}");
+        let (Ok(old), Ok(new)) = (before.page_at(address), after.page_at(address)) else {
+            continue;
+        };
+        let written = effects.iter().any(|effect| match effect {
+            Effect::Write { span, .. } => span.version.page == new.page,
+            Effect::Resize { object, .. } => {
+                matches!(new.page, PageId::Object { object: other, .. } if other == *object)
+            }
+            _ => false,
+        });
+        assert!(moved || written || old == new, "{address:#x}");
+    }
+}
+
+/// @brief What must hold about the memory after a call.
+///
+/// @param before The memory before it.
+///
+/// @param after The memory after it.
+///
+/// @param changed The range that the call can have changed.
+fn check_mappings(before: &AddressSpace, after: &AddressSpace, changed: (u64, u64)) {
+    let ends = |space: &AddressSpace| {
+        let mappings = space.mappings();
+        mappings
+            .flat_map(|mapping| [mapping.range.start(), mapping.range.end()])
+            .collect::<Vec<_>>()
+    };
+    // Nothing changes between two of these addresses.
+    let mut places = [ends(before), ends(after), vec![changed.1]].concat();
+    places.retain(|address| *address < changed.0 || *address >= changed.1);
+    for address in places {
+        let access = |space: &AddressSpace| space.mapping_at(address).map(|it| it.permissions);
+        assert_eq!(access(before), access(after), "{address:#x}");
+    }
+}
+
+/// @brief What `write` has to do with an output, worked out one byte at a time.
+///
+/// @param space The memory.
+///
+/// @param address The address.
+///
+/// @param count The count.
+///
+/// @return The first bytes, up to one more than the limit of the output.
 ///
 /// @retval `Err(i64)` The negative error number.
-fn expected_write(arguments: [u64; 3]) -> Result<(Stream, Vec<u8>), i64> {
-    let [descriptor, address, count] = arguments;
-    let stream = match descriptor % (1 << 32) {
-        1 => Stream::Stdout,
-        2 => Stream::Stderr,
-        _ => return Err(-9),
-    };
+fn expected_write(space: &AddressSpace, address: u64, count: u64) -> Result<Vec<u8>, i64> {
     let end = u128::from(address) + u128::from(count);
     if end > 0x7fff_ffff_f000 {
         return Err(-14);
     }
-    let bytes: Vec<u8> = (address..address + count).map_while(readable).collect();
+    let bytes: Vec<u8> = (address..address + count)
+        .take(OUTPUT_LIMIT + 1)
+        .map_while(|address| {
+            let mut byte = [0];
+            space.read(address, &mut byte).ok().map(|()| byte[0])
+        })
+        .collect();
     if bytes.is_empty() && count > 0 {
         return Err(-14);
     }
-    Ok((stream, bytes))
+    Ok(bytes)
 }
 
 /// @brief Gives all that a process wrote, one byte at a time.
@@ -120,87 +248,232 @@ fn everything(process: &Process) -> Vec<(Stream, u8)> {
         .collect()
 }
 
-/// @brief Makes one system call and checks the registers, the memory, the output
-/// and the answer.
-///
-/// @param space The memory, from [`memory`].
-///
-/// @param process The process.
-///
-/// @param strict Whether the process was made strict.
-///
-/// @param number What RAX has.
-///
-/// @param arguments The six arguments.
-///
-/// @return Whether the program continues.
-pub fn check(
-    space: &mut AddressSpace,
-    process: &mut Process,
-    strict: bool,
-    number: u64,
-    arguments: [u64; 6],
-) -> ControlFlow<End> {
-    let mut cpu = Cpu::new();
-    for (register, value) in (0..).zip(Gpr::ALL) {
-        cpu.set_gpr(value, 0x1111 * register);
+impl Session {
+    /// @brief Starts a process with two files: its program and `/bin/notes`.
+    ///
+    /// @param strict Whether an unknown system call ends it.
+    ///
+    /// @return The session.
+    pub fn new(strict: bool) -> Self {
+        let mut space = memory();
+        let mut object = |content| space.create_object(content).expect("there is room");
+        let files = Files::new(b"/bin/program", object(b"\x7fELF and more"));
+        let files = files.with(b"notes", object(&[b'n'; 5000]));
+        let process = Process::new(OUTPUT_LIMIT)
+            .with_addresses(Layout::default(), HEAP)
+            .with_files(files.expect("a valid path"))
+            .with_strict_calls(strict);
+        Self {
+            space,
+            process,
+            strict,
+            open: BTreeMap::from([
+                (0, Open::Input),
+                (1, Open::Output(Stream::Stdout)),
+                (2, Open::Output(Stream::Stderr)),
+            ]),
+            program_break: HEAP,
+        }
     }
-    let registers = [Gpr::Rdi, Gpr::Rsi, Gpr::Rdx, Gpr::R10, Gpr::R8, Gpr::R9];
-    for (register, value) in registers.into_iter().zip(arguments) {
-        cpu.set_gpr(register, value);
+
+    /// @brief Counts the pages that are mapped.
+    ///
+    /// @return How many there are.
+    pub fn mapped_pages(&self) -> u64 {
+        let mappings = self.space.mappings();
+        mappings.map(|it| it.range.size() / PAGE_SIZE).sum()
     }
-    cpu.set_gpr(Gpr::Rax, number);
-    cpu.set_rip(0x40_1002);
-    let (before, written, unknown) = (
-        cpu.clone(),
-        everything(process),
-        process.unknown_calls().total(),
-    );
 
-    let flow = dispatch(&mut cpu, space, process);
+    /// @brief Makes one system call and checks the registers, the memory, the
+    /// output and the answer.
+    ///
+    /// @param number What RAX has.
+    ///
+    /// @param arguments The six arguments.
+    ///
+    /// @return Whether the program continues.
+    pub fn check(&mut self, number: u64, arguments: [u64; 6]) -> ControlFlow<End> {
+        let mut cpu = Cpu::new();
+        for (register, value) in (0..).zip(Gpr::ALL) {
+            cpu.set_gpr(value, 0x1111 * register);
+        }
+        let registers = [Gpr::Rdi, Gpr::Rsi, Gpr::Rdx, Gpr::R10, Gpr::R8, Gpr::R9];
+        for (register, value) in registers.into_iter().zip(arguments) {
+            cpu.set_gpr(register, value);
+        }
+        cpu.set_gpr(Gpr::Rax, number);
+        cpu.set_rip(0x40_1002);
+        let before = cpu.clone();
+        let space = self.space.clone();
+        let written = everything(&self.process);
+        let pages = self.mapped_pages();
+        let unknown = self.process.unknown_calls().total();
 
-    let result = cpu.gpr(Gpr::Rax);
-    cpu.set_gpr(Gpr::Rax, number);
-    assert_eq!(cpu, before, "only RAX changes");
-    let output = everything(process);
-    assert!(output.len() <= OUTPUT_LIMIT);
-    assert!(output.starts_with(&written), "the output only grows");
-    let added = &output[written.len()..];
-    let known = matches!(number % (1 << 32), 1 | 60 | 231);
-    let calls = process.unknown_calls();
-    assert_eq!(calls.total(), unknown + u64::from(!known));
-    assert!(calls.first().len() <= UnknownCalls::KEPT);
-    match number % (1 << 32) {
-        1 => {
-            let [descriptor, address, count, ..] = arguments;
-            match expected_write([descriptor, address, count]) {
-                Err(error) => {
-                    assert_eq!(flow, ControlFlow::Continue(()));
-                    assert_eq!(result.cast_signed(), error);
-                    assert_eq!(added, []);
-                }
-                Ok((stream, bytes)) => {
-                    let room = OUTPUT_LIMIT - written.len();
-                    let kept = bytes.iter().take(room).map(|byte| (stream, *byte));
-                    assert!(kept.eq(added.iter().copied()));
-                    if bytes.len() > room {
-                        assert_eq!(flow, ControlFlow::Break(End::OutputLimit));
-                    } else {
-                        assert_eq!(flow, ControlFlow::Continue(()));
-                        assert_eq!(result, bytes.len() as u64);
-                    }
-                }
+        let mut told = Told(Vec::new());
+        let flow = dispatch_with(&mut cpu, &mut self.space, &mut self.process, &mut told);
+        check_effects(&space, &self.space, &told.0);
+
+        let result = cpu.gpr(Gpr::Rax);
+        cpu.set_gpr(Gpr::Rax, number);
+        assert_eq!(cpu, before, "only RAX changes");
+        let limits = self.space.limits();
+        assert!(self.space.pages_in_use() <= limits.pages);
+        assert!(self.space.mappings().count() <= limits.mappings);
+        assert!(self.process.files().missing().first().len() <= MissingFiles::KEPT);
+        let number = number % (1 << 32);
+        let known = number != 5000 && NUMBERS.contains(&number);
+        let calls = self.process.unknown_calls();
+        assert_eq!(calls.total(), unknown + u64::from(!known));
+        assert!(calls.first().len() <= UnknownCalls::KEPT);
+
+        let output = everything(&self.process);
+        assert!(output.len() <= OUTPUT_LIMIT);
+        assert!(output.starts_with(&written), "the output only grows");
+        let added = &output[written.len()..];
+        let stream = match self.open.get(&(arguments[0] % (1 << 32))) {
+            Some(Open::Output(stream)) if number == 1 => Some(*stream),
+            _ => None,
+        };
+        if let Some(stream) = stream {
+            let room = OUTPUT_LIMIT - written.len();
+            let expected = expected_write(&space, arguments[1], arguments[2]);
+            check_write(flow, result, (stream, added), room, &expected);
+            return flow;
+        }
+        assert_eq!(added, []);
+
+        match flow {
+            ControlFlow::Continue(()) => {
+                let failed = result.cast_signed() < 0;
+                assert!(!failed || self.mapped_pages() == pages);
+                self.check_result(&space, number, arguments, result);
             }
+            ControlFlow::Break(End::Exit { code }) => {
+                assert!(matches!(number, 60 | 231));
+                assert_eq!(code, arguments[0].to_le_bytes()[0]);
+            }
+            ControlFlow::Break(End::Unknown(_)) => assert!(self.strict && !known),
+            // The memory of the emulator can end at any time.
+            ControlFlow::Break(End::Memory(_)) => assert!(known),
+            ControlFlow::Break(end) => panic!("{end:?}"),
         }
-        60 | 231 => {
-            let code = arguments[0].to_le_bytes()[0];
-            assert_eq!(flow, ControlFlow::Break(End::Exit { code }));
+        flow
+    }
+
+    /// @brief Checks what a call returned and what it did to the memory and to
+    /// the descriptors.
+    ///
+    /// @param before The memory before it.
+    ///
+    /// @param number The number.
+    ///
+    /// @param arguments The arguments.
+    ///
+    /// @param result The value of RAX.
+    fn check_result(
+        &mut self,
+        before: &AddressSpace,
+        number: u64,
+        arguments: [u64; 6],
+        result: u64,
+    ) {
+        let failed = result.cast_signed() < 0;
+        if failed {
+            assert!(result.cast_signed() > -4096, "{result:#x}");
         }
-        _ if strict => assert!(matches!(flow, ControlFlow::Break(End::Unknown(_)))),
-        _ => {
-            assert_eq!(flow, ControlFlow::Continue(()));
+        let [first, second, third, ..] = arguments;
+        let name = u32::try_from(number).ok().and_then(name).unwrap_or("");
+        let round = |size: u64| size.next_multiple_of(PAGE_SIZE);
+        let changed = match name {
+            "mmap" if !failed => {
+                let end = result + round(second);
+                assert!(result >= 0x1_0000 && end <= 0x7fff_ffff_f000);
+                assert_eq!(result % PAGE_SIZE, 0);
+                let range = PageRange::new(result, round(second)).expect("whole pages");
+                let mapped = self.space.mapping_at(result).expect("it is mapped");
+                assert_eq!(mapped.range.intersection(&range), Some(range));
+                assert_eq!(mapped.permissions.allow(Access::Write), third & 2 != 0);
+                assert_eq!(mapped.permissions.allow(Access::Execute), third & 4 != 0);
+                (result, end)
+            }
+            "munmap" if !failed => {
+                let end = first + round(second);
+                let left = self.space.mappings().any(|mapping| {
+                    let range = mapping.range;
+                    range.start() < end && range.end() > first
+                });
+                assert!(!left, "something is still there");
+                (first, end)
+            }
+            // It can fail in the middle.
+            "mprotect" => (first, first.saturating_add(second).saturating_add(4096)),
+            "brk" => {
+                let larger = result.max(self.program_break);
+                self.program_break = result;
+                assert!(result >= HEAP);
+                (HEAP, round(larger))
+            }
+            _ => (0, 0),
+        };
+        check_mappings(before, &self.space, changed);
+        let descriptor = first % (1 << 32);
+        match name {
+            "open" | "openat" | "memfd_create" if !failed => {
+                let free = (0..1024).find(|number| !self.open.contains_key(number));
+                assert_eq!(Some(result), free);
+                self.open.insert(result, Open::File);
+            }
+            "close" => {
+                let was = self.open.remove(&descriptor);
+                let expected = if was.is_some() { 0 } else { -9 };
+                assert_eq!(result.cast_signed(), expected);
+            }
+            "read" | "write" | "pread64" if !failed => {
+                assert!(self.open.contains_key(&descriptor));
+                assert!(result <= third);
+            }
+            "" => assert_eq!(result.cast_signed(), -38),
+            _ => {}
+        }
+        if !NUMBERS.contains(&number) {
             assert_eq!(result.cast_signed(), -38);
         }
     }
-    flow
+}
+
+/// @brief Checks a call to `write` with an output.
+///
+/// @param flow Whether the program continues.
+///
+/// @param result The value of RAX.
+///
+/// @param added The stream, and what the output has now that it did not have.
+///
+/// @param room What fitted in the output.
+///
+/// @param expected What [`expected_write`] says.
+fn check_write(
+    flow: ControlFlow<End>,
+    result: u64,
+    (stream, added): (Stream, &[(Stream, u8)]),
+    room: usize,
+    expected: &Result<Vec<u8>, i64>,
+) {
+    match expected {
+        Err(error) => {
+            assert_eq!(flow, ControlFlow::Continue(()));
+            assert_eq!(result.cast_signed(), *error);
+            assert_eq!(added, []);
+        }
+        Ok(bytes) => {
+            let kept = bytes.iter().take(room).map(|byte| (stream, *byte));
+            assert!(kept.eq(added.iter().copied()));
+            if bytes.len() > room {
+                assert_eq!(flow, ControlFlow::Break(End::OutputLimit));
+            } else {
+                assert_eq!(flow, ControlFlow::Continue(()));
+                assert_eq!(result, bytes.len() as u64);
+            }
+        }
+    }
 }

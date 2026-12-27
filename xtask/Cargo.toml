@@ -15,6 +15,7 @@ serde_json = { version = "1.0.149", default-features = false, features = ["std"]
 syn = { version = "3.0.8", default-features = false, features = ["full", "parsing", "visit"] }
 tailjump = { path = "../crates/tailjump" }
 tailjump-core = { path = "../crates/tailjump-core" }
+tailjump-decode-iced = { path = "../crates/tailjump-decode-iced" }
 tailjump-elf = { path = "../crates/tailjump-elf" }
 tailjump-linux = { path = "../crates/tailjump-linux" }
 

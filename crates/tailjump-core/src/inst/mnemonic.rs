@@ -128,6 +128,10 @@ mnemonics! {
         Cld = "cld",
         /// @brief Compare. `r/m, r/m/i`, and only the flags change.
         Cmp = "cmp",
+        /// @brief Compare two string elements. `m, m`, which are `[rsi]` and
+        /// `[rdi]`. The second is subtracted from the first, and only the flags
+        /// change. Both registers move by the width.
+        Cmps = "cmps",
         /// @brief Subtract one, without changing CF. `r/m`.
         Dec = "dec",
         /// @brief Unsigned division. `r/m` divides RDX:RAX, or AX for 8 bits. The
@@ -145,6 +149,9 @@ mnemonics! {
         Imul = "imul",
         /// @brief Add one, without changing CF. `r/m`.
         Inc = "inc",
+        /// @brief Stop for a debugger. No operands. It is a breakpoint exception,
+        /// and RIP is already at the next instruction.
+        Int3 = "int3",
         /// @brief Near jump. A target or `r/m`.
         Jmp = "jmp",
         /// @brief Compute an address. `r, m`. Memory is not accessed.
@@ -154,6 +161,9 @@ mnemonics! {
         /// @brief Load a string element. `r, m`, the accumulator and `[rsi]`. RSI
         /// moves by the width, in the direction that DF gives.
         Lods = "lods",
+        /// @brief Subtract one from RCX, without changing the flags, and jump if
+        /// it is not zero. A target. The form that counts in ECX is not here.
+        Loop = "loop",
         /// @brief Copy. `r/m, r/m/i`.
         Mov = "mov",
         /// @brief Copy a string element. `m, m`, which are `[rdi]` and `[rsi]`.
@@ -212,6 +222,9 @@ mnemonics! {
         Syscall = "syscall",
         /// @brief Bitwise and of which only the flags are kept. `r/m, r/i`.
         Test = "test",
+        /// @brief Raise an invalid opcode exception. No operands. The
+        /// architecture reserves this encoding for that.
+        Ud2 = "ud2",
         /// @brief Exchange. `r/m, r`. Atomic when there is a memory operand.
         Xchg = "xchg",
         /// @brief Bitwise exclusive or. `r/m, r/m/i`.

@@ -10,7 +10,7 @@
 //! @brief The stack, the branches and the system call.
 
 use tailjump_core::cpu::Flags;
-use tailjump_core::exec::Step;
+use tailjump_core::exec::{Exception, Step};
 use tailjump_core::inst::Mem;
 use tailjump_core::inst::Width::{W16, W64};
 use tailjump_core::inst::{Condition, Gpr, Mnemonic, Operand};
@@ -133,6 +133,32 @@ fn a_conditional_jump_may_not_be_taken() {
         assert_eq!(machine.execute(&jump(condition)), Ok(Step::Finished));
         assert_eq!(machine.cpu.rip(), rip);
     }
+}
+
+#[test]
+fn loop_counts_in_rcx_and_keeps_the_flags() {
+    let instruction = inst(Mnemonic::Loop, W64, &[Operand::Target(0x99)]);
+    for (count, left, rip) in [
+        (2, 1, 0x99),
+        (1, 0, NEXT),
+        (0, u64::MAX, 0x99),
+        (1 << 32, 0xffff_ffff, 0x99),
+    ] {
+        let mut machine = machine().with(&[(Gpr::Rcx, count)]).with_flags(Flags::ALL);
+        assert_eq!(machine.execute(&instruction), Ok(Step::Finished));
+        assert_eq!((machine.gpr(Gpr::Rcx), machine.cpu.rip()), (left, rip));
+        assert_eq!(machine.cpu.flags(), Flags::ALL);
+    }
+}
+
+#[test]
+fn a_breakpoint_is_after_the_instruction() {
+    let mut machine = machine();
+    let mut expected = machine.cpu.clone();
+    let error = machine.execute(&inst(Mnemonic::Int3, W64, &[]));
+    assert_eq!(error, Err(Exception::Breakpoint.into()));
+    expected.set_rip(NEXT);
+    assert_eq!(machine.cpu, expected, "nothing else changes");
 }
 
 #[test]

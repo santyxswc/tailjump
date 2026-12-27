@@ -260,6 +260,7 @@ fn translate(exception: exec::Exception) -> Result<Exception, HarnessError> {
     Ok(match exception {
         exec::Exception::DivideError => Exception::DivideError,
         exec::Exception::InvalidOpcode => Exception::InvalidOpcode,
+        exec::Exception::Breakpoint => Exception::Breakpoint,
         exec::Exception::StackFault { .. } => Exception::StackFault,
         exec::Exception::GeneralProtection(_) => Exception::GeneralProtection,
         exec::Exception::PageFault(fault) => Exception::PageFault {

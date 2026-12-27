@@ -19,5 +19,7 @@ Decisions that shape tailjump, written in the [MADR](https://adr.github.io/madr/
 | [0013](0013-one-instruction-per-call-complete-or-not-at-all.md) | Execute one instruction per call, completely or not at all |
 | [0014](0014-cache-by-page-version-and-hooks-that-stop.md) | Key decoded instructions by the version of their page, and deliver each event once |
 | [0015](0015-exit-codes-and-escaped-output.md) | Give each way of stopping its own exit code, and write the output of the sample as escaped text |
+| [0016](0016-virtual-files-and-own-path.md) | Give the program only files that were named, and a path of its own that is made up |
+| [0017](0017-errors-of-linux-and-limits-of-the-emulator.md) | Return ENOMEM only when Linux would, and end the run at the limits of the emulator |
 
 A record is not edited once accepted, except to fix errors. A decision that changes gets a new record that supersedes the old one.

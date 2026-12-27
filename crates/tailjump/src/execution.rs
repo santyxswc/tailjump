@@ -17,14 +17,13 @@ use std::time::{Duration, Instant};
 
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
-use tailjump_core::cpu::Cpu;
 use tailjump_core::exec::Exception;
-use tailjump_core::inst::Gpr;
 use tailjump_core::machine::{Budget, Exhausted, Exit, Machine};
-use tailjump_core::mem::{AddressSpace, Limits};
+use tailjump_core::mem::{Limit, Limits};
 use tailjump_decode_iced::IcedDecoder;
 use tailjump_elf::parse;
-use tailjump_linux::binfmt::{self, Launch, Layout, LoadError, StackError, fill_stack, map_stack};
+use tailjump_linux::binfmt::{Launch, Layout, LoadError, StackError};
+use tailjump_linux::exec::{ExecError, Program, Started, exec};
 use tailjump_linux::process::{Call, Process, Stream};
 use tailjump_linux::signal::Signal;
 use tailjump_linux::syscalls::{self, End};
@@ -42,14 +41,44 @@ const SLICE: NonZeroU64 = NonZeroU64::MIN.saturating_add((1 << 18) - 1);
 /// that uses them does the same every time.
 const RANDOM: [u8; 16] = *b"tailjump AT_RAND";
 
+/// @brief The path that a program sees as its own if nobody gives another one.
+const PROGRAM_PATH: &[u8] = b"/home/user/program";
+
+/// @brief The environment of a program if nobody gives another one.
+const ENVIRONMENT: [&[u8]; 7] = [
+    b"SHELL=/bin/sh",
+    b"PWD=/home/user",
+    b"LOGNAME=user",
+    b"HOME=/home/user",
+    b"LANG=C.UTF-8",
+    b"USER=user",
+    b"PATH=/usr/local/bin:/usr/bin:/bin",
+];
+
+/// @brief The most descriptors that a process can have open. Each one can be an
+/// object of its own.
+const DESCRIPTORS: usize = 1024;
+
 /// @brief What a run can take, and what the program receives.
 ///
 /// The defaults are for a file that nobody trusts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunOptions {
-    /// @brief The arguments of the program. The first one is its name, and is
-    /// also what it finds as its path. The program can read all of them.
+    /// @brief The path that the program sees as its own, for example in
+    /// `/proc/self/exe`. `/home/user/program` by default. Nothing opens it: the
+    /// program can read it, so it should not be the one of the analyst.
+    pub program_path: Vec<u8>,
+    /// @brief The name of the program, its argument 0. It is the path by default.
+    pub program_name: Option<Vec<u8>>,
+    /// @brief The arguments of the program, after its name.
     pub arguments: Vec<Vec<u8>>,
+    /// @brief The environment, `NAME=VALUE` in each string. By default it is a
+    /// small one that says nothing about this machine.
+    pub environment: Vec<Vec<u8>>,
+    /// @brief Path and contents of each file that the program can open, besides
+    /// itself. It can read them and not write them. There is none by default,
+    /// and no other file exists for the program.
+    pub files: Vec<(Vec<u8>, Vec<u8>)>,
     /// @brief The most instructions that are executed. Each iteration of a
     /// repeated string instruction is one. 500 million by default.
     pub max_instructions: u64,
@@ -59,7 +88,7 @@ pub struct RunOptions {
     /// default.
     pub max_output: usize,
     /// @brief The most bytes of memory that the program can fill, apart from
-    /// those of its file. 256 MiB by default.
+    /// those of the files. 256 MiB by default.
     pub max_memory: usize,
     /// @brief Whether a system call that the emulator does not have ends the
     /// run. By default it returns `ENOSYS` to the program.
@@ -67,12 +96,16 @@ pub struct RunOptions {
 }
 
 impl Default for RunOptions {
-    /// @brief The defaults of each field, and a program called `sample`.
+    /// @brief The defaults of each field.
     ///
     /// @return The options.
     fn default() -> Self {
         Self {
-            arguments: vec![b"sample".to_vec()],
+            program_path: PROGRAM_PATH.to_vec(),
+            program_name: None,
+            arguments: Vec::new(),
+            environment: ENVIRONMENT.map(<[u8]>::to_vec).to_vec(),
+            files: Vec::new(),
             max_instructions: 500_000_000,
             timeout: Duration::from_secs(60),
             max_output: 1 << 20,
@@ -102,6 +135,8 @@ pub struct Run {
     pub output: Vec<Piece>,
     /// @brief The system calls that the emulator does not have.
     pub unknown_system_calls: UnknownSystemCalls,
+    /// @brief The files that the program asked for and do not exist for it.
+    pub missing_files: MissingFiles,
 }
 
 /// @brief How a run ended.
@@ -123,7 +158,8 @@ pub enum Outcome {
         exception: &'static str,
         /// @brief The exception as a sentence.
         message: String,
-        /// @brief Address of the instruction, which was not executed.
+        /// @brief Value of RIP: the address of the instruction, which was not
+        /// executed, or for a breakpoint that of the next one.
         address: Hex,
     },
     /// @brief The emulator does not have the instruction. Nothing is known about
@@ -159,6 +195,9 @@ pub enum RunLimit {
     Output,
     /// @brief [`RunOptions::max_memory`].
     Memory,
+    /// @brief The number of pieces in which the memory can be divided, which has
+    /// no option.
+    Mappings,
 }
 
 /// @brief Something that the program wrote.
@@ -196,6 +235,16 @@ pub struct UnknownSystemCalls {
     pub first: Vec<SystemCallRecord>,
 }
 
+/// @brief The files that a program asked for and do not exist for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct MissingFiles {
+    /// @brief How many times it asked for one.
+    pub total: u64,
+    /// @brief The first 256 paths, as the program wrote them.
+    pub first: Vec<FileText>,
+}
+
 /// @brief Why a program did not start.
 ///
 /// It serializes to a report with the schema `tailjump.error/1`.
@@ -215,6 +264,11 @@ pub enum NoRun {
         /// @brief Path of the interpreter.
         path: FileText,
     },
+    /// @brief A path of [`RunOptions::files`] is empty or too long.
+    GivenFile {
+        /// @brief The path.
+        path: FileText,
+    },
 }
 
 impl fmt::Display for NoRun {
@@ -232,6 +286,9 @@ impl fmt::Display for NoRun {
                 f,
                 "it is dynamically linked, and the emulator does not load its interpreter {path}"
             ),
+            Self::GivenFile { path } => {
+                write!(f, "the path of a file for the program is not valid: {path}")
+            }
         }
     }
 }
@@ -270,7 +327,9 @@ impl NoRun {
         match self {
             Self::Refused(_) => "refused",
             Self::Failed(LoadError::Limit(_)) | Self::Stack(StackError::Limit(_)) => "limit",
-            Self::Stack(StackError::TooLong | StackError::Nul) => "arguments",
+            Self::Stack(StackError::TooLong | StackError::Nul) | Self::GivenFile { .. } => {
+                "arguments"
+            }
             Self::Failed(_) | Self::Stack(_) => "killed_while_loading",
             Self::Interpreter { .. } => "interpreter",
         }
@@ -305,6 +364,7 @@ impl Serialize for NoRun {
 const fn exception_name(exception: &Exception) -> &'static str {
     match exception {
         Exception::DivideError => "divide_error",
+        Exception::Breakpoint => "breakpoint",
         Exception::InvalidOpcode => "invalid_opcode",
         Exception::StackFault { .. } => "stack_fault",
         Exception::PageFault(_) => "page_fault",
@@ -321,8 +381,7 @@ impl From<Call> for SystemCallRecord {
     /// @return The description.
     fn from(call: Call) -> Self {
         Self {
-            // The instruction has two bytes.
-            address: Hex(call.next.wrapping_sub(2)),
+            address: Hex(call.instruction()),
             number: call.number,
             name: syscalls::name(call.number),
             arguments: call.arguments.map(Hex),
@@ -350,39 +409,46 @@ impl Emulation {
     /// @retval `Err(NoRun)` It cannot start.
     fn load(file: &[u8], options: &RunOptions) -> Result<Self, NoRun> {
         let elf = parse(file).map_err(|refusal| NoRun::Refused(refusal.into()))?;
-        let layout = Layout::default();
-        let limits = Limits {
-            pages: file
-                .len()
-                .div_ceil(4096)
-                .saturating_add(options.max_memory.div_ceil(4096)),
-            mapping_size: u64::MAX,
-            mappings: SEGMENT_ROOM,
-            object_size: u64::try_from(file.len()).unwrap_or(u64::MAX),
-            objects: 1,
-        };
-        // The default layout has usable addresses.
-        let bounds = layout.bounds().ok_or(LoadError::NoFreeRange { size: 0 })?;
-        let mut space = AddressSpace::new(bounds, limits);
-        map_stack(&mut space, &layout)?;
-        let image = binfmt::load(file, &elf, &mut space, &layout)?;
-        if let Some(path) = &image.interpreter {
-            let path = FileText::new(path);
-            return Err(NoRun::Interpreter { path });
-        }
-        let launch = Launch {
-            path: options.arguments.first().map_or(&[], Vec::as_slice),
-            arguments: &options.arguments,
-            random: RANDOM,
-        };
-        let stack = fill_stack(&mut space, &layout, &elf, &image, &launch)?;
-
-        let mut cpu = Cpu::new();
-        cpu.set_rip(image.entry);
-        cpu.set_gpr(Gpr::Rsp, stack);
+        let given = options.files.iter().map(|(_, content)| content.len());
+        let pages = given
+            .chain([file.len(), options.max_memory])
+            .fold(0_usize, |sum, size| sum.saturating_add(size.div_ceil(4096)));
+        let name = options.program_name.as_ref();
+        let name = name.unwrap_or(&options.program_path).clone();
+        let mut arguments = vec![name];
+        arguments.extend_from_slice(&options.arguments);
+        let started = exec(&Program {
+            file,
+            elf: &elf,
+            launch: Launch {
+                path: &options.program_path,
+                arguments: &arguments,
+                environment: &options.environment,
+                random: RANDOM,
+            },
+            files: &options.files,
+            layout: Layout::default(),
+            limits: Limits {
+                pages,
+                mapping_size: u64::MAX,
+                mappings: SEGMENT_ROOM,
+                // What counts is the pages that are written.
+                object_size: u64::MAX,
+                objects: DESCRIPTORS
+                    .saturating_add(options.files.len())
+                    .saturating_add(1),
+            },
+            output_limit: options.max_output,
+        });
+        let Started {
+            cpu,
+            space,
+            process,
+            ..
+        } = started.map_err(|error| no_run(error, options))?;
         Ok(Self {
             machine: Machine::new(cpu, space, IcedDecoder),
-            process: Process::new(options.max_output).with_strict_calls(options.strict_syscalls),
+            process: process.with_strict_calls(options.strict_syscalls),
         })
     }
 
@@ -422,7 +488,7 @@ impl Emulation {
                 Exit::Limit(exhausted) => {
                     let limit = match exhausted {
                         Exhausted::Instructions => RunLimit::Instructions,
-                        Exhausted::Memory(_) => RunLimit::Memory,
+                        Exhausted::Memory(limit) => memory_limit(limit),
                     };
                     return Outcome::Limit { limit };
                 }
@@ -459,6 +525,41 @@ impl Emulation {
     }
 }
 
+/// @brief Turns a limit of the memory into one of the run.
+///
+/// @param limit The limit.
+///
+/// @return The one that the user knows.
+const fn memory_limit(limit: Limit) -> RunLimit {
+    match limit {
+        Limit::Mappings | Limit::Objects => RunLimit::Mappings,
+        _ => RunLimit::Memory,
+    }
+}
+
+/// @brief Turns the reason of the simulated kernel into the one of the report.
+///
+/// @param error Why the program did not start.
+///
+/// @param options What was given to it.
+///
+/// @return The reason.
+fn no_run(error: ExecError, options: &RunOptions) -> NoRun {
+    match error {
+        ExecError::Load(error) => NoRun::Failed(error),
+        ExecError::Stack(error) => NoRun::Stack(error),
+        ExecError::Limit(limit) => NoRun::Failed(LoadError::Limit(limit)),
+        ExecError::Interpreter(path) => NoRun::Interpreter {
+            path: FileText::new(&path),
+        },
+        ExecError::Path(index) => NoRun::GivenFile {
+            path: FileText::new(options.files.get(index).map_or(&[], |(path, _)| path)),
+        },
+        // The enum is open, and this version has no other one.
+        _ => NoRun::Failed(LoadError::NoFreeRange { size: 0 }),
+    }
+}
+
 /// @brief Turns the end that a system call decided into the outcome.
 ///
 /// @param end The end.
@@ -468,6 +569,9 @@ fn ended(end: End) -> Outcome {
     match end {
         End::Exit { code } => Outcome::Exited { code },
         End::Unknown(call) => Outcome::UnsupportedSystemCall(call.into()),
+        End::Memory(limit) => Outcome::Limit {
+            limit: memory_limit(limit),
+        },
         // The enum is open. The other end is the limit of the output.
         _ => Outcome::Limit {
             limit: RunLimit::Output,
@@ -515,6 +619,7 @@ pub fn run(file: &[u8], options: &RunOptions) -> Result<Run, NoRun> {
         limit: RunLimit::Time,
     };
     let unknown = process.unknown_calls();
+    let missing = process.files().missing();
     Ok(Run {
         schema: "tailjump.run/1",
         instructions: (outcome != timed).then_some(machine.executed()),
@@ -533,6 +638,10 @@ pub fn run(file: &[u8], options: &RunOptions) -> Result<Run, NoRun> {
         unknown_system_calls: UnknownSystemCalls {
             total: unknown.total(),
             first: unknown.first().iter().map(|call| (*call).into()).collect(),
+        },
+        missing_files: MissingFiles {
+            total: missing.total(),
+            first: missing.first().iter().map(|it| FileText::new(it)).collect(),
         },
     })
 }

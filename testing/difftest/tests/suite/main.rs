@@ -180,13 +180,20 @@ const REPORTED: &[Reported] = &[
     },
 ];
 
+/// @brief What the manual says of `cmps`, which no report has shown yet.
+const EXPECTED: &[Reported] = &[Reported {
+    case: "code f3 a6\nrip 0x100007f0\nrflags 0x202\nrcx 0x2\nrsi 0x20000100\nrdi 0x20001102",
+    id: "scas-flags-between-iterations",
+    apply: |after| after.cpu.rflags = 0x202,
+}];
+
 /// @brief The explanations about Intel can be checked without a processor of Intel:
 /// the emulator does the rest of the instruction, and the report says what is
 /// different.
 #[test]
 fn what_intel_does_is_explained_only_with_intel() {
     let mut emulator = emulated::create().unwrap();
-    for reported in REPORTED {
+    for reported in REPORTED.iter().chain(EXPECTED) {
         let case: Case = reported.case.parse().unwrap();
         let before = case.machine();
         let ours = emulator.step(&before).unwrap();
@@ -246,7 +253,8 @@ fn short_sequences_pass() {
 }
 
 /// @brief With F2 and F3, Intel has not set the flags where Unicorn has already
-/// ended. The cases are from the second report.
+/// ended. The cases are from the second report, except for the one of `cmps`, which
+/// is what the manual says.
 #[test]
 fn both_repeats_on_intel_are_explained() {
     let mut processors = available().unwrap();
@@ -260,6 +268,7 @@ fn both_repeats_on_intel_are_explained() {
         "code f2 f3 2e af\nrip 0x10000499\nrax 0x7fffffff\nrcx 0x100000000\n\
          rdi 0x123456789588\nmemory 0x123456789588 ff ff ff 7f",
         "code f2 26 f2 f3 43 40 af\nrip 0x100004dc\nrcx 0x100000000\nrdi 0x200024fa",
+        "code f2 f3 a7\nrip 0x10000000\nrcx 0x2\nrsi 0x20000100\nrdi 0x20001100",
     ] {
         let case: Case = text.parse().unwrap();
         let before = case.machine();

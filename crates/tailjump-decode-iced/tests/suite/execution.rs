@@ -121,12 +121,12 @@ fn a_program_can_write_the_instruction_that_comes_next() {
         0x6a, 5,    // push 5
         0x59, // pop rcx
         0xf3, 0xaa, // rep stosb
-        0x0f, 0x0b, // ud2
+        0x0f, 0xa2, // cpuid
         0xcc,
     ]);
     let unsupported = StepError::Unsupported {
         length: 2,
-        mnemonic: "ud2".to_owned(),
+        mnemonic: "cpuid".to_owned(),
     };
     assert_eq!(end, Err(unsupported));
     assert_eq!(cpu.gpr(Gpr::Rax), 0x42);

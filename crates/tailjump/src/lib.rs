@@ -60,7 +60,8 @@ pub use disassembly::{
 };
 pub use entropy::{COMPRESSED_ENTROPY, COMPRESSED_WINDOW};
 pub use execution::{
-    NoRun, Outcome, Piece, Run, RunLimit, RunOptions, SystemCallRecord, UnknownSystemCalls, run,
+    MissingFiles, NoRun, Outcome, Piece, Run, RunLimit, RunOptions, SystemCallRecord,
+    UnknownSystemCalls, run,
 };
 pub use finding::{Finding, Hex, Value};
 pub use indicators::{HIGH_ENTROPY, UPX_MAGIC};

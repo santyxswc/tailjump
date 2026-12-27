@@ -36,7 +36,7 @@ fn names() -> BTreeMap<String, &'static str> {
     let mut names = BTreeMap::new();
     for operation in operations() {
         match operation {
-            "lods" | "movs" | "scas" | "stos" => {
+            "cmps" | "lods" | "movs" | "scas" | "stos" => {
                 for suffix in ["b", "w", "d", "q"] {
                     names.insert(format!("{operation}{suffix}"), operation);
                 }
@@ -180,6 +180,8 @@ mod tests {
         assert_eq!(operation_of(Code::Movsd_m32_m32), Some("movs"));
         // The SSE2 instruction with the same name, and a control register.
         assert_eq!(operation_of(Code::Movsd_xmm_xmmm64), None);
+        assert_eq!(operation_of(Code::Cmpsd_m32_m32), Some("cmps"));
+        assert_eq!(operation_of(Code::Cmpsd_xmm_xmmm64_imm8), None);
         assert_eq!(operation_of(Code::Mov_cr_r64), None);
         assert_eq!(operation_of(Code::Jne_rel8_64), Some("jcc"));
         assert_eq!(operation_of(Code::Cpuid), None);

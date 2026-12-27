@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Programs packed with UPX 3.96, 4.2.4, 5.0.0 and 5.3.1 unpack themselves under `tailjump run` and get to the original program. Those without a C library run to their end. `cargo xtask syscall-diff` compares each static one with the kernel up to that point: the initial stack, every system call, and all the memory at the original entry point. `docs/running.md` has the results.
+- Fourteen system calls: `read`, `pread64`, `open`, `openat`, `close`, `lseek`, `readlink`, `ftruncate`, `memfd_create`, `mmap`, `mprotect`, `munmap`, `msync` and `brk`, with the errors of Linux in its order. A program can open itself and what `RunOptions::files` has. No other file exists for it, and the report lists what it looked for in the new field `missing_files`.
+- `tailjump run` has the options `--program-path`, `--argv0`, `--env` and `--clear-env`. The limit `mappings` is new in the report.
+- Four instructions: `cmps`, `int3`, `loop` and `ud2`. A breakpoint is an exception of its own, and `SIGTRAP`.
+- In `tailjump-linux`, `exec` starts a program in one call, and `dispatch_with` tells an observer every byte that a system call writes and every change that it makes to the mappings. In `tailjump-core`, `write_object_with` tells the pages of a write to an object.
+
+### Changed
+
+- A program sees `/home/user/program` as its path and its name, and not the path that was given to `tailjump`. It has a small environment, and the auxiliary vector and the layout of the stack are those of Linux.
+- In the library, `RunOptions::arguments` no longer has the name of the program. It is `program_name`.
+
 ## [0.3.0] - 2026-12-27
 
 tailjump now executes. It has the integer instructions that the UPX stubs use, checked against a real processor and against Unicorn, and it runs static programs without a C library. It does not unpack anything yet.

@@ -10,9 +10,8 @@
 //! @brief Makes the stack that a program starts with.
 //!
 //! The order of what is in it is that of `create_elf_tables`
-//! (`fs/binfmt_elf.c`, v6.18). It is well formed and not complete: there is no
-//! environment, and the auxiliary vector does not have the entries about the
-//! user, the processor and the vDSO.
+//! (`fs/binfmt_elf.c`, v6.18). `cargo xtask syscall-diff` compares it with the
+//! one of a real process.
 
 use alloc::vec::Vec;
 use core::error::Error;
@@ -21,7 +20,7 @@ use core::fmt;
 use tailjump_core::mem::{
     AddressSpace, Backing, Limit, MapError, Overlap, PAGE_SIZE, PageRange, Permissions, WriteError,
 };
-use tailjump_elf::{Elf, SegmentKind};
+use tailjump_elf::Elf;
 
 use super::image::Image;
 use super::layout::Layout;
@@ -43,6 +42,25 @@ const LONGEST_ARGUMENT: usize = 32 * 4096;
 /// the limit of the stack.
 const ARGUMENTS_LIMIT: u64 = SIZE_LIMIT / 4;
 
+/// @brief `AT_PLATFORM`, with its NUL.
+const PLATFORM: &[u8] = b"x86_64\0";
+
+/// @brief The user and the group of the process: the first ones that a system
+/// gives to a person.
+const USER: u64 = 1000;
+
+/// @brief `AT_HWCAP`: the register EDX of the leaf 1 of `cpuid`. It has only the
+/// bit of `cmov`, the one that the engine executes.
+const CAPABILITIES: u64 = 1 << 15;
+
+/// @brief `AT_MINSIGSTKSZ`: the largest frame of a signal. This is the constant
+/// `MINSIGSTKSZ`; the kernel adds what the registers of the processor need.
+const SIGNAL_STACK: u64 = 2048;
+
+/// @brief `AT_RSEQ_FEATURE_SIZE` and `AT_RSEQ_ALIGN`: the size of the used part
+/// of `struct rseq`, and its alignment.
+const RSEQ: [u64; 2] = [28, 32];
+
 /// @brief What `execve` receives about a program, and the kernel adds.
 #[derive(Debug, Clone, Copy)]
 pub struct Launch<'a> {
@@ -50,6 +68,9 @@ pub struct Launch<'a> {
     pub path: &'a [u8],
     /// @brief The arguments. The first one is the name of the program.
     pub arguments: &'a [Vec<u8>],
+    /// @brief The environment, `NAME=VALUE` in each string. Linux does not look
+    /// at what they say.
+    pub environment: &'a [Vec<u8>],
     /// @brief The bytes at `AT_RANDOM`. The kernel takes them at random, and a
     /// reproducible run needs them to be always the same.
     pub random: [u8; 16],
@@ -61,7 +82,7 @@ pub struct Launch<'a> {
 pub enum StackError {
     /// @brief The arguments are too long (`E2BIG`).
     TooLong,
-    /// @brief An argument has a NUL inside, so it cannot be passed.
+    /// @brief An argument or a variable has a NUL inside, so it cannot be passed.
     Nul,
     /// @brief A segment of the file took the place of the stack. Linux kills the
     /// process.
@@ -78,8 +99,10 @@ impl fmt::Display for StackError {
     /// @return The result of writing.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::TooLong => f.write_str("the arguments are too long (E2BIG)"),
-            Self::Nul => f.write_str("an argument has a NUL byte inside"),
+            Self::TooLong => f.write_str("the arguments and the environment are too long (E2BIG)"),
+            Self::Nul => {
+                f.write_str("an argument or a variable of the environment has a NUL byte inside")
+            }
             Self::Replaced => f.write_str("a segment of the file is where the stack goes"),
             Self::Limit(limit) => limit.fmt(f),
         }
@@ -212,23 +235,29 @@ pub fn fill_stack(
             .map_err(|_| StackError::Replaced)?;
     }
 
-    // From the end down: eight zeros, the strings and the random bytes.
+    // From the end down: eight zeros, the strings, the name of the platform and
+    // the random bytes.
     let mut pointer = top.saturating_sub(8);
     let path = push_string(space, &mut pointer, launch.path)?;
-    let mut arguments = Vec::new();
-    for argument in launch.arguments.iter().rev() {
-        arguments.push(push_string(space, &mut pointer, argument)?);
-    }
-    arguments.reverse();
-    let random = (pointer & !0xf).saturating_sub(16);
+    let environment = push_strings(space, &mut pointer, launch.environment)?;
+    let arguments = push_strings(space, &mut pointer, launch.arguments)?;
+    let platform = (pointer & !0xf).saturating_sub(7);
+    space.write(platform, PLATFORM)?;
+    let random = platform.saturating_sub(16);
     space.write(random, &launch.random)?;
 
     let count = u64::try_from(arguments.len()).unwrap_or(u64::MAX);
     let mut words = Vec::from([count]);
     words.extend(arguments);
-    // The ends of the arguments and of the environment, which is empty.
-    words.extend([0, 0]);
-    words.extend(auxiliary_vector(elf, image, random, path));
+    words.push(0);
+    words.extend(environment);
+    words.push(0);
+    let strings = Strings {
+        platform,
+        random,
+        path,
+    };
+    words.extend(auxiliary_vector(elf, image, &strings));
     let bytes: Vec<u8> = words.into_iter().flat_map(u64::to_le_bytes).collect();
     let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
     let start = random.saturating_sub(size) & !0xf;
@@ -236,7 +265,7 @@ pub fn fill_stack(
     Ok(start)
 }
 
-/// @brief Checks that the arguments can be passed.
+/// @brief Checks that the arguments and the environment can be passed.
 ///
 /// @param launch What the program receives.
 ///
@@ -244,7 +273,8 @@ pub fn fill_stack(
 ///
 /// @retval `Err(StackError)` They are too long, or have a NUL.
 fn check_arguments(launch: &Launch<'_>) -> Result<(), StackError> {
-    let strings = launch.arguments.iter().map(Vec::as_slice);
+    let strings = launch.arguments.iter().chain(launch.environment);
+    let strings = strings.map(Vec::as_slice);
     let mut total: u64 = 0;
     for string in strings.chain([launch.path]) {
         if string.contains(&0) {
@@ -287,36 +317,95 @@ fn push_string(
     Ok(*pointer)
 }
 
-/// @brief The auxiliary vector: pairs of a type and a value.
+/// @brief Writes strings below an address, so that the first one is the lowest.
+///
+/// @param space The memory.
+///
+/// @param\[in,out\] pointer The address. It becomes that of the first string.
+///
+/// @param strings The strings.
+///
+/// @return The address of each one.
+///
+/// @retval `Err(StackError)` They cannot be written.
+fn push_strings(
+    space: &mut AddressSpace,
+    pointer: &mut u64,
+    strings: &[Vec<u8>],
+) -> Result<Vec<u64>, StackError> {
+    let mut addresses = Vec::new();
+    for string in strings.iter().rev() {
+        addresses.push(push_string(space, pointer, string)?);
+    }
+    addresses.reverse();
+    Ok(addresses)
+}
+
+/// @brief The addresses of what the auxiliary vector points at.
+struct Strings {
+    /// @brief The name of the platform.
+    platform: u64,
+    /// @brief The random bytes.
+    random: u64,
+    /// @brief The path of the program.
+    path: u64,
+}
+
+/// @brief The auxiliary vector: pairs of a type and a value, in the order of
+/// `create_elf_tables` (`fs/binfmt_elf.c`, v6.18).
 ///
 /// @param elf The headers of the file.
 ///
 /// @param image Where the file is.
 ///
-/// @param random Address of the random bytes.
-///
-/// @param path Address of the path of the program.
+/// @param strings What is next to it in the stack.
 ///
 /// @return The words, `AT_NULL` included.
-fn auxiliary_vector(elf: &Elf<'_>, image: &Image, random: u64, path: u64) -> Vec<u64> {
+fn auxiliary_vector(elf: &Elf<'_>, image: &Image, strings: &Strings) -> Vec<u64> {
     let header = elf.header();
-    let table = header.e_phoff;
-    let has_table = elf.segments().iter().any(|segment| {
-        segment.kind() == SegmentKind::Load
-            && segment.p_offset <= table
-            && table < segment.p_offset.saturating_add(segment.p_filesz)
-    });
-    let mut words = Vec::new();
-    // AT_PAGESZ
-    words.extend([6, PAGE_SIZE]);
-    // Linux gives an address that means nothing if no segment has the headers.
-    if has_table {
+    let [feature_size, alignment] = RSEQ;
+    let entries = [
+        // AT_SYSINFO_EHDR. There is no vDSO, and the C libraries take a zero
+        // for that. The entry is here so that the stack has the same size.
+        [33, 0],
+        // AT_MINSIGSTKSZ
+        [51, SIGNAL_STACK],
+        // AT_HWCAP
+        [16, CAPABILITIES],
+        // AT_PAGESZ
+        [6, PAGE_SIZE],
+        // AT_CLKTCK
+        [17, 100],
         // AT_PHDR, AT_PHENT and AT_PHNUM
-        words.extend([3, image.program_headers]);
-        words.extend([4, header.e_phentsize.into()]);
-        words.extend([5, header.e_phnum.into()]);
-    }
-    // AT_ENTRY, AT_RANDOM, AT_EXECFN and AT_NULL
-    words.extend([9, image.entry, 25, random, 31, path, 0, 0]);
-    words
+        [3, image.program_headers],
+        [4, header.e_phentsize.into()],
+        [5, header.e_phnum.into()],
+        // AT_BASE, the address of the interpreter
+        [7, 0],
+        // AT_FLAGS
+        [8, 0],
+        // AT_ENTRY
+        [9, image.entry],
+        // AT_UID, AT_EUID, AT_GID and AT_EGID
+        [11, USER],
+        [12, USER],
+        [13, USER],
+        [14, USER],
+        // AT_SECURE
+        [23, 0],
+        // AT_RANDOM
+        [25, strings.random],
+        // AT_HWCAP2
+        [26, 0],
+        // AT_EXECFN
+        [31, strings.path],
+        // AT_PLATFORM
+        [15, strings.platform],
+        // AT_RSEQ_FEATURE_SIZE and AT_RSEQ_ALIGN
+        [27, feature_size],
+        [28, alignment],
+        // AT_NULL
+        [0, 0],
+    ];
+    entries.concat()
 }

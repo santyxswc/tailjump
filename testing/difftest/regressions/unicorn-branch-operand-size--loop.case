@@ -1,0 +1,4 @@
+# loop with the prefix 66, taken because RCX is not 0 after the subtraction.
+code 66 e2 45
+rip 0x100004d4
+rflags 0x202

@@ -9,6 +9,7 @@
 
 //! @brief The `run` command.
 
+use std::ffi::OsString;
 use std::io::{self, Write};
 use std::time::Duration;
 
@@ -29,20 +30,7 @@ pub fn run(options: &EmulationOptions) -> Exit {
         Ok(input) => input,
         Err(exit) => return exit,
     };
-    // The program finds what the analyst typed, as if a shell had started it.
-    let own_name = options.file.as_os_str();
-    let arguments = std::iter::once(own_name)
-        .chain(options.arguments.iter().map(AsRef::as_ref))
-        .map(|argument| argument.as_encoded_bytes().to_vec())
-        .collect();
-    let run_options = RunOptions {
-        arguments,
-        max_instructions: options.max_instructions,
-        timeout: Duration::from_secs(options.timeout),
-        max_output: options.max_output,
-        strict_syscalls: options.strict_syscalls,
-        ..RunOptions::default()
-    };
+    let run_options = translate(options);
     let result = match tailjump::run(&file, &run_options) {
         Ok(result) => result,
         Err(error) => return explain(&name, &error, options.format),
@@ -56,6 +44,42 @@ pub fn run(options: &EmulationOptions) -> Exit {
         output::complain(&format!("{name}: {}", describe(&result.outcome)));
     }
     output::finish(written, exit)
+}
+
+/// @brief Turns the arguments of the command into the options of the library.
+///
+/// The path of the file is not in them: the program could read it.
+///
+/// @param options The arguments of the command.
+///
+/// @return The options.
+fn translate(options: &EmulationOptions) -> RunOptions {
+    let bytes = |text: &OsString| text.as_encoded_bytes().to_vec();
+    let mut run = RunOptions {
+        program_name: options.argv0.as_ref().map(bytes),
+        arguments: options.arguments.iter().map(bytes).collect(),
+        max_instructions: options.max_instructions,
+        timeout: Duration::from_secs(options.timeout),
+        max_output: options.max_output,
+        strict_syscalls: options.strict_syscalls,
+        ..RunOptions::default()
+    };
+    if let Some(path) = &options.program_path {
+        run.program_path = bytes(path);
+    }
+    if options.clear_env {
+        run.environment.clear();
+    }
+    for variable in options.env.iter().map(bytes) {
+        let name = |text: &[u8]| text.iter().take_while(|byte| **byte != b'=').count();
+        let size = name(&variable);
+        let same = |old: &Vec<u8>| old.get(..=size) == variable.get(..=size);
+        match run.environment.iter_mut().find(|old| same(old)) {
+            Some(old) => *old = variable,
+            None => run.environment.push(variable),
+        }
+    }
+    run
 }
 
 /// @brief Decides the exit code of a run.
@@ -133,6 +157,7 @@ fn describe(outcome: &Outcome) -> String {
             RunLimit::Instructions => "it reached the limit set by --max-instructions",
             RunLimit::Time => "it reached the limit set by --timeout",
             RunLimit::Output => "it reached the limit set by --max-output",
+            RunLimit::Mappings => "it divided its memory in too many pieces",
             // The enum is open. The other limit has no option.
             _ => "it used all the memory that the emulator gives",
         }
@@ -201,11 +226,38 @@ fn write_text(out: &mut dyn Write, name: &str, result: &Run) -> io::Result<()> {
             }
             writeln!(out)?;
         }
-        let kept = u64::try_from(unknown.first.len()).unwrap_or(u64::MAX);
-        let rest = unknown.total.saturating_sub(kept);
-        if rest > 0 {
-            writeln!(out, "  and {rest} more")?;
+        more(out, unknown.total, unknown.first.len())?;
+    }
+    let missing = &result.missing_files;
+    if missing.total > 0 {
+        writeln!(
+            out,
+            "\nfiles that do not exist for the program: {}",
+            missing.total
+        )?;
+        for path in &missing.first {
+            writeln!(out, "  {path}")?;
         }
+        more(out, missing.total, missing.first.len())?;
+    }
+    Ok(())
+}
+
+/// @brief Says how many entries of a list are not shown.
+///
+/// @param out Destination.
+///
+/// @param total How many there were.
+///
+/// @param shown How many are shown.
+///
+/// @return Nothing.
+///
+/// @retval `Err(io::Error)` The destination failed.
+fn more(out: &mut dyn Write, total: u64, shown: usize) -> io::Result<()> {
+    let rest = total.saturating_sub(u64::try_from(shown).unwrap_or(u64::MAX));
+    if rest > 0 {
+        writeln!(out, "  and {rest} more")?;
     }
     Ok(())
 }

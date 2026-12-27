@@ -46,8 +46,10 @@ const STEPS: usize = 128;
 /// @brief Sequences that a thread takes each time.
 const PART: u32 = 500;
 /// @brief Operations that are not in a sequence: those that leave it, and `hlt`,
-/// which never completes.
-const EXCLUDED: [&str; 6] = ["call", "hlt", "jcc", "jmp", "ret", "syscall"];
+/// `int3` and `ud2`, which never complete.
+const EXCLUDED: [&str; 9] = [
+    "call", "hlt", "int3", "jcc", "jmp", "loop", "ret", "syscall", "ud2",
+];
 /// @brief Number of RCX.
 const RCX: usize = 1;
 /// @brief Number of RSP.

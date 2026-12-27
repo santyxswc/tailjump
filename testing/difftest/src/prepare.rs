@@ -181,7 +181,7 @@ fn implicit(case: &mut Case, instruction: &Instruction, operation: &str, random:
         "sar" | "shl" | "shr" | "shld" | "shrd" if random.chance(80) => {
             gpr[RCX] = gpr[RCX] & !0xff | u64::from(random.count());
         }
-        "lods" | "movs" | "scas" | "stos" => {
+        "cmps" | "lods" | "loop" | "movs" | "scas" | "stos" => {
             gpr[RCX] = match random.below(8) {
                 0 | 1 => 0,
                 2 | 3 => 1,
@@ -318,6 +318,16 @@ fn contents(case: &mut Case, instruction: &Instruction, operation: &str, random:
         }
     }
     match operation {
+        "cmps" if random.chance(40) => {
+            // Two elements that are equal.
+            let value = random.value().to_le_bytes();
+            let size = instruction.memory_size().size().min(8);
+            for operand in 0..instruction.op_count() {
+                if let Some(address) = address(instruction, operand, &case.cpu) {
+                    patch(case, address, &value[..size]);
+                }
+            }
+        }
         "ret" => {
             let value = destination(random).to_le_bytes();
             patch(case, case.cpu.gpr[RSP], &value);

@@ -509,6 +509,7 @@ dependencies = [
  "syn 3.0.10",
  "tailjump",
  "tailjump-core",
+ "tailjump-decode-iced",
  "tailjump-elf",
  "tailjump-linux",
 ]

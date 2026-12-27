@@ -284,6 +284,16 @@ jobs:
           ./dev.sh sh -c 'TAILJUMP_KERNEL_DIFF=1
           cargo xtask load-diff --exact --mutants 0 --programs samples/out' |
           tee -a "$GITHUB_STEP_SUMMARY"
+      # The same with what each packed program does until it has unpacked itself.
+      - name: Compare the system calls of each packed sample with the kernel
+        env:
+          TAILJUMP_SECCOMP: unconfined
+        run: |
+          {
+            echo '```text'
+            ./dev.sh sh -c 'TAILJUMP_KERNEL_DIFF=1 cargo run --release --locked -p xtask -- syscall-diff'
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
   dependencies:
     name: Dependencies

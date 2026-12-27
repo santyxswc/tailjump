@@ -45,19 +45,35 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+mod brk;
+mod close;
 mod exit;
 mod exit_group;
+mod ftruncate;
+mod lseek;
+mod memfd_create;
+mod mmap;
+mod mprotect;
+mod msync;
+mod munmap;
 mod names;
+mod open;
+mod openat;
+mod pread64;
+mod read;
+mod readlink;
+mod user;
 mod write;
 
 use core::ops::ControlFlow;
 
 use tailjump_core::cpu::Cpu;
 use tailjump_core::inst::Gpr;
-use tailjump_core::mem::AddressSpace;
+use tailjump_core::mem::{AddressSpace, Limit, ObjectError};
 
 pub use names::name;
 
+use crate::effects::{Effects, Observer};
 use crate::errno::Errno;
 use crate::process::{Call, Process};
 
@@ -69,17 +85,60 @@ pub struct Context<'a> {
     pub space: &'a mut AddressSpace,
     /// @brief The process.
     pub process: &'a mut Process,
+    /// @brief Where every change to the memory has to be told.
+    pub effects: Effects<'a>,
 }
 
-/// @brief What a system call answers.
+/// @brief What a system call answers: a value for RAX, or why there is none.
+pub type Answer = Result<u64, Failure>;
+
+/// @brief Why a system call gives no value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Answer {
-    /// @brief A value for RAX.
-    Value(u64),
+pub enum Failure {
     /// @brief An error, which goes to RAX as a negative number.
     Error(Errno),
     /// @brief The program does not continue.
     End(End),
+}
+
+impl From<Errno> for Failure {
+    /// @brief Wraps an error for the program.
+    ///
+    /// @param error The error.
+    ///
+    /// @return The failure.
+    fn from(error: Errno) -> Self {
+        Self::Error(error)
+    }
+}
+
+impl From<Limit> for Failure {
+    /// @brief Ends the program at a limit of the emulator.
+    ///
+    /// Linux would have done what the program asked for. An error would make it
+    /// follow a path that it does not follow in a real machine.
+    ///
+    /// @param limit The limit.
+    ///
+    /// @return The failure.
+    fn from(limit: Limit) -> Self {
+        Self::End(End::Memory(limit))
+    }
+}
+
+impl From<ObjectError> for Failure {
+    /// @brief Turns an error about an object into the end of the program.
+    ///
+    /// @param error The error.
+    ///
+    /// @return The failure.
+    fn from(error: ObjectError) -> Self {
+        match error {
+            ObjectError::Limit(limit) => limit.into(),
+            // The descriptors hold their objects, so this does not happen.
+            _ => Errno::Ebadf.into(),
+        }
+    }
 }
 
 /// @brief Why the program does not continue after a system call.
@@ -94,6 +153,9 @@ pub enum End {
     },
     /// @brief It wrote more than the limit. What fits was kept.
     OutputLimit,
+    /// @brief It needs more memory of the host than was granted, or more pieces
+    /// of it. Linux would have given it.
+    Memory(Limit),
     /// @brief The simulated kernel does not have that call, and the process was
     /// made with [`Process::with_strict_calls`].
     Unknown(Call),
@@ -122,14 +184,30 @@ impl SystemCall {
 }
 
 /// @brief The system calls, by number.
-pub static TABLE: &[SystemCall] = &[write::CALL, exit::CALL, exit_group::CALL];
+pub static TABLE: &[SystemCall] = &[
+    read::CALL,
+    write::CALL,
+    open::CALL,
+    close::CALL,
+    lseek::CALL,
+    mmap::CALL,
+    mprotect::CALL,
+    munmap::CALL,
+    brk::CALL,
+    pread64::CALL,
+    msync::CALL,
+    exit::CALL,
+    ftruncate::CALL,
+    readlink::CALL,
+    exit_group::CALL,
+    openat::CALL,
+    memfd_create::CALL,
+];
 
-/// @brief Answers the system call that the registers describe.
+/// @brief Answers the system call that the registers describe, for a caller that
+/// does not need to know what it does to the memory.
 ///
-/// RCX and R11 are not touched here: the processor already wrote them when it
-/// executed `syscall`.
-///
-/// @param cpu The registers, after `syscall`. RAX receives the answer.
+/// @param cpu What [`dispatch_with`] receives.
 ///
 /// @param space The memory.
 ///
@@ -140,6 +218,30 @@ pub fn dispatch(
     cpu: &mut Cpu,
     space: &mut AddressSpace,
     process: &mut Process,
+) -> ControlFlow<End> {
+    dispatch_with(cpu, space, process, &mut ())
+}
+
+/// @brief Answers the system call that the registers describe, and tells what it
+/// does to the memory.
+///
+/// RCX and R11 are not touched here: the processor already wrote them when it
+/// executed `syscall`.
+///
+/// @param cpu The registers, after `syscall`. RAX receives the answer.
+///
+/// @param space The memory.
+///
+/// @param process The process.
+///
+/// @param observer Receives every change to the memory, in order.
+///
+/// @return Whether the program continues.
+pub fn dispatch_with(
+    cpu: &mut Cpu,
+    space: &mut AddressSpace,
+    process: &mut Process,
+    observer: &mut dyn Observer,
 ) -> ControlFlow<End> {
     // The bytes in memory order, so the first four are EAX.
     let [a, b, c, d, ..] = cpu.gpr(Gpr::Rax).to_le_bytes();
@@ -160,15 +262,16 @@ pub fn dispatch(
         cpu,
         space,
         process,
+        effects: Effects { call, observer },
     };
     let answer = match known {
         Some(known) => (known.run)(&mut context, &call.arguments),
         None => unknown(&mut context, call),
     };
     let value = match answer {
-        Answer::Value(value) => value,
-        Answer::Error(error) => error.register(),
-        Answer::End(end) => return ControlFlow::Break(end),
+        Ok(value) => value,
+        Err(Failure::Error(error)) => error.register(),
+        Err(Failure::End(end)) => return ControlFlow::Break(end),
     };
     context.cpu.set_gpr(Gpr::Rax, value);
     ControlFlow::Continue(())
@@ -184,8 +287,8 @@ pub fn dispatch(
 fn unknown(context: &mut Context<'_>, call: Call) -> Answer {
     context.process.unknown.push(call);
     if context.process.strict {
-        Answer::End(End::Unknown(call))
+        Err(Failure::End(End::Unknown(call)))
     } else {
-        Answer::Error(Errno::Enosys)
+        Err(Errno::Enosys.into())
     }
 }

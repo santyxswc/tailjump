@@ -16,6 +16,7 @@ use std::ffi::OsString;
 use std::num::ParseIntError;
 use std::path::PathBuf;
 
+use clap::builder::{OsStringValueParser, TypedValueParser};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 /// @brief Default of `--max-size`: 256 MiB.
@@ -181,6 +182,31 @@ pub struct EmulationOptions {
         help = "Stop at a system call that the emulator does not have, instead of returning ENOSYS"
     )]
     pub strict_syscalls: bool,
+    /// @brief The path that the program sees as its own.
+    #[arg(
+        long,
+        value_name = "PATH",
+        help = "Path that the program sees as its own [default: /home/user/program]"
+    )]
+    pub program_path: Option<OsString>,
+    /// @brief The name of the program, its argument 0.
+    #[arg(
+        long,
+        value_name = "NAME",
+        help = "Argument 0 of the program, instead of its path"
+    )]
+    pub argv0: Option<OsString>,
+    /// @brief Variables for the environment of the program.
+    #[arg(
+        long,
+        value_name = "NAME=VALUE",
+        value_parser = OsStringValueParser::new().try_map(variable),
+        help = "Add or replace a variable in the environment of the program"
+    )]
+    pub env: Vec<OsString>,
+    /// @brief Whether the environment starts empty.
+    #[arg(long, help = "Start without the default environment")]
+    pub clear_env: bool,
     /// @brief The arguments of the program, after its name.
     #[arg(last = true, value_name = "ARGS", help = "Arguments for the program")]
     pub arguments: Vec<OsString>,
@@ -205,6 +231,24 @@ fn address(text: &str) -> Result<u64, ParseIntError> {
     match text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
         Some(digits) => u64::from_str_radix(digits, 16),
         None => text.parse(),
+    }
+}
+
+/// @brief Checks a variable of the command line.
+///
+/// @param text The argument.
+///
+/// @return The same argument.
+///
+/// @retval `Err(&str)` It has no name or no value.
+fn variable(text: OsString) -> Result<OsString, &'static str> {
+    match text
+        .as_encoded_bytes()
+        .iter()
+        .position(|byte| *byte == b'=')
+    {
+        None | Some(0) => Err("it is not NAME=VALUE"),
+        Some(_) => Ok(text),
     }
 }
 
