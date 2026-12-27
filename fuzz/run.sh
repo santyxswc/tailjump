@@ -27,7 +27,7 @@ case $seconds in
 esac
 # libFuzzer reads 0 as no limit.
 [ "$seconds" -gt 0 ] || usage
-[ $# -gt 0 ] || set -- parse headers truncate decode load disassemble step run syscall
+[ $# -gt 0 ] || set -- parse headers truncate decode load disassemble step run syscall write unpack
 
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
@@ -56,6 +56,11 @@ for target in "$@"; do
             seeds=
             set -- -max_len=600
             ;;
+        unpack)
+            seeds=unpack_seeds
+            # The limits and the longest program.
+            set -- -max_len=517
+            ;;
         *)
             seeds=seeds
             # 70000 bytes hold the header and the largest program header table.
@@ -68,7 +73,7 @@ for target in "$@"; do
     fi
     echo "== $target: ${seconds}s"
     if cargo fuzz run --fuzz-dir "$fuzz" --target "$triple" "$target" "$corpus" -- \
-        -max_total_time="$seconds" "$@" >"$log" 2>&1; then
+        -max_total_time="$seconds" -timeout=60 "$@" >"$log" 2>&1; then
         grep -E '^#[0-9]+.*cov:' "$log" | tail -n 1
     else
         tail -n 80 "$log"

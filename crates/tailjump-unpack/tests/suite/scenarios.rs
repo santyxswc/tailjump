@@ -1,0 +1,452 @@
+/*
+ * @file scenarios.rs
+ * @brief What the engine finds in programs that are known.
+ * @author Santiago Caicedo
+ * @date 2026-12-27
+ * @since 0.4.0
+ * @copyright Apache-2.0
+ */
+
+//! @brief What the engine finds in programs that are known.
+
+use tailjump_core::mem::{Access, PAGE_SIZE};
+use tailjump_unpack::evidence::{Group, OepStrategy, Scene, Signal, Weights};
+use tailjump_unpack::{Config, Doubt, Dump, Ending, PackerType, Rebuilder, Standing, Verdict};
+
+use crate::kernel;
+use crate::machine::{Analysis, CODE, analyse, machine};
+use crate::programs::{self, OTHER, TARGET, code, hidden};
+
+/// @brief Analyses a program that has everything that it needs. The result has
+/// to be the same whatever the size of the cache and of the slices is.
+///
+/// @param code The program.
+///
+/// @param config How, made again for each run.
+///
+/// @return What was found.
+fn check(code: &[u8], config: impl Fn() -> Config) -> Analysis {
+    let expected = analyse(machine(code, 1000), config(), 1 << 20, u64::MAX);
+    let dump = |analysis: &Analysis| {
+        let entry = analysis.1.as_ref()?;
+        assert_eq!(
+            entry.machine().cpu(),
+            &entry.dump().expect("small").dump().cpu
+        );
+        Some((
+            entry.dump().expect("small").dump().clone(),
+            entry.system().calls,
+        ))
+    };
+    for cache in [0, 1, 64] {
+        for slice in [1, 7, 100] {
+            let mut machine = machine(code, 1000);
+            machine.set_cache(cache);
+            let analysis = analyse(machine, config(), 1 << 20, slice);
+            assert_eq!(analysis.0, expected.0, "cache {cache}, slice {slice}");
+            assert_eq!(dump(&analysis), dump(&expected));
+        }
+    }
+    expected
+}
+
+/// @brief The names of the evidence of a candidate.
+///
+/// @param analysis The analysis.
+///
+/// @param id The number of the candidate.
+///
+/// @return The names.
+fn evidence(analysis: &Analysis, id: u16) -> Vec<&'static str> {
+    let candidate = &analysis.0.candidates[usize::from(id) - 1];
+    assert_eq!(candidate.id, id);
+    let names = candidate.evidence.iter().map(|found| found.signal.name);
+    names.collect()
+}
+
+/// @brief Says that the program starts at an address, as a profile would.
+struct Known(u64);
+
+/// @brief The signal of [`Known`].
+const KNOWN: Signal = Signal {
+    name: "known",
+    group: Group::Declared,
+    weight: 1,
+    meaning: "the test says so",
+};
+
+impl OepStrategy for Known {
+    /// @brief Compares the address.
+    ///
+    /// @param scene The program.
+    ///
+    /// @param\[out\] found Receives the signal.
+    fn on_arrival(&self, scene: &Scene<'_>, found: &mut Vec<Signal>) {
+        assert_eq!(scene.start, CODE);
+        assert_eq!(scene.cpu.rip(), scene.candidate.address);
+        if scene.candidate.address == self.0 {
+            found.push(KNOWN);
+        }
+    }
+}
+
+/// @brief The usual configuration and [`Known`].
+///
+/// @param address The address.
+///
+/// @return The configuration.
+fn knowing(address: u32) -> Config {
+    let mut config = Config::default();
+    config.strategies.push(Box::new(Known(address.into())));
+    config
+}
+
+#[test]
+fn a_program_that_generates_nothing_has_no_candidates() {
+    let program = code().exit(3).0;
+    let (report, entry) = check(&program, Config::default);
+    assert_eq!(report.verdict, Verdict::NothingGenerated);
+    assert_eq!(report.verdict.candidate(), None);
+    assert_eq!(report.packer_type, None);
+    assert_eq!(report.ending, Some(Ending::System(3)));
+    assert_eq!((report.candidates.len(), report.layers.len()), (0, 1));
+    assert!(entry.is_none());
+}
+
+#[test]
+fn how_a_program_runs_changes_nothing() {
+    for program in programs::all() {
+        let (report, _) = check(&program, Config::default);
+        assert_ne!(report.verdict, Verdict::NothingGenerated);
+    }
+}
+
+#[test]
+fn one_kind_of_evidence_is_not_enough() {
+    let analysis = check(&programs::one_layer(), Config::default);
+    assert_eq!(evidence(&analysis, 1), ["last_transition"]);
+    let (report, entry) = analysis;
+    let doubt = Doubt::LittleEvidence;
+    assert_eq!(
+        report.verdict,
+        Verdict::Inconclusive {
+            candidate: 1,
+            doubt
+        }
+    );
+    assert_eq!(report.candidates[0].standing, Standing::Inconclusive(doubt));
+    assert_eq!(report.packer_type, Some(PackerType::I));
+    // It can be dumped all the same, and nothing of it was executed.
+    let session = entry.expect("a snapshot").dump().expect("small");
+    let dump = session.dump();
+    assert_eq!(dump.cpu.rip(), u64::from(TARGET));
+    let length = hidden().len();
+    assert_eq!(dump.read(TARGET.into(), length), Some(hidden()));
+    assert_eq!(dump.trampoline, None);
+}
+
+#[test]
+fn a_second_opinion_confirms() {
+    let (report, _) = check(&programs::one_layer(), || knowing(TARGET));
+    assert_eq!(report.verdict, Verdict::Confirmed { candidate: 1 });
+    assert_eq!(report.candidates[0].score, 3);
+}
+
+#[test]
+fn the_weights_are_data() {
+    let config = || Config {
+        weights: Weights::from([("known", 0)]),
+        ..knowing(TARGET)
+    };
+    let (report, _) = check(&programs::one_layer(), config);
+    assert_eq!(report.candidates[0].score, 2);
+    // What weighs nothing confirms nothing.
+    assert!(matches!(report.verdict, Verdict::Inconclusive { .. }));
+}
+
+#[test]
+fn each_layer_supersedes_the_one_before() {
+    let analysis = check(&programs::two_layers(), || knowing(OTHER));
+    assert_eq!(evidence(&analysis, 1), [""; 0]);
+    assert_eq!(evidence(&analysis, 2), ["known", "last_transition"]);
+    let (report, entry) = analysis;
+    assert_eq!(report.verdict, Verdict::Confirmed { candidate: 2 });
+    assert_eq!(report.packer_type, Some(PackerType::II));
+    assert_eq!(report.candidates[0].standing, Standing::Superseded);
+    let layers: Vec<_> = report
+        .candidates
+        .iter()
+        .map(|candidate| (candidate.from.number(), candidate.layer.number()))
+        .collect();
+    assert_eq!(layers, [(0, 1), (1, 2)]);
+    let written: Vec<_> = report.layers.iter().map(|layer| layer.written).collect();
+    assert_eq!(written[2], hidden().len() as u64);
+    // The end of the second layer led here.
+    let session = entry.expect("a snapshot").dump().expect("small");
+    let trampoline = session.dump().trampoline.clone().expect("generated");
+    assert!(trampoline.contains(&(u64::from(TARGET) + 5 + hidden().len() as u64)));
+}
+
+#[test]
+fn neutral_evidence_confirms_a_program_that_was_sealed() {
+    let analysis = check(&programs::unmapped(), Config::default);
+    assert_eq!(evidence(&analysis, 1), ["trampoline"]);
+    assert_eq!(
+        evidence(&analysis, 2),
+        ["sealed", "writer_gone", "last_transition"]
+    );
+    let (report, entry) = analysis;
+    // Both are in the layer 1, and the way in was the trampoline.
+    let last = &report.candidates[1];
+    assert_eq!((last.from, last.layer), (last.layer, last.from));
+    assert!(last.enters);
+    assert_eq!(report.verdict, Verdict::Confirmed { candidate: 2 });
+    assert_eq!(report.packer_type, Some(PackerType::I));
+    let dump = entry.expect("a snapshot").dump().expect("small");
+    let region = dump.dump().region(TARGET.into()).expect("mapped");
+    assert!(!region.permissions.allow(Access::Write));
+    assert_eq!(dump.dump().region(CODE), None);
+    assert_eq!(dump.dump().read(CODE, 1), None);
+}
+
+#[test]
+fn a_function_that_returns_is_not_the_program() {
+    let program = code()
+        .put(&[0x90, 0xc3], OTHER)
+        .enter(OTHER)
+        .put(&hidden(), TARGET)
+        .jump(TARGET)
+        .0;
+    let analysis = check(&program, || knowing(TARGET));
+    assert_eq!(evidence(&analysis, 1), [""; 0]);
+    assert!(analysis.0.candidates[0].returned);
+    assert_eq!(analysis.0.verdict, Verdict::Confirmed { candidate: 2 });
+    // It went back to the first layer.
+    assert_eq!(analysis.0.packer_type, Some(PackerType::III));
+}
+
+#[test]
+fn what_the_program_generates_does_not_take_its_place() {
+    let start = code()
+        .nops(20)
+        .put(&[0x90, 0xc3], OTHER)
+        .enter(OTHER)
+        .exit(7)
+        .0;
+    let program = code().put(&start, TARGET).jump(TARGET).0;
+    let analysis = check(&program, || knowing(TARGET));
+    assert_eq!(evidence(&analysis, 1), ["known", "last_transition"]);
+    // The code after the call is executed for the first time when the function
+    // returns, and it is still the caller of the function.
+    assert!(analysis.0.candidates[1].returned);
+    assert_eq!(analysis.0.candidates.len(), 2);
+    assert_eq!(analysis.0.verdict, Verdict::Confirmed { candidate: 1 });
+    assert_eq!(analysis.0.packer_type, Some(PackerType::I));
+}
+
+#[test]
+fn execution_can_continue_into_what_it_wrote() {
+    // The copy goes to the next page, and the program ends where it starts.
+    let fill = 4096 - 5 - hidden().len() - 5 - 7 - 5 - 2;
+    let program = code().put(&hidden(), OTHER).nops(fill).0;
+    assert_eq!(program.len(), 4096);
+    // The same code, in memory that can be written, by a layer before it.
+    let target = OTHER - 4096;
+    let first = code().put(&program, target).jump(target).0;
+    let analysis = check(&first, || knowing(OTHER));
+    let last = &analysis.0.candidates[1];
+    assert_eq!((last.address, last.transfer), (OTHER.into(), None));
+    assert_eq!(analysis.0.verdict, Verdict::Confirmed { candidate: 2 });
+}
+
+#[test]
+fn the_type_says_how_the_packer_and_the_program_alternate() {
+    for (program, expected) in [
+        (programs::with_help(), PackerType::IV),
+        (programs::in_pieces(OTHER), PackerType::V),
+        (programs::in_pieces(TARGET), PackerType::VI),
+    ] {
+        // Without this the last piece would be the best candidate, because
+        // nothing older is executed after it.
+        let config = || {
+            let mut config = Config::default();
+            config.strategies.push(Box::new(First));
+            config
+        };
+        let (report, _) = check(&program, config);
+        assert_eq!(report.ending, Some(Ending::System(7)));
+        assert!(report.candidates[0].returned, "{expected}");
+        assert_eq!(report.verdict.candidate(), Some(1), "{expected}");
+        assert_eq!(report.packer_type, Some(expected));
+    }
+}
+
+/// @brief Says that the program starts at the first candidate.
+struct First;
+
+impl OepStrategy for First {
+    /// @brief Looks at the number.
+    ///
+    /// @param scene The program.
+    ///
+    /// @param\[out\] found Receives the signal.
+    fn on_arrival(&self, scene: &Scene<'_>, found: &mut Vec<Signal>) {
+        if scene.candidate.id == 1 {
+            found.push(Signal { weight: 5, ..KNOWN });
+        }
+    }
+}
+
+#[test]
+fn code_that_comes_from_the_kernel_is_generated() {
+    let target = u64::from(TARGET);
+    let other = u64::from(OTHER);
+    let read = code().call(kernel::READ, TARGET, 0).jump(TARGET).0;
+    let store = code()
+        .call(kernel::SHARE, OTHER, 0)
+        .call(kernel::STORE, 0x10_0000, 0)
+        .jump(OTHER)
+        .0;
+    let open = code().call(kernel::OPEN, OTHER, 0).jump(OTHER).0;
+    for (program, address, writer) in [
+        (read, target, Some(CODE + 15)),
+        (store, other, Some(CODE + 32)),
+        (open, other, None),
+    ] {
+        let (report, entry) = check(&program, Config::default);
+        assert_eq!(report.ending, Some(Ending::System(0)));
+        let candidate = &report.candidates[0];
+        assert_eq!((candidate.address, candidate.layer.number()), (address, 1));
+        assert_eq!(candidate.writer, writer);
+        let dump = entry.expect("a snapshot").dump().expect("small");
+        let bytes = dump.dump().read(address, kernel::FILE.len());
+        assert_eq!(bytes.as_deref(), Some(&kernel::FILE[..]));
+    }
+}
+
+#[test]
+fn code_written_through_another_mapping_is_generated() {
+    let program = code()
+        .call(kernel::SHARE, TARGET, 0)
+        .call(kernel::SHARE, OTHER, 0)
+        .put(&hidden(), TARGET)
+        .call(kernel::UNMAP, TARGET, 4096)
+        .call(kernel::SEAL, OTHER, 4096)
+        .jump(OTHER)
+        .0;
+    let analysis = check(&program, Config::default);
+    // The second stage of a packer that fails has this evidence too.
+    assert_eq!(evidence(&analysis, 1), ["sealed", "last_transition"]);
+    let doubt = Doubt::LittleEvidence;
+    let candidate = 1;
+    assert_eq!(
+        analysis.0.verdict,
+        Verdict::Inconclusive { candidate, doubt }
+    );
+}
+
+/// @brief Counts the pages of a dump.
+struct Pages;
+
+impl Rebuilder for Pages {
+    type Output = usize;
+    type Error = ();
+
+    /// @brief Counts.
+    ///
+    /// @param dump The dump.
+    ///
+    /// @return How many there are.
+    ///
+    /// @retval `Err(())` There are none.
+    fn rebuild(&self, dump: &Dump) -> Result<usize, ()> {
+        let pieces = dump.regions.iter().flat_map(|region| &region.pieces);
+        let bytes: usize = pieces.map(|piece| piece.bytes.len()).sum();
+        if bytes == 0 {
+            Err(())
+        } else {
+            Ok(bytes / 4096)
+        }
+    }
+}
+
+#[test]
+fn a_dump_can_be_rebuilt_and_read() {
+    let (_, entry) = check(&programs::one_layer(), Config::default);
+    let entry = entry.expect("a snapshot");
+    assert!(format!("{entry:?}").starts_with("Session("));
+    let session = entry.dump().expect("small");
+    // The code and what it wrote. Nobody used the stack.
+    assert_eq!(session.rebuild(&Pages), Ok(2));
+    let dump = session.dump();
+    let end = u64::from(TARGET) + 16 * PAGE_SIZE;
+    assert_eq!(dump.read(end - 4, 4), Some(vec![0; 4]));
+    assert_eq!(dump.read(end - 4, 5), None);
+    assert_eq!(dump.read(u64::MAX, 2), None);
+}
+
+/// @brief A configuration that knows where the program starts.
+///
+/// @param entry The address.
+///
+/// @return The configuration.
+fn chosen(entry: u32) -> Config {
+    Config {
+        entry: Some(entry.into()),
+        ..Config::default()
+    }
+}
+
+#[test]
+fn the_analyst_can_choose() {
+    // The first of two layers, which would never be the answer.
+    let (report, entry) = check(&programs::two_layers(), || chosen(TARGET));
+    let (free, _) = check(&programs::two_layers(), Config::default);
+    let other = free
+        .candidates
+        .iter()
+        .find(|it| it.address == u64::from(TARGET));
+    let id = other.expect("it is executed").id;
+    assert_ne!(free.verdict.candidate(), Some(id));
+    assert_eq!(report.verdict, Verdict::Chosen { candidate: id });
+    let entry = entry.expect("a snapshot");
+    assert_eq!(entry.machine().cpu().rip(), u64::from(TARGET));
+    let chosen_one = &report.candidates[usize::from(id) - 1];
+    assert_eq!(chosen_one.standing, Standing::Chosen);
+}
+
+#[test]
+fn what_is_chosen_does_not_have_to_be_a_branch() {
+    // The second instruction of what is hidden, where execution only continues.
+    let address = TARGET + 1;
+    let hidden = [&[0x90][..], &hidden()].concat();
+    let program = code().put(&hidden, TARGET).jump(TARGET).0;
+    let (report, entry) = check(&program, || chosen(address));
+    assert_eq!(report.verdict, Verdict::Chosen { candidate: 2 });
+    assert_eq!(report.candidates[1].transfer, None);
+    let entry = entry.expect("a snapshot");
+    assert_eq!(entry.machine().cpu().rip(), u64::from(address));
+}
+
+#[test]
+fn what_is_never_executed_cannot_be_chosen() {
+    let (report, _) = check(&programs::one_layer(), || chosen(0x1234));
+    assert!(!matches!(report.verdict, Verdict::Chosen { .. }));
+    // Without room for a snapshot there is nothing to dump.
+    let (report, entry) = check(&programs::one_layer(), || Config {
+        limits: tailjump_unpack::AnalysisLimits {
+            snapshots: 0,
+            ..Default::default()
+        },
+        ..chosen(TARGET)
+    });
+    let doubt = Doubt::NoSnapshot;
+    assert_eq!(
+        report.verdict,
+        Verdict::Inconclusive {
+            candidate: 1,
+            doubt
+        }
+    );
+    assert!(entry.is_none());
+}

@@ -36,6 +36,7 @@ mod output;
 mod run;
 mod support;
 mod text;
+mod unpack;
 
 use std::process::ExitCode;
 
@@ -54,6 +55,7 @@ fn main() -> ExitCode {
             Command::Info(options) => info::run(&options),
             Command::Disasm(options) => disasm::run(&options),
             Command::Run(options) => run::run(&options),
+            Command::Unpack(options) => unpack::run(&options),
             Command::Support(options) => support::run(&options),
         },
         Err(error) => explain(&error),

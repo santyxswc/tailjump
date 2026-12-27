@@ -273,18 +273,25 @@ impl<D: Decoder> Machine<D> {
         };
         if H::EVENTS.contains(Events::BEFORE) {
             let event = Before { address, inst };
-            if self.pending != Pending::Announced(event) {
+            // It is noted only when the run stops here, because this is done
+            // for every instruction and the event is not small.
+            if (self.pending == Pending::Nothing || self.pending != Pending::Announced(event))
+                && let ControlFlow::Break(stop) = hooks.before(&event)
+            {
                 self.pending = Pending::Announced(event);
-                if let ControlFlow::Break(stop) = hooks.before(&event) {
-                    return ControlFlow::Break(Exit::Hook(stop));
-                }
+                return ControlFlow::Break(Exit::Hook(stop));
             }
         }
         let mut write = None;
         let wanted = H::EVENTS.contains(Events::WRITE).then_some(&mut write);
         let effect = match exec::perform(&mut self.cpu, &mut self.space, &inst, wanted) {
             Ok(effect) => effect,
-            Err(error) => return ControlFlow::Break(error.into()),
+            Err(error) => {
+                if H::EVENTS.contains(Events::BEFORE) {
+                    self.pending = Pending::Announced(Before { address, inst });
+                }
+                return ControlFlow::Break(error.into());
+            }
         };
         self.pending = Pending::Nothing;
         self.executed = self.executed.saturating_add(1);

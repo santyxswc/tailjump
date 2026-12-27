@@ -41,7 +41,9 @@ pub enum Exit {
     Unsupported = 6,
     /// @brief The program did something for which Linux would kill it.
     Killed = 7,
-    // 8 is for an unpacker that does not find the original entry point.
+    /// @brief No original entry point was confirmed, or the one that the analyst
+    /// gave was not reached, so no file was rebuilt. The report was written.
+    NotFound = 8,
 }
 
 impl From<Exit> for ExitCode {

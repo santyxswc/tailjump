@@ -21,6 +21,15 @@ use serde_json::{Map, Value};
 
 use crate::workspace;
 
+/// @brief Members that a crate never depends on, not even in its tests, and
+/// whatever its entry says. The unpacking engine has to stay valid for other
+/// file formats and systems, and one line in a manifest would end that without
+/// anybody noticing (docs/adr/0008).
+const NEVER: [(&str, [&str; 3]); 1] = [(
+    "tailjump-unpack",
+    ["tailjump-elf", "tailjump-linux", "tailjump-unpack-elf"],
+)];
+
 /// @brief Which side of the boundary around the sample a crate is on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Layer {
@@ -376,6 +385,14 @@ fn check_dependencies(
         if !dependency.dev && !allowed.contains(target) {
             found.push(format!(
                 "{name}: depends on {target}, which is not in its `{list}`"
+            ));
+        }
+        let forbidden = NEVER
+            .iter()
+            .any(|(from, to)| from == name && to.contains(&target.as_str()));
+        if forbidden {
+            found.push(format!(
+                "{name}: depends on {target}, and it knows no file format and no system"
             ));
         }
         let Some(other) = entries.get(target.as_str()).filter(|_| dependency.member) else {

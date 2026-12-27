@@ -5,8 +5,8 @@
  *          the stubs of UPX are wanted:
  *          ./dev.sh cargo run --release --locked -p tailjump --example run_speed
  *          Each program runs with the cache of decoded instructions, without
- *          it, and with it and a hook that receives every event. The numbers
- *          are the best of several runs.
+ *          it, with it and a hook that receives every event, and with it in
+ *          the unpacking engine. The numbers are the best of several runs.
  * @author Santiago Caicedo
  * @date 2026-12-27
  * @since 0.3.0
@@ -27,6 +27,7 @@ use tailjump_core::mem::{
 };
 use tailjump_decode_iced::IcedDecoder;
 use tailjump_linux::binfmt::{Layout, load};
+use tailjump_unpack::{Config, Effects, Session, System};
 
 /// @brief What an error of the example can be.
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -123,6 +124,32 @@ impl Hooks for Counter {
     /// @return Always to continue.
     fn after(&mut self, _event: &After) -> ControlFlow<()> {
         self.count()
+    }
+}
+
+/// @brief Ends the analysis at the first system call.
+#[derive(Clone)]
+struct FirstCall;
+
+impl System for FirstCall {
+    type End = ();
+
+    /// @brief Does not answer.
+    ///
+    /// @param _cpu Not used.
+    ///
+    /// @param _space Not used.
+    ///
+    /// @param _effects Not used.
+    ///
+    /// @return Always the end.
+    fn call(
+        &mut self,
+        _cpu: &mut Cpu,
+        _space: &mut AddressSpace,
+        _effects: &mut Effects,
+    ) -> ControlFlow<()> {
+        ControlFlow::Break(())
     }
 }
 
@@ -236,6 +263,29 @@ fn measure(
     Ok((executed, best))
 }
 
+/// @brief Runs a machine to its next system call inside the unpacking engine,
+/// several times from the same snapshot.
+///
+/// @param start The machine.
+///
+/// @return The most millions of instructions in a second.
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "the counts are far below 2^52, and the result is printed with one decimal"
+)]
+fn measure_unpacking(start: &Machine<IcedDecoder>) -> f64 {
+    let mut best: f64 = 0.0;
+    for _ in 0..ROUNDS {
+        let mut session = Session::new(start.clone(), FirstCall, Config::default()).start();
+        let clock = Instant::now();
+        let _ = session.run(&mut Budget::new(u64::MAX));
+        let seconds = clock.elapsed().as_secs_f64();
+        let executed = session.machine().executed() - start.executed();
+        best = best.max(executed as f64 / seconds / 1e6);
+    }
+    best
+}
+
 /// @brief Measures every program and prints a table.
 ///
 /// @return Nothing.
@@ -253,14 +303,19 @@ fn main() -> Result<()> {
         }
     }
     println!("Millions of instructions per second:\n");
-    println!("| Program | Instructions | Cache | No cache | Cache and every event |");
-    println!("| --- | ---: | ---: | ---: | ---: |");
+    println!(
+        "| Program | Instructions | Cache | No cache | Cache and every event | Unpacking engine |"
+    );
+    println!("| --- | ---: | ---: | ---: | ---: | ---: |");
     for (name, machine) in &programs {
         let size = Machine::<IcedDecoder>::DEFAULT_CACHE;
         let (executed, with) = measure(machine, size, &mut ())?;
         let (_, without) = measure(machine, 0, &mut ())?;
         let (_, observed) = measure(machine, size, &mut Counter::default())?;
-        println!("| {name} | {executed} | {with:.1} | {without:.1} | {observed:.1} |");
+        let followed = measure_unpacking(machine);
+        println!(
+            "| {name} | {executed} | {with:.1} | {without:.1} | {observed:.1} | {followed:.1} |"
+        );
     }
     Ok(())
 }

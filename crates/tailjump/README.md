@@ -1,8 +1,8 @@
 # tailjump
 
-Inspects x86-64 ELF files the way the Linux kernel sees them, looks for signs that they are packed, disassembles them, and runs them inside an emulator. The file never runs on the host.
+Inspects x86-64 ELF files the way the Linux kernel sees them, looks for signs that they are packed, disassembles them, runs them inside an emulator, and unpacks them there. The file never runs on the host.
 
-This is the library behind the [`tailjump`](https://github.com/santyxswc/tailjump) command. It has three operations. `inspect` describes a file:
+This is the library behind the [`tailjump`](https://github.com/santyxswc/tailjump) command. It has four operations. `inspect` describes a file:
 
 ```rust
 use tailjump::{Rejected, Verdict, inspect};
@@ -87,6 +87,23 @@ fn execute(file: &[u8]) -> Result<(), NoRun> {
 ```
 
 `Run` serializes to the report with the schema `tailjump.run/1`, described in [the document about running](https://github.com/santyxswc/tailjump/blob/main/docs/running.md) with what runs and what does not. `support` lists the instructions and the system calls that the emulator has, and serializes to `tailjump.support/1`.
+
+`unpack` runs a packed program until the original one is in memory, and makes a file of it:
+
+```rust
+use tailjump::{NoRun, UnpackOptions, UnpackVerdict, unpack};
+
+fn original(file: &[u8]) -> Result<Option<Vec<u8>>, NoRun> {
+    let result = unpack(file, &UnpackOptions::default())?;
+    if let UnpackVerdict::Confirmed { address, .. } = result.verdict {
+        println!("it starts at {address}");
+    }
+    // Live code. There is none if the entry point is not confirmed.
+    Ok(result.file.map(|file| file.contents))
+}
+```
+
+`Unpacking` serializes to the report with the schema `tailjump.unpack/1`, described in [the document about unpacking](https://github.com/santyxswc/tailjump/blob/main/docs/unpacking.md#the-report-in-json) with the method, the results and how it fails.
 
 ## Packing
 

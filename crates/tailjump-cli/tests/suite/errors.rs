@@ -20,7 +20,9 @@ fn wrong_arguments_exit_with_2() {
 
     for (arguments, expected) in [
         (&["info"][..], "<FILE>"),
-        (&["unpack"], "'unpack'"),
+        (&["unpack"], "<FILE>"),
+        (&["repack"], "'repack'"),
+        (&["unpack", "x", "--oep", "0xg"], "'0xg'"),
         (&["info", "x", "--max-size", "many"], "'many'"),
         (&["info", "x", "--format", "xml"], "'xml'"),
     ] {

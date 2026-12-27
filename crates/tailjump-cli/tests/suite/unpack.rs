@@ -1,0 +1,205 @@
+/*
+ * @file unpack.rs
+ * @brief Tests of the unpack command.
+ * @author Santiago Caicedo
+ * @date 2026-12-27
+ * @since 0.4.0
+ * @copyright Apache-2.0
+ */
+
+//! @brief Tests of the unpack command.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::mutation::mutate;
+use crate::random::Random;
+use crate::support::{command, complaint, json, program, program_with, stdout, write};
+
+/// @brief Writes `exit(7)` in memory and jumps to it.
+///
+/// @return The file.
+fn packed() -> Vec<u8> {
+    // mov rax, imm64; mov [0x400180], rax; mov dword [0x400188], imm32;
+    // mov ecx, 0x400180; jmp rcx
+    let code = b"\x48\xb8\xb8\x3c\0\0\0\x40\xb7\x07\x48\x89\x04\x25\x80\x01\x40\0\
+        \xc7\x04\x25\x88\x01\x40\0\x0f\x05\0\0\xb9\x80\x01\x40\0\xff\xe1";
+    program_with(code, 0x200)
+}
+
+/// @brief A path of the tests where there is nothing.
+///
+/// @param name Name of the file, which no other test uses.
+///
+/// @return The path.
+fn free(name: &str) -> PathBuf {
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    if fs::symlink_metadata(&path).is_ok() {
+        fs::remove_file(&path).expect("it is a file of the last run");
+    }
+    path
+}
+
+/// @brief The text of a path.
+///
+/// @param path The path.
+///
+/// @return The text.
+fn text(path: &Path) -> &str {
+    path.to_str().expect("the directory is UTF-8")
+}
+
+#[test]
+fn the_program_is_written_with_its_report() {
+    let path = write("unpack-hello", &packed());
+    let (out, report) = (free("unpack-hello.out"), free("unpack-hello.json"));
+    let arguments = ["-o", text(&out), "--report", text(&report)];
+    let output = command("unpack", &path, &arguments);
+    assert_eq!(output.stderr, b"");
+    let shown = stdout(output, 0);
+    let expected = format!(
+        "file         {}\nverdict      confirmed, the program starts at 0x400180\npacker type  I\noutcome      exited with code 7\ninstructions 8\n\nrebuilt      {}\n",
+        path.display(),
+        out.display()
+    );
+    assert!(shown.starts_with(&expected), "{shown}");
+    assert!(shown.contains("\nwarning      "), "{shown}");
+    assert!(shown.contains("  last_transition: "), "{shown}");
+
+    // The two reports are one, and it says what the file is.
+    let written = fs::read_to_string(&report).expect("it was written");
+    let again = command("unpack", &path, &["--format", "json"]);
+    assert_eq!(stdout(again, 0), written);
+    let written = json(&written);
+    assert_eq!(written["schema"], "tailjump.unpack/1");
+    let rebuilt = fs::read(&out).expect("it was written");
+    assert_eq!(written["file"]["size"], rebuilt.len());
+
+    // The file is the program.
+    let shown = stdout(command("run", &out, &[]), 0);
+    assert!(shown.contains("exited with code 7\n"), "{shown}");
+}
+
+#[cfg(unix)]
+#[test]
+fn nobody_can_execute_the_program_and_only_its_owner_reads_it() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let path = write("unpack-mode", &packed());
+    let (out, report) = (free("unpack-mode.out"), free("unpack-mode.json"));
+    let arguments = ["-o", text(&out), "--report", text(&report)];
+    stdout(command("unpack", &path, &arguments), 0);
+    for file in [out, report] {
+        let mode = fs::metadata(file).expect("it exists").permissions().mode();
+        assert_eq!(mode & 0o7777, 0o600);
+    }
+}
+
+#[test]
+fn a_file_that_exists_is_not_touched() {
+    let path = write("unpack-exists", &packed());
+    let old = write("unpack-exists.out", b"mine");
+    for option in ["--output", "--report"] {
+        let output = command("unpack", &path, &[option, text(&old)]);
+        let line = complaint(&output, 1);
+        assert!(line.ends_with("exists already, and it is not overwritten"));
+        assert_eq!(fs::read(&old).expect("it is there"), b"mine");
+    }
+    // The report cannot take the place of the program that was just written.
+    let same = free("unpack-same.out");
+    let arguments = ["-o", text(&same), "--report", text(&same)];
+    complaint(&command("unpack", &path, &arguments), 1);
+    let kept = fs::read(&same).expect("the first one");
+    assert!(kept.starts_with(b"\x7fELF"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_is_not_followed() {
+    use std::os::unix::fs::symlink;
+
+    let path = write("unpack-link", &packed());
+    let target = free("unpack-link.target");
+    let link = free("unpack-link.out");
+    // It leads nowhere, and later to a file.
+    symlink(&target, &link).expect("it can be made");
+    let run = || command("unpack", &path, &["-o", text(&link)]);
+    complaint(&run(), 1);
+    assert!(fs::symlink_metadata(&target).is_err());
+    write("unpack-link.target", b"mine");
+    complaint(&run(), 1);
+    assert_eq!(fs::read(&target).expect("it is there"), b"mine");
+}
+
+#[test]
+fn a_directory_that_does_not_exist_is_an_error() {
+    let path = write("unpack-nowhere", &packed());
+    let line = complaint(
+        &command("unpack", &path, &["-o", "/nonexistent/\x1b[2Jfile"]),
+        1,
+    );
+    assert!(line.contains(r"cannot write /nonexistent/\x1b[2Jfile: "));
+}
+
+#[test]
+fn a_program_that_is_not_packed_gives_no_file() {
+    let path = write("unpack-plain", &program(None));
+    let out = free("unpack-plain.out");
+    let output = command("unpack", &path, &["-o", text(&out)]);
+    let errors = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(errors.contains("no entry point is confirmed"), "{errors}");
+    let shown = stdout(output, 8);
+    assert!(
+        shown.contains("\nverdict      it executed no code"),
+        "{shown}"
+    );
+    assert!(fs::symlink_metadata(&out).is_err());
+}
+
+#[test]
+fn the_analyst_chooses_the_entry_point() {
+    let path = write("unpack-choice", &packed());
+    // The second instruction of what is hidden.
+    let output = command("unpack", &path, &["--oep", "0x400185"]);
+    let shown = stdout(output, 0);
+    assert!(shown.contains("chosen, the program starts at 0x400185"));
+    assert!(shown.contains("not written, there is no --output"));
+    let out = free("unpack-choice.out");
+    let output = command("unpack", &path, &["--oep", "1", "-o", text(&out)]);
+    stdout(output, 8);
+    assert!(fs::symlink_metadata(&out).is_err());
+}
+
+#[test]
+fn files_that_do_not_start_are_explained_as_in_run() {
+    let path = write("unpack-text", b"#!/bin/sh\n");
+    complaint(&command("unpack", &path, &[]), 3);
+    let path = write("unpack-loader", &program(Some(b"/lib/ld.so\0")));
+    complaint(&command("unpack", &path, &[]), 6);
+}
+
+#[test]
+fn mutated_files_unpack_to_a_documented_end() {
+    let mut random = Random::new(0x2026_1227_0000_0004);
+    let mut codes = [0; 9];
+    let limits = ["--max-instructions", "10000", "--format", "json"];
+    for round in 0..1000 {
+        let mut file = packed();
+        for _ in 0..=random.below(4) {
+            mutate(&mut file, &mut random);
+        }
+        let output = command("unpack", &write("mutation-unpack", &file), &limits);
+        let code = output.status.code().expect("no signal ends it");
+        let schema = match code {
+            0 | 8 => "tailjump.unpack/1",
+            3 | 4 => "tailjump.error/1",
+            _ => panic!("round {round} ended with {}", output.status),
+        };
+        let report = json(&stdout(output, code));
+        assert_eq!(report["schema"], schema, "round {round}");
+        assert_eq!(report["file"].is_object(), code == 0, "round {round}");
+        codes[usize::try_from(code).expect("positive")] += 1;
+    }
+    println!("exit codes: {codes:?}");
+    assert!([0, 3, 8].iter().all(|code| codes[*code] > 20), "{codes:?}");
+}

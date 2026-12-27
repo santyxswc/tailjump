@@ -28,6 +28,9 @@ const DEFAULT_MAX_INSTRUCTIONS: u64 = 10_000_000;
 /// @brief Default of `--max-instructions` in `run`: 500 million.
 const DEFAULT_RUN_INSTRUCTIONS: u64 = 500_000_000;
 
+/// @brief Default of `--lookahead`: 50 million.
+const DEFAULT_LOOKAHEAD: u64 = 50_000_000;
+
 /// @brief Default of `--timeout`: a minute.
 const DEFAULT_TIMEOUT: u64 = 60;
 
@@ -39,7 +42,7 @@ const DEFAULT_MAX_OUTPUT: usize = 1 << 20;
 #[command(
     name = "tailjump",
     version,
-    about = "Inspects packed and hostile ELF files, and runs them inside an emulator"
+    about = "Inspects and unpacks hostile ELF files, and runs them inside an emulator"
 )]
 pub struct Arguments {
     /// @brief The command to run.
@@ -61,6 +64,11 @@ pub enum Command {
     /// @brief `tailjump run`.
     #[command(about = "Run a static program inside the emulator and report what it does")]
     Run(EmulationOptions),
+    /// @brief `tailjump unpack`.
+    #[command(
+        about = "Run a packed program inside the emulator and rebuild the original as a new file"
+    )]
+    Unpack(UnpackArguments),
     /// @brief `tailjump support`.
     #[command(about = "List the instructions and system calls that the emulator has")]
     Support(SupportOptions),
@@ -135,7 +143,7 @@ pub struct DisasmOptions {
     pub max_size: u64,
 }
 
-/// @brief The arguments of `tailjump run`.
+/// @brief The arguments of `tailjump run`, which `tailjump unpack` has too.
 #[derive(Debug, Args)]
 pub struct EmulationOptions {
     /// @brief The file to run.
@@ -210,6 +218,45 @@ pub struct EmulationOptions {
     /// @brief The arguments of the program, after its name.
     #[arg(last = true, value_name = "ARGS", help = "Arguments for the program")]
     pub arguments: Vec<OsString>,
+}
+
+/// @brief The arguments of `tailjump unpack`.
+#[derive(Debug, Args)]
+pub struct UnpackArguments {
+    /// @brief The same as in `tailjump run`.
+    #[command(flatten)]
+    pub emulation: EmulationOptions,
+    /// @brief Where the rebuilt program goes.
+    #[arg(
+        long,
+        short,
+        value_name = "OUT",
+        help = "New file for the rebuilt program, which is live code; it is not made executable"
+    )]
+    pub output: Option<PathBuf>,
+    /// @brief Where the JSON report goes, whatever the format of the output is.
+    #[arg(
+        long,
+        value_name = "REPORT",
+        help = "New file for the report in JSON, apart from the output"
+    )]
+    pub report: Option<PathBuf>,
+    /// @brief Where the program starts, if the analyst knows.
+    #[arg(
+        long,
+        value_name = "ADDR",
+        value_parser = address,
+        help = "Take this address as the original entry point, whatever the evidence says"
+    )]
+    pub oep: Option<u64>,
+    /// @brief Instructions without news after which the analysis ends.
+    #[arg(
+        long,
+        value_name = "COUNT",
+        default_value_t = DEFAULT_LOOKAHEAD,
+        help = "Stop after this many instructions without new code"
+    )]
+    pub lookahead: u64,
 }
 
 /// @brief The arguments of `tailjump support`.

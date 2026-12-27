@@ -26,7 +26,7 @@ What `samples/run.sh` finds in each kind of sample:
 | Assembly, and C without a C library | Exits with the same code and output as on a real processor | |
 | The same, packed with UPX 3.96, 4.2.4, 5.0.0 or 5.3.1 | It unpacks itself, and exits with the same code and output as on a real processor | |
 | C with musl, static | Killed by `SIGSEGV`: musl executes `hlt` on purpose when it cannot start | `arch_prctl`, the first system call it makes |
-| The same, packed | It unpacks itself and gets to the original program, which ends as the one above | `arch_prctl` |
+| The same, packed | It unpacks itself and gets to the original program, which ends as the one above. [`tailjump unpack`](unpacking.md) rebuilds it | `arch_prctl` |
 | Dynamically linked | Does not start, exit code 6 | The interpreter |
 | The same, packed with UPX | Exits with code 127, which is what the stub does when it cannot open the interpreter | The interpreter |
 | Shared libraries, run as if they were programs | Killed by `SIGSEGV`, or by `SIGTRAP` if they are packed. They are not meant to be started | |
@@ -98,7 +98,7 @@ What was collected until a limit is in the report. Memory that is reserved and n
 | 6 | The program needs something that the emulator does not have: an instruction, a system call with `--strict-syscalls`, or an interpreter |
 | 7 | Linux would have killed the program with a signal |
 
-8 is reserved for the unpacker, for when it finds no original entry point. The reasons are in [ADR 0015](adr/0015-exit-codes-and-escaped-output.md).
+8 is only for `unpack`, which uses the others in a slightly different way ([ADR 0020](adr/0020-only-an-accepted-entry-point-gives-a-file.md)). The reasons are in [ADR 0015](adr/0015-exit-codes-and-escaped-output.md).
 
 ## The report in JSON
 

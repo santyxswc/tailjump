@@ -18,6 +18,8 @@ on:
       - "crates/tailjump-decode-iced/**"
       - "crates/tailjump-elf/**"
       - "crates/tailjump-linux/**"
+      - "crates/tailjump-unpack/**"
+      - "crates/tailjump-unpack-elf/**"
       - "fuzz/**"
       - ".github/workflows/fuzz.yml"
   pull_request:
@@ -27,6 +29,8 @@ on:
       - "crates/tailjump-decode-iced/**"
       - "crates/tailjump-elf/**"
       - "crates/tailjump-linux/**"
+      - "crates/tailjump-unpack/**"
+      - "crates/tailjump-unpack-elf/**"
       - "fuzz/**"
       - ".github/workflows/fuzz.yml"
   schedule:
@@ -52,10 +56,10 @@ defaults:
 
 jobs:
   fuzz:
-    name: Fuzz the parser, the loader, the decoder and the emulator
+    name: Fuzz the parser, the loader, the decoder, the emulator and the unpacker
     runs-on: ubuntu-24.04
-    # Nine targets of ten minutes once a week, and the builds.
-    timeout-minutes: 120
+    # Eleven targets of ten minutes once a week, and the builds.
+    timeout-minutes: 150
     steps:
       - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:

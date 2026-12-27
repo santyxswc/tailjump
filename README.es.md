@@ -8,7 +8,7 @@ Un emulador de x86-64 en modo usuario y un desempaquetador genérico de ELF, esc
 
 El nombre es el término de ingeniería inversa para el último salto del stub de un packer: el que entrega el control al programa que escondía.
 
-> **Estado: inicial.** La versión 0.3 inspecciona archivos ELF, dice si parecen empaquetados, los desensambla y corre programas estáticos pequeños en el emulador. Lo que existe es [`tailjump-elf`](crates/tailjump-elf), un parser que acepta lo que carga el kernel de Linux ([cómo sigue al cargador](docs/elf-loading.md)), y el comando [`tailjump`](crates/tailjump-cli): `info` describe un archivo ELF y `disasm` lista sus instrucciones, sin ejecutarlo, y `run` lo ejecuta dentro del emulador. Las decisiones de las que parte el proyecto están en [`docs/adr`](docs/adr/README.md) y las amenazas que tiene que resistir en [`docs/threat-model.md`](docs/threat-model.md). Todavía no se desempaqueta nada.
+> **Estado: inicial.** La versión 0.3 inspecciona archivos ELF, dice si parecen empaquetados, los desensambla y corre programas estáticos pequeños en el emulador. Lo que hay aquí, que será la 0.4, también desempaqueta programas estáticos empaquetados con UPX. Lo que existe es [`tailjump-elf`](crates/tailjump-elf), un parser que acepta lo que carga el kernel de Linux ([cómo sigue al cargador](docs/elf-loading.md)), y el comando [`tailjump`](crates/tailjump-cli): `info` describe un archivo ELF y `disasm` lista sus instrucciones, sin ejecutarlo, `run` lo ejecuta dentro del emulador y `unpack` reconstruye el programa que esconde. Las decisiones de las que parte el proyecto están en [`docs/adr`](docs/adr/README.md) y las amenazas que tiene que resistir en [`docs/threat-model.md`](docs/threat-model.md).
 
 ## Pruébalo
 
@@ -62,6 +62,35 @@ output
 
 Tiene límites de instrucciones, tiempo, memoria y salida, y escapa todo lo que escribe el programa. Hoy alcanza para programas estáticos sin biblioteca de C: los demás se rinden sin lo que le falta al emulador, y el informe lo lista. Está documentado [qué corre, qué no y por qué](docs/running.md) (en inglés).
 
+`unpack` va un paso más allá: encuentra dónde empieza el programa original y lo escribe en un archivo nuevo.
+
+```sh
+./dev.sh target/release/tailjump unpack samples/out/hello-asm.upx-5.3.1.all-edits -o hello
+```
+
+```text
+file         samples/out/hello-asm.upx-5.3.1.all-edits
+verdict      confirmed, the program starts at 0x401000
+packer type  III
+outcome      exited with code 0
+instructions 59218
+
+rebuilt      hello
+size         8212
+entry        0x401000
+header       the original one
+warning      this is the program that was hidden, and it does what its author wanted
+
+candidates
+  3  0x401000, layer 2 from 2, after 59210 instructions, score 11
+       +2  start_stack: the stack has the arguments, the environment and the auxiliary vector of a program that starts
+       +3  auxiliary_entry: the auxiliary vector says that the program starts here, and the file started somewhere else
+       +3  header_entry: there is an ELF header in memory whose entry point is here
+       +2  last_transition: it is the last time that execution enters a layer, and it never goes back to older code
+```
+
+Eso es parte de la salida. La muestra fue alterada para que `upx -d` la rechace. El archivo nuevo tiene los mismos segmentos que el programa antes de empaquetarlo, y corre. En las 370 muestras estáticas, de cuatro versiones de UPX y con once formas de esconderlas, solas y juntas, [el punto de entrada y los segmentos siempre son los correctos](docs/unpacking.md) (en inglés); los programas dinámicos y las bibliotecas todavía no se desempaquetan. Lo que sale de desempaquetar malware es malware, así que el archivo es privado y no se puede ejecutar hasta que tú lo digas.
+
 ## Instalar y verificar
 
 Cada [versión publicada](https://github.com/santyxswc/tailjump/releases) trae un binario estático para Linux en x86-64 y en arm64. No hay que instalarlo ni necesita bibliotecas. Con la [CLI de GitHub](https://cli.github.com) y la sesión iniciada:
@@ -110,7 +139,7 @@ El desempaquetado no depende de los metadatos del packer. El emulador sigue cada
 
 ## Limitaciones hoy
 
-Casi todas. `run` tiene las [instrucciones y syscalls de esta lista](docs/support/x86-64-linux.md), así que los programas con biblioteca de C no llegan a su final. `disasm` es un barrido lineal, así que los datos que haya dentro del código aparecen como instrucciones. Los archivos empaquetados con UPX se desempaquetan solos dentro de `run`, pero nada escribe todavía el resultado. Lo que la 1.0 cubrirá y lo que no está en el [ADR 0001](docs/adr/0001-scope-of-1-0.md). En resumen: archivos ELF estáticos de 64 bits para Linux en x86-64; sin muestras de Windows ni de macOS, sin código de 32 bits, sin hilos y sin x87 ni AVX.
+Muchas. `run` tiene las [instrucciones y syscalls de esta lista](docs/support/x86-64-linux.md), así que los programas con biblioteca de C no llegan a su final. `disasm` es un barrido lineal, así que los datos que haya dentro del código aparecen como instrucciones. `unpack` solo se ha medido con UPX y con programas escritos para probarlo, y solo desempaqueta programas estáticos. Lo que la 1.0 cubrirá y lo que no está en el [ADR 0001](docs/adr/0001-scope-of-1-0.md). En resumen: archivos ELF estáticos de 64 bits para Linux en x86-64; sin muestras de Windows ni de macOS, sin código de 32 bits, sin hilos y sin x87 ni AVX.
 
 tailjump es un emulador con límites declarados, no un sandbox de malware. Que una muestra se desempaquete no dice nada de si es benigna.
 

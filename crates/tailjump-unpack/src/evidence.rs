@@ -1,0 +1,291 @@
+/*
+ * @file evidence.rs
+ * @brief What speaks for a candidate and against it, and who looks for it.
+ * @author Santiago Caicedo
+ * @date 2026-12-27
+ * @since 0.4.0
+ * @copyright Apache-2.0
+ */
+
+//! @brief What speaks for a candidate and against it, and who looks for it.
+
+use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
+use alloc::vec::Vec;
+
+use tailjump_core::cpu::Cpu;
+use tailjump_core::mem::{Access, AddressSpace};
+
+use crate::candidate::Candidate;
+
+/// @brief What a piece of evidence is about.
+///
+/// Two pieces of the same group can have the same cause, so they confirm
+/// nothing together. Two of different groups can.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[non_exhaustive]
+pub enum Group {
+    /// @brief The order in which code is executed.
+    Flow,
+    /// @brief What happened to the memory of the code and of who wrote it.
+    Memory,
+    /// @brief The state that a program expects when it starts.
+    Start,
+    /// @brief Something in memory says that the program starts there.
+    Declared,
+    /// @brief The instructions that are there.
+    Code,
+}
+
+/// @brief A kind of evidence. It is data: whoever adds a strategy defines its
+/// own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Signal {
+    /// @brief A name for reports and for [`Weights`].
+    pub name: &'static str,
+    /// @brief What it is about.
+    pub group: Group,
+    /// @brief How much it counts unless [`Weights`] says otherwise. It is
+    /// negative if it speaks against the candidate.
+    pub weight: i32,
+    /// @brief A sentence for whoever reads the report.
+    pub meaning: &'static str,
+}
+
+/// @brief The code can be executed and not written.
+///
+/// It counts nothing unless [`Weights`] says so. Whoever writes code and then
+/// protects it does so with each step: in the files of UPX it was found at the
+/// second stage as often as at the original program.
+pub const SEALED: Signal = Signal {
+    name: "sealed",
+    group: Group::Memory,
+    weight: 0,
+    meaning: "the code was written, and where it is executed it cannot be written",
+};
+
+/// @brief The code that wrote it is gone.
+pub const WRITER_GONE: Signal = Signal {
+    name: "writer_gone",
+    group: Group::Memory,
+    weight: 1,
+    meaning: "the code that wrote it is not in memory any more",
+};
+
+/// @brief It is where the packer ends.
+pub const LAST_TRANSITION: Signal = Signal {
+    name: "last_transition",
+    group: Group::Flow,
+    weight: 2,
+    meaning: "it is the last time that execution enters a layer, and it never goes back to older code",
+};
+
+/// @brief It only leads to another candidate.
+pub const TRAMPOLINE: Signal = Signal {
+    name: "trampoline",
+    group: Group::Flow,
+    weight: -2,
+    meaning: "it jumps to the next candidate after a few instructions and is not executed again",
+};
+
+/// @brief A piece of evidence that was found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Evidence {
+    /// @brief What was found.
+    pub signal: Signal,
+    /// @brief How much it counts.
+    pub weight: i32,
+}
+
+/// @brief Changes to the weights of the signals, by their name.
+///
+/// ```
+/// use tailjump_unpack::evidence::{SEALED, Weights};
+///
+/// let weights = Weights::from([("sealed", 3)]);
+/// assert_eq!(weights.of(&SEALED), 3);
+/// assert_eq!(Weights::default().of(&SEALED), SEALED.weight);
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Weights(BTreeMap<&'static str, i32>);
+
+impl Weights {
+    /// @brief Gives the weight of a signal.
+    ///
+    /// @param signal The signal.
+    ///
+    /// @return The weight.
+    #[must_use]
+    pub fn of(&self, signal: &Signal) -> i32 {
+        self.0.get(signal.name).copied().unwrap_or(signal.weight)
+    }
+
+    /// @brief Gives their weight to some signals.
+    ///
+    /// @param signals The signals.
+    ///
+    /// @return The evidence.
+    pub(crate) fn weigh(&self, signals: &[Signal]) -> Vec<Evidence> {
+        signals
+            .iter()
+            .map(|signal| Evidence {
+                signal: *signal,
+                weight: self.of(signal),
+            })
+            .collect()
+    }
+}
+
+impl<const N: usize> From<[(&'static str, i32); N]> for Weights {
+    /// @brief Makes a table.
+    ///
+    /// @param weights The names of the signals and their weights.
+    ///
+    /// @return The table.
+    fn from(weights: [(&'static str, i32); N]) -> Self {
+        Self(BTreeMap::from(weights))
+    }
+}
+
+/// @brief The program at the moment in which execution arrives at a candidate.
+/// The instruction there has not been executed.
+#[derive(Debug, Clone, Copy)]
+pub struct Scene<'a> {
+    /// @brief The candidate. It has no evidence yet.
+    pub candidate: &'a Candidate,
+    /// @brief The registers.
+    pub cpu: &'a Cpu,
+    /// @brief The memory.
+    pub space: &'a AddressSpace,
+    /// @brief Address where the analysis started, the entry point of the packed
+    /// file.
+    pub start: u64,
+}
+
+/// @brief What is known when the run is over.
+#[derive(Debug, Clone, Copy)]
+pub struct Trace<'a> {
+    /// @brief The candidates that were kept, in order.
+    pub candidates: &'a [Candidate],
+    /// @brief Instructions executed in total.
+    pub executed: u64,
+    /// @brief Whether the run ended because the program did, or because nothing
+    /// happened for a long time. Otherwise it was interrupted.
+    pub complete: bool,
+}
+
+/// @brief Looks for one kind of evidence.
+///
+/// It is asked about every candidate, first when execution arrives and again
+/// when the run is over. What it adds is weighed by the session.
+pub trait OepStrategy {
+    /// @brief Looks at the program when execution arrives.
+    ///
+    /// @param scene The program.
+    ///
+    /// @param\[out\] found Receives what speaks for the candidate or against it.
+    fn on_arrival(&self, scene: &Scene<'_>, found: &mut Vec<Signal>) {
+        let _ = (scene, found);
+    }
+
+    /// @brief Looks at what happened after the arrival.
+    ///
+    /// @param candidate The candidate.
+    ///
+    /// @param trace The rest of the run.
+    ///
+    /// @param\[out\] found Receives what speaks for the candidate or against it.
+    fn in_hindsight(&self, candidate: &Candidate, trace: &Trace<'_>, found: &mut Vec<Signal>) {
+        let _ = (candidate, trace, found);
+    }
+}
+
+/// @brief Finds [`SEALED`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Sealed;
+
+impl OepStrategy for Sealed {
+    /// @brief Looks at the permissions of the mapping. The code was written, so
+    /// if it cannot be written there now, they changed or it was written
+    /// through another mapping.
+    ///
+    /// @param scene The program.
+    ///
+    /// @param\[out\] found Receives the signal.
+    fn on_arrival(&self, scene: &Scene<'_>, found: &mut Vec<Signal>) {
+        let sealed = scene
+            .space
+            .mapping_at(scene.candidate.address)
+            .map(|mapping| mapping.permissions)
+            .is_some_and(|access| access.allow(Access::Execute) && !access.allow(Access::Write));
+        if sealed {
+            found.push(SEALED);
+        }
+    }
+}
+
+/// @brief Finds [`WRITER_GONE`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct WriterGone;
+
+impl OepStrategy for WriterGone {
+    /// @brief Looks for the instruction that wrote the code.
+    ///
+    /// @param scene The program.
+    ///
+    /// @param\[out\] found Receives the signal.
+    fn on_arrival(&self, scene: &Scene<'_>, found: &mut Vec<Signal>) {
+        let writer = scene.candidate.writer;
+        if writer.is_some_and(|writer| scene.space.mapping_at(writer).is_none()) {
+            found.push(WRITER_GONE);
+        }
+    }
+}
+
+/// @brief Finds [`LAST_TRANSITION`] and [`TRAMPOLINE`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Transitions;
+
+impl Transitions {
+    /// @brief Instructions after which a run that was interrupted says as much
+    /// as one that was not.
+    const ENOUGH: u64 = 10_000;
+}
+
+impl OepStrategy for Transitions {
+    /// @brief Looks for the last candidate that enters a layer and that is not
+    /// followed by older code.
+    ///
+    /// @param candidate The candidate.
+    ///
+    /// @param trace The rest of the run.
+    ///
+    /// @param\[out\] found Receives the signals.
+    fn in_hindsight(&self, candidate: &Candidate, trace: &Trace<'_>, found: &mut Vec<Signal>) {
+        if candidate.is_trampoline() {
+            found.push(TRAMPOLINE);
+        }
+        let last = trace.candidates.iter().rev().find(|candidate| {
+            candidate.enters && !candidate.returned && !candidate.is_trampoline()
+        });
+        let stretch = trace.executed.saturating_sub(candidate.executed);
+        if last.is_some_and(|last| last.id == candidate.id)
+            && (trace.complete || stretch >= Self::ENOUGH)
+        {
+            found.push(LAST_TRANSITION);
+        }
+    }
+}
+
+/// @brief The strategies that are valid for any system and file format.
+///
+/// @return Them.
+#[must_use]
+pub fn neutral_strategies() -> Vec<Box<dyn OepStrategy>> {
+    let strategies: [Box<dyn OepStrategy>; 3] = [
+        Box::new(Sealed),
+        Box::new(WriterGone),
+        Box::new(Transitions),
+    ];
+    Vec::from(strategies)
+}

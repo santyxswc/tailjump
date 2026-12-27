@@ -24,7 +24,8 @@ use tailjump_decode_iced::IcedDecoder;
 use tailjump_elf::parse;
 use tailjump_linux::binfmt::{Launch, Layout, LoadError, StackError};
 use tailjump_linux::exec::{ExecError, Program, Started, exec};
-use tailjump_linux::process::{Call, Process, Stream};
+use tailjump_linux::files;
+use tailjump_linux::process::{Call, Process, Stream, UnknownCalls};
 use tailjump_linux::signal::Signal;
 use tailjump_linux::syscalls::{self, End};
 
@@ -35,7 +36,7 @@ use crate::text::FileText;
 
 /// @brief Instructions between two looks at the clock: a few hundredths of a
 /// second.
-const SLICE: NonZeroU64 = NonZeroU64::MIN.saturating_add((1 << 18) - 1);
+pub(crate) const SLICE: NonZeroU64 = NonZeroU64::MIN.saturating_add((1 << 18) - 1);
 
 /// @brief The bytes at `AT_RANDOM`. They are always the same, so that a program
 /// that uses them does the same every time.
@@ -175,6 +176,10 @@ pub enum Outcome {
     /// @brief The emulator does not have the system call, and
     /// [`RunOptions::strict_syscalls`] was given.
     UnsupportedSystemCall(SystemCallRecord),
+    /// @brief Nothing new happened for a long time after the last candidate, so
+    /// the analysis ended. The program had not. Only
+    /// [`unpack()`](crate::unpack()) ends like this.
+    Settled,
     /// @brief A limit was reached. The program had not ended.
     Limit {
         /// @brief Which one.
@@ -198,6 +203,13 @@ pub enum RunLimit {
     /// @brief The number of pieces in which the memory can be divided, which has
     /// no option.
     Mappings,
+    /// @brief `shadow_bytes`, of the limits of an analysis: the memory that
+    /// says who wrote each byte.
+    Tracking,
+    /// @brief `layers`, of the limits of an analysis.
+    Layers,
+    /// @brief The number of candidates that an analysis can count.
+    Candidates,
 }
 
 /// @brief Something that the program wrote.
@@ -390,11 +402,11 @@ impl From<Call> for SystemCallRecord {
 }
 
 /// @brief A program that is in memory and has not ended.
-struct Emulation {
+pub(crate) struct Emulation {
     /// @brief The processor and the memory.
-    machine: Machine<IcedDecoder>,
+    pub machine: Machine<IcedDecoder>,
     /// @brief What the simulated kernel knows about it.
-    process: Process,
+    pub process: Process,
 }
 
 impl Emulation {
@@ -407,7 +419,7 @@ impl Emulation {
     /// @return The program, before its first instruction.
     ///
     /// @retval `Err(NoRun)` It cannot start.
-    fn load(file: &[u8], options: &RunOptions) -> Result<Self, NoRun> {
+    pub fn load(file: &[u8], options: &RunOptions) -> Result<Self, NoRun> {
         let elf = parse(file).map_err(|refusal| NoRun::Refused(refusal.into()))?;
         let given = options.files.iter().map(|(_, content)| content.len());
         let pages = given
@@ -474,22 +486,12 @@ impl Emulation {
                 }
                 Exit::Slice => {}
                 // Nothing here handles a signal, so the program does not go on.
-                Exit::Exception(exception) => {
-                    return Outcome::Killed {
-                        signal: Signal::of(&exception).to_string(),
-                        exception: exception_name(&exception),
-                        message: exception.to_string(),
-                        address: Hex(self.machine.cpu().rip()),
-                    };
-                }
+                Exit::Exception(exception) => return killed(&exception, &self.machine),
                 Exit::Unsupported { length, mnemonic } => {
-                    return self.unsupported(length, mnemonic);
+                    return unsupported(&self.machine, length, mnemonic);
                 }
                 Exit::Limit(exhausted) => {
-                    let limit = match exhausted {
-                        Exhausted::Instructions => RunLimit::Instructions,
-                        Exhausted::Memory(limit) => memory_limit(limit),
-                    };
+                    let limit = exhausted.into();
                     return Outcome::Limit { limit };
                 }
                 Exit::Hook(never) => match never {},
@@ -502,25 +504,85 @@ impl Emulation {
             }
         }
     }
+}
 
-    /// @brief Describes the instruction at RIP, which the emulator does not have.
+/// @brief Describes an exception that nothing handles.
+///
+/// @param exception The exception.
+///
+/// @param machine The program.
+///
+/// @return The outcome.
+pub(crate) fn killed(exception: &Exception, machine: &Machine<IcedDecoder>) -> Outcome {
+    Outcome::Killed {
+        signal: Signal::of(exception).to_string(),
+        exception: exception_name(exception),
+        message: exception.to_string(),
+        address: Hex(machine.cpu().rip()),
+    }
+}
+
+/// @brief Describes the instruction at RIP, which the emulator does not have.
+///
+/// @param machine The program.
+///
+/// @param length Its size.
+///
+/// @param mnemonic Its name.
+///
+/// @return The outcome.
+pub(crate) fn unsupported(machine: &Machine<IcedDecoder>, length: u8, mnemonic: String) -> Outcome {
+    let address = machine.cpu().rip();
+    let mut bytes = vec![0; length.into()];
+    // It was just read from there.
+    if machine.space().peek(address, &mut bytes).is_err() {
+        bytes.clear();
+    }
+    Outcome::UnsupportedInstruction {
+        address: Hex(address),
+        bytes: Encoding::new(bytes),
+        mnemonic,
+    }
+}
+
+impl From<Exhausted> for RunLimit {
+    /// @brief Turns a limit of the machine into the one that the user knows.
     ///
-    /// @param length Its size.
+    /// @param exhausted The limit.
     ///
-    /// @param mnemonic Its name.
-    ///
-    /// @return The outcome.
-    fn unsupported(&self, length: u8, mnemonic: String) -> Outcome {
-        let address = self.machine.cpu().rip();
-        let mut bytes = vec![0; length.into()];
-        // It was just read from there.
-        if self.machine.space().peek(address, &mut bytes).is_err() {
-            bytes.clear();
+    /// @return The one of the run.
+    fn from(exhausted: Exhausted) -> Self {
+        match exhausted {
+            Exhausted::Instructions => Self::Instructions,
+            Exhausted::Memory(limit) => memory_limit(limit),
         }
-        Outcome::UnsupportedInstruction {
-            address: Hex(address),
-            bytes: Encoding::new(bytes),
-            mnemonic,
+    }
+}
+
+impl From<&UnknownCalls> for UnknownSystemCalls {
+    /// @brief Describes the calls.
+    ///
+    /// @param calls The calls.
+    ///
+    /// @return The description.
+    fn from(calls: &UnknownCalls) -> Self {
+        Self {
+            total: calls.total(),
+            first: calls.first().iter().map(|call| (*call).into()).collect(),
+        }
+    }
+}
+
+impl From<&files::MissingFiles> for MissingFiles {
+    /// @brief Describes the paths.
+    ///
+    /// @param missing The paths.
+    ///
+    /// @return The description.
+    fn from(missing: &files::MissingFiles) -> Self {
+        Self {
+            total: missing.total(),
+            first: missing.first().iter().map(|it| FileText::new(it)).collect(),
         }
     }
 }
@@ -565,7 +627,7 @@ fn no_run(error: ExecError, options: &RunOptions) -> NoRun {
 /// @param end The end.
 ///
 /// @return The outcome.
-fn ended(end: End) -> Outcome {
+pub(crate) fn ended(end: End) -> Outcome {
     match end {
         End::Exit { code } => Outcome::Exited { code },
         End::Unknown(call) => Outcome::UnsupportedSystemCall(call.into()),
@@ -618,8 +680,6 @@ pub fn run(file: &[u8], options: &RunOptions) -> Result<Run, NoRun> {
     let timed = Outcome::Limit {
         limit: RunLimit::Time,
     };
-    let unknown = process.unknown_calls();
-    let missing = process.files().missing();
     Ok(Run {
         schema: "tailjump.run/1",
         instructions: (outcome != timed).then_some(machine.executed()),
@@ -635,13 +695,7 @@ pub fn run(file: &[u8], options: &RunOptions) -> Result<Run, NoRun> {
                 data: FileText::new(bytes),
             })
             .collect(),
-        unknown_system_calls: UnknownSystemCalls {
-            total: unknown.total(),
-            first: unknown.first().iter().map(|call| (*call).into()).collect(),
-        },
-        missing_files: MissingFiles {
-            total: missing.total(),
-            first: missing.first().iter().map(|it| FileText::new(it)).collect(),
-        },
+        unknown_system_calls: process.unknown_calls().into(),
+        missing_files: process.files().missing().into(),
     })
 }

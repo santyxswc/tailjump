@@ -31,6 +31,7 @@ use tailjump_elf::{SegmentKind, parse};
 
 use crate::kernel_diff::runner::WorkDir;
 use crate::kernel_diff::{GUARD, permitted};
+use crate::samples::{Sample, packed};
 use compare::{Findings, compare};
 use emulate::{Input, emulate, find_entry};
 use trace::{End, Native};
@@ -54,67 +55,6 @@ const LEAST: usize = 200;
 
 /// @brief The most differences that are printed.
 const PRINTED: usize = 20;
-
-/// @brief A packed sample.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Sample {
-    /// @brief Its file name.
-    name: String,
-    /// @brief File name of the program before it was packed. `None` for UPX
-    /// itself, which is distributed packed.
-    original: Option<String>,
-    /// @brief Version of UPX.
-    version: String,
-    /// @brief `static` or `static-pie`.
-    kind: &'static str,
-    /// @brief The method of compression in the name, or `default`. It is
-    /// `itself` for UPX.
-    method: String,
-}
-
-/// @brief Recognizes a sample that this tool compares.
-///
-/// @param line A line of the manifest: name, state and explanation.
-///
-/// @return The sample, or `None` if it is not packed, or is a library or a
-/// dynamic program, which start in an interpreter.
-fn sample(line: &str) -> Option<Sample> {
-    let mut fields = line.split_whitespace();
-    let (name, state) = (fields.next()?, fields.next()?);
-    if !matches!(state, "packed" | "tampered" | "evasive") {
-        return None;
-    }
-    if let Some(version) = name.strip_prefix("upx-") {
-        return Some(Sample {
-            name: name.to_owned(),
-            original: None,
-            version: version.to_owned(),
-            kind: "static",
-            method: "itself".to_owned(),
-        });
-    }
-    let (original, packer) = name.split_once(".upx-")?;
-    if original.starts_with("library") || original.contains("-dynamic") {
-        return None;
-    }
-    let version: String = packer
-        .chars()
-        .take_while(|letter| letter.is_ascii_digit() || *letter == '.')
-        .collect();
-    let method = packer.get(version.len()..)?.strip_prefix('-');
-    let method = method.and_then(|method| method.split('.').next());
-    Some(Sample {
-        name: name.to_owned(),
-        original: Some(original.to_owned()),
-        version: version.trim_end_matches('.').to_owned(),
-        kind: if original.contains("-pie") {
-            "static-pie"
-        } else {
-            "static"
-        },
-        method: method.unwrap_or("default").to_owned(),
-    })
-}
 
 /// @brief The original program as the tracer needs it: its entry point, its
 /// lowest page and, if it is position independent, its size.
@@ -327,7 +267,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let work = WorkDir::create()?;
     let tracer = build(work.path())?;
     let mut report = Report::default();
-    for (index, sample) in manifest.lines().filter_map(sample).enumerate() {
+    // The others start in an interpreter.
+    let samples = manifest.lines().filter_map(packed);
+    for (index, sample) in samples.filter(Sample::is_static).enumerate() {
         let failed = |error| format!("{}: {error}", sample.name);
         let file = read(&sample.name)?;
         // Each one has a name of another length.
@@ -367,42 +309,6 @@ pub fn run(args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn samples_are_recognized_by_their_name() {
-        let found = |line| {
-            let sample = sample(line)?;
-            Some([
-                sample.original.unwrap_or_default(),
-                sample.version,
-                sample.method,
-                sample.kind.to_owned(),
-            ])
-        };
-        let owned = |texts: [&str; 4]| Some(texts.map(str::to_owned));
-        assert_eq!(
-            found("hello-asm.upx-3.96-best   packed    upx 3.96 best"),
-            owned(["hello-asm", "3.96", "best", "static"])
-        );
-        assert_eq!(
-            found("hello-static-pie.upx-4.2.4.mark-all tampered mark-all"),
-            owned(["hello-static-pie", "4.2.4", "default", "static-pie"])
-        );
-        assert_eq!(
-            found("upx-4.2.4 packed the program of upx"),
-            owned(["", "4.2.4", "itself", "static"])
-        );
-        for line in [
-            "hello-asm plain nasm",
-            "hello-asm.upx-3.96-nrv2b same equal",
-            "hello-dynamic.upx-3.96 packed upx",
-            "library.so.upx-3.96 packed upx",
-            "hello-dynamic-pie.upx-5.0.0 packed upx",
-            "",
-        ] {
-            assert_eq!(found(line), None, "{line}");
-        }
-    }
 
     #[test]
     fn a_run_without_enough_samples_fails() {
