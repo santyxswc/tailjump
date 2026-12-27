@@ -1,0 +1,6 @@
+# The same where RDI is not canonical: a page fault and not #GP.
+code f3 a6
+rip 0x10000e39
+rflags 0x202
+rcx 0x1
+rdi 0x8000000000000000

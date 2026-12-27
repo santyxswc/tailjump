@@ -15,7 +15,7 @@ use difftest::campaign::{Plan, Processors, judge, replay, run};
 use difftest::explain::{EXPLANATIONS, Explanation};
 use difftest::fidelity;
 use difftest::sequence::{self, Ending};
-use difftest::{Case, MachineState, Outcome, Vendor};
+use difftest::{Access, Case, End, Exception, MachineState, Outcome, Vendor};
 
 /// @brief Creates the emulator and the references that this build and this
 /// machine have.
@@ -67,6 +67,10 @@ fn explained_by(name: &str) -> Option<&'static Explanation> {
     EXPLANATIONS.iter().find(|entry| Some(entry.id) == id)
 }
 
+/// @brief The explanations that only some processors of their vendor need. Their
+/// cases pass with them and without them.
+const SOME_MODELS: &[&str] = &["cmps-operand-order"];
+
 #[test]
 fn saved_cases_have_no_unexplained_difference() {
     let mut processors = available().unwrap();
@@ -87,6 +91,7 @@ fn saved_cases_have_no_unexplained_difference() {
         if let Some(entry) = known
             && all
             && (entry.vendor.is_none() || entry.vendor == vendor)
+            && !SOME_MODELS.contains(&entry.id)
             && !verdict.explanations().any(|used| used.id == entry.id)
         {
             wrong.push(format!("{name}: it is not needed for its case"));
@@ -211,6 +216,120 @@ fn what_intel_does_is_explained_only_with_intel() {
         // Anything else that changes is still a failure.
         intel.after.cpu.gpr[13] ^= 1;
         assert_ne!(verdict(&intel, Some(Vendor::Intel)).lines(), [""; 0]);
+    }
+}
+
+/// @brief A page fault of a read.
+///
+/// @param address The address that could not be read.
+///
+/// @return How the step ended.
+const fn cannot_read(address: u64) -> End {
+    End::Exception(Exception::PageFault {
+        address,
+        access: Some(Access::Read),
+    })
+}
+
+/// @brief Judges a case with another end on the processor of the machine.
+///
+/// @param text The case.
+///
+/// @param end How the step ended there. Nothing else is different.
+///
+/// @param vendor The vendor of that processor.
+///
+/// @return What is not explained, and the explanations of the rest.
+fn judge_end(text: &str, end: End, vendor: Vendor) -> (Vec<String>, Vec<&'static str>) {
+    let case: Case = text.parse().unwrap();
+    let before = case.machine();
+    let mut outcomes = Vec::new();
+    for mut processor in [emulated::create(), oracle_unicorn::create()]
+        .into_iter()
+        .flatten()
+    {
+        let ours = processor.step(&before).unwrap();
+        outcomes.push((processor.name(), ours));
+    }
+    let after = before.clone();
+    outcomes.insert(0, ("native", Outcome { after, end }));
+    let verdict = judge(&case.code, &before, &outcomes, Some(vendor));
+    let used = verdict.explanations().map(|used| used.id).collect();
+    (verdict.lines(), used)
+}
+
+/// @brief The failures that the CI printed: with an AMD Zen 4, five cases and the
+/// first instruction of a sequence, and with an AMD Zen 5 the last one. All of them
+/// were a page fault at 0, the address in RSI.
+const OTHER_ORDER: &[&str] = &[
+    "code 64 f3 a6\nrip 0x10000d53\nrflags 0x202\nrcx 0xffff\nrdi 0x2fffffff",
+    "code 65 f3 a6\nrip 0x100005e3\nrflags 0x202\nrcx 0x1\nrdi 0x2fffffff",
+    "code 67 66 f3 a6\nrip 0x10000221\nrflags 0x202\nrcx 0x2\nrdi 0xacc156ca",
+    "code f3 a6\nrip 0x10000a91\nrflags 0x202\nrcx 0xaf14068074d95f3a\n\
+     rdi 0xa0cddacfff128fb1",
+    "code f3 a6\nrip 0x10000e39\nrflags 0x202\nrcx 0x1\nrdi 0x8000000000000000",
+    "code 67 f3 a6\nrip 0x10000b1b\nrflags 0x202\nrcx 0x1\nrdi 0x20003000",
+    "code a6\nrip 0x100000bc\nrflags 0x202\nrdi 0xff15adde96c",
+];
+
+/// @brief Forms in which no processor was seen to do it. They are explained too,
+/// because it depends on the model.
+const OTHER_FORMS: &[&str] = &[
+    "code f2 a6\nrcx 0x1\nrdi 0x2fffffff",
+    "code f2 f3 a6\nrcx 0x1\nrdi 0x2fffffff",
+    "code 66 a7\nrdi 0x2fffffff",
+    "code f3 a7\nrcx 0x1\nrdi 0x2fffffff",
+    // The first bytes of RDI can be read, and the page fault is about the rest.
+    "code 48 a7\nrdi 0x20002ffc",
+];
+
+#[test]
+fn the_order_of_the_operands_of_cmps_is_explained_with_amd() {
+    for text in OTHER_ORDER.iter().chain(OTHER_FORMS) {
+        let (lines, used) = judge_end(text, cannot_read(0), Vendor::Amd);
+        assert_eq!(lines, [""; 0], "{text}");
+        assert!(!used.is_empty() && used.iter().all(|id| *id == "cmps-operand-order"));
+        // Another vendor, another address and another end are failures.
+        for (end, vendor) in [
+            (cannot_read(0), Vendor::Intel),
+            (cannot_read(1), Vendor::Amd),
+            (End::Exception(Exception::GeneralProtection), Vendor::Amd),
+            (End::Exception(Exception::InvalidOpcode), Vendor::Amd),
+            (End::Completed, Vendor::Amd),
+        ] {
+            let ours = judge_end(text, end, vendor);
+            let same =
+                text.contains("rdi 0x8000000000000000") || text.contains("rdi 0xa0cddacfff128fb1");
+            // There #GP is what the others say.
+            if same && end == End::Exception(Exception::GeneralProtection) {
+                assert_eq!(ours, (vec![], vec![]), "{text}");
+            } else {
+                assert_ne!(ours.0, [""; 0], "{text}: {end:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn only_cmps_with_two_faults_is_explained() {
+    for (text, end) in [
+        // No iteration.
+        ("code f3 a6\nrdi 0x2fffffff", cannot_read(0)),
+        // Only RDI cannot be read, and then only RSI.
+        (
+            "code a6\nrsi 0x20000000\nrdi 0x2fffffff",
+            cannot_read(0x2000_0000),
+        ),
+        (
+            "code a6\nrsi 0x2fffffff\nrdi 0x20000000",
+            cannot_read(0x2000_0000),
+        ),
+        // Another instruction with the same operands.
+        ("code a4\nrdi 0x2fffffff", cannot_read(0x2fff_ffff)),
+    ] {
+        let (lines, used) = judge_end(text, end, Vendor::Amd);
+        assert_ne!(lines, [""; 0], "{text}");
+        assert!(!used.contains(&"cmps-operand-order"), "{text}");
     }
 }
 

@@ -17,7 +17,7 @@
 use iced_x86::{OpKind, Register};
 
 use crate::compare::Difference;
-use crate::{End, Exception, Outcome, Subject, Vendor, layout};
+use crate::{Access, End, Exception, Outcome, Subject, Vendor, layout};
 
 /// @brief Two outcomes that differ in something that is defined.
 #[derive(Debug, Clone, Copy)]
@@ -75,6 +75,10 @@ const AMD: &str = "https://docs.amd.com/v/u/en-US/24594_3.37";
 
 /// @brief The machine where the tests were written.
 const ZEN_3: &str = "AMD Zen 3 (family 25, model 80)";
+/// @brief A machine of the CI, an EPYC 9V74.
+const ZEN_4: &str = "AMD Zen 4 (family 25, model 17)";
+/// @brief A machine of the CI, an EPYC 9V45.
+const ZEN_5: &str = "AMD Zen 5 (family 26, model 2)";
 /// @brief A machine of the CI, a Xeon 6975P-C.
 const XEON_6: &str = "Intel Xeon 6 (family 6, model 173)";
 
@@ -505,6 +509,34 @@ pub const EXPLANATIONS: &[Explanation] = &[
         },
     },
     Explanation {
+        id: "cmps-operand-order",
+        processor: "native",
+        vendor: Some(Vendor::Amd),
+        seen: &[ZEN_4, ZEN_5],
+        what: "When neither operand of `cmps` can be read, the exception is about RSI and \
+               not about RDI.",
+        why: "The manuals do not say which operand is read first, and it depends on the \
+              model. AMD Zen 3 (family 25, models 1 and 80) reports RDI in every form, and \
+              so do Intel Xeon 6, Unicorn and the emulator. AMD Zen 4 reports RSI only in \
+              `repe cmpsb`: in the 10,000 cases of the CI, in the 16 with that form and \
+              two operands that fail in different ways, and in no other. AMD Zen 5 \
+              reports RSI in `cmpsb` without a prefix, and its other forms were not seen \
+              yet. The entry is for every form, because the model is not known here. The \
+              machine where the tests were written is a Zen 3, so they use the results \
+              of the reports.",
+        link: AMD,
+        applies: |d| {
+            let reports = |outcome: &Outcome, operand| {
+                read_fault(d.subject, operand).is_some_and(|end| outcome.end.agrees(end))
+            };
+            d.subject.operation == "cmps"
+                && !d.subject.too_long
+                && d.differences == [Difference::End]
+                && reports(d.outcome, 0)
+                && reports(d.other, 1)
+        },
+    },
+    Explanation {
         id: "wide-addresses",
         processor: "native",
         vendor: None,
@@ -526,6 +558,31 @@ pub const EXPLANATIONS: &[Explanation] = &[
         },
     },
 ];
+
+/// @brief The exception of reading an operand.
+///
+/// @param subject The instruction.
+///
+/// @param operand Index of the operand.
+///
+/// @return The exception, or `None` if it can be read or is not in memory. A
+/// page fault is about the first byte that cannot be read.
+fn read_fault(subject: &Subject<'_>, operand: u32) -> Option<End> {
+    let start = subject.address(operand)?;
+    let bytes = (0..u64::from(subject.width() / 8)).map(|offset| start.wrapping_add(offset));
+    let address = bytes
+        .clone()
+        .find(|address| subject.before.memory.read(*address, 1).is_none())?;
+    let exception = if bytes.clone().all(|address| is_canonical(address, 48)) {
+        Exception::PageFault {
+            address,
+            access: Some(Access::Read),
+        }
+    } else {
+        Exception::GeneralProtection
+    };
+    Some(End::Exception(exception))
+}
 
 /// @brief The distance that `bt` adds to the address of its operand.
 ///

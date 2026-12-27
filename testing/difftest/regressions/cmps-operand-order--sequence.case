@@ -1,0 +1,6 @@
+# The same with ESI and EDI, the first instruction of a sequence.
+code 67 f3 a6
+rip 0x10000b1b
+rflags 0x202
+rcx 0x1
+rdi 0x20003000
