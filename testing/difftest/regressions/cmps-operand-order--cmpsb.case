@@ -1,0 +1,5 @@
+# cmpsb without a prefix. AMD Zen 5 reports RSI, and AMD Zen 3 and Zen 4 RDI.
+code a6
+rip 0x100000bc
+rflags 0x202
+rdi 0xff15adde96c

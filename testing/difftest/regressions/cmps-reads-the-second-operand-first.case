@@ -1,4 +1,4 @@
-# cmpsb where neither of the two can be read. The page fault is about RDI.
+# cmpsb where neither of the two can be read. The page fault of the emulator is about RDI.
 code a6
 rip 0x100000bc
 rflags 0x202

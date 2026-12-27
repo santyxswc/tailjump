@@ -1,0 +1,6 @@
+# repe cmpsb where neither of the two can be read. AMD Zen 4 reports RSI.
+code 64 f3 a6
+rip 0x10000d53
+rflags 0x202
+rcx 0xffff
+rdi 0x2fffffff

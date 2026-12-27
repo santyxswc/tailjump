@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - A program sees `/home/user/program` as its path and its name, and not the path that was given to `tailjump`. It has a small environment, and the auxiliary vector and the layout of the stack are those of Linux.
 - In the library, `RunOptions::arguments` no longer has the name of the program. It is `program_name`.
+- `cargo xtask difftest` knows one more difference between processors: when `cmps` can read neither operand, some models of AMD report the one of RSI and not the one of RDI. AMD Zen 4 does it in `repe cmpsb`, and AMD Zen 5 in `cmpsb`. The emulator is as it was, and agrees with AMD Zen 3 and Intel Xeon 6.
 
 ## [0.3.0] - 2026-12-27
 
