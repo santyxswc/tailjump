@@ -45,11 +45,11 @@ for target in "$@"; do
         step)
             seeds=step_seeds
             # The longest code, and what the state takes when it is all in full.
-            set -- -max_len=256
+            set -- -max_len=512
             ;;
         run)
             seeds=step_seeds
-            set -- -max_len=300
+            set -- -max_len=560
             ;;
         syscall)
             # It finds the calls by itself.

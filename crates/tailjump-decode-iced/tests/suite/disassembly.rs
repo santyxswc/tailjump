@@ -31,7 +31,10 @@ fn agree(bytes: &[u8], ip: u64) {
             assert_eq!(line.inst, decoded.clone().ok());
             match decoded {
                 Ok(inst) => assert_eq!(line.bytes.len(), usize::from(inst.length())),
-                Err(DecodeError::Unsupported { length, mnemonic }) => {
+                Err(
+                    DecodeError::Unsupported { length, mnemonic }
+                    | DecodeError::Absent { length, mnemonic },
+                ) => {
                     assert_eq!(line.bytes.len(), usize::from(length));
                     assert!(line.text.contains(&mnemonic), "{} is {mnemonic}", line.text);
                 }
@@ -47,7 +50,7 @@ fn the_text_and_the_translation_come_from_the_same_bytes() {
     for (bytes, _) in cases::supported() {
         agree(&bytes, IP);
     }
-    for (bytes, _) in cases::unsupported() {
+    for (bytes, _) in cases::unsupported().into_iter().chain(cases::absent()) {
         agree(&bytes, IP);
     }
     let mut random = Random::new(0x7465_7874_0000_0001);

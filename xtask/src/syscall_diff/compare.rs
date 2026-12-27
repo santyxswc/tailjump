@@ -15,19 +15,23 @@ use std::collections::BTreeSet;
 use super::emulate::name;
 use super::trace::{Call, End, Memory, Registers, Stack, Trace};
 
-/// @brief The entries of the auxiliary vector that can have another value, and
-/// why.
-const ALLOWED: [(u64, &str); 10] = [
+/// @brief The entries of the auxiliary vector that say what the processor is. The
+/// emulator keeps its own, because it announces another one.
+const ANNOUNCED: [(u64, &str); 3] = [
+    (16, "AT_HWCAP: the announced processor"),
+    (26, "AT_HWCAP2: the announced processor"),
+    (51, "AT_MINSIGSTKSZ: the announced processor"),
+];
+
+/// @brief The entries that can have another value, and why. The emulator takes
+/// those of the kernel.
+const ALLOWED: [(u64, &str); 6] = [
     (11, "AT_UID: the user that runs the test"),
     (12, "AT_EUID: the user that runs the test"),
     (13, "AT_GID: the user that runs the test"),
     (14, "AT_EGID: the user that runs the test"),
-    (16, "AT_HWCAP: the processor"),
-    (26, "AT_HWCAP2: the processor"),
     (27, "AT_RSEQ_FEATURE_SIZE: the version of the kernel"),
     (28, "AT_RSEQ_ALIGN: the version of the kernel"),
-    (33, "AT_SYSINFO_EHDR: there is no vDSO"),
-    (51, "AT_MINSIGSTKSZ: the processor"),
 ];
 
 /// @brief `AT_RANDOM`.
@@ -54,7 +58,8 @@ pub struct Findings {
     pub allowed: BTreeSet<&'static str>,
 }
 
-/// @brief Lists what a program can find in its stack with another value.
+/// @brief Lists what a program can find in its stack with another value, without
+/// what depends on the processor.
 ///
 /// @param stack The stack.
 ///
@@ -124,6 +129,19 @@ fn parts(stack: &Stack) -> Option<Parts> {
     })
 }
 
+/// @brief Reads a number of a stack.
+///
+/// @param stack The stack.
+///
+/// @param address Where it is.
+///
+/// @return The number, or `None` if it is not in it.
+fn word_at(stack: &Stack, address: u64) -> Option<u64> {
+    let start = usize::try_from(address.checked_sub(stack.start)?).ok()?;
+    let word = stack.bytes.get(start..)?.first_chunk()?;
+    Some(u64::from_le_bytes(*word))
+}
+
 impl Findings {
     /// @brief Adds a difference if two values are not the same.
     ///
@@ -148,8 +166,9 @@ impl Findings {
     ///
     /// @param emulator The one of the emulator.
     ///
-    /// @param exact Whether no difference is allowed.
+    /// @param exact Whether only the processor can be another one.
     fn stacks(&mut self, when: &str, kernel: &Stack, emulator: &Stack, exact: bool) {
+        let (kernel_stack, emulator_stack) = (kernel, emulator);
         self.equal(&format!("{when}: rsp"), &kernel.start, &emulator.start);
         let (Some(left), Some(right)) = (parts(kernel), parts(emulator)) else {
             self.differences
@@ -171,8 +190,9 @@ impl Findings {
             if kernel == emulator {
                 continue;
             }
-            let allowed = ALLOWED.iter().find(|(allowed, _)| allowed == kind);
-            match allowed.filter(|_| !exact) {
+            let find = |list: &'static [(u64, &str)]| list.iter().find(|(it, _)| it == kind);
+            let allowed = find(&ALLOWED).filter(|_| !exact);
+            match allowed.or_else(|| find(&ANNOUNCED)) {
                 Some((_, name)) => {
                     self.allowed.insert(name);
                 }
@@ -200,6 +220,21 @@ impl Findings {
             }
             if !exact && (random..random + 16).contains(&address) {
                 self.allowed.insert(RANDOM);
+                continue;
+            }
+            // UPX moves the vector down, and what was above stays. The new one
+            // can end over the type of an old entry, and leave its value.
+            let word = address & !7;
+            let old = |kind: u64| {
+                let is = |stack: &Stack, parts: &Parts| {
+                    word_at(stack, word).is_some_and(|it| parts.auxiliary.contains(&(kind, it)))
+                };
+                (word == left.strings || word_at(kernel_stack, word - 8) == Some(kind))
+                    && is(kernel_stack, &left)
+                    && is(emulator_stack, &right)
+            };
+            if let Some((_, name)) = ANNOUNCED.iter().find(|(kind, _)| old(*kind)) {
+                self.allowed.insert(name);
                 continue;
             }
             self.equal(&format!("{when}: byte at {address:#x}"), kernel, emulator);
@@ -272,23 +307,35 @@ fn line(call: Option<&Call>) -> String {
 /// @brief Compares two traces.
 ///
 /// The emulator takes the values that are allowed to be different from the
-/// kernel before the first instruction, so nothing is allowed after it.
+/// kernel, before the first instruction and in the answer of each system call,
+/// so nothing else is allowed. Only what the processor is stays different.
 ///
 /// @param kernel The one of the kernel.
 ///
 /// @param emulator The one of the emulator.
 ///
+/// @param stops Whether the program needs an instruction that the emulator does
+/// not have. Then what it did before has to be the same.
+///
 /// @return What is different. After the first system call that is, the others
 /// are not compared.
-pub fn compare(kernel: &Trace, emulator: &Trace) -> Findings {
-    let mut findings = Findings::default();
+pub fn compare(kernel: &Trace, emulator: &Trace, stops: bool) -> Findings {
+    let mut findings = Findings {
+        allowed: emulator.adopted.clone(),
+        ..Findings::default()
+    };
     let mut start = kernel.registers;
     // The exec has not returned yet, and RAX still has what `ptrace` sees.
     start[1] = emulator.registers[1];
     findings.registers("start", &start, &emulator.registers);
     findings.stacks("start", &kernel.stack, &emulator.stack, false);
 
-    let most = kernel.calls.len().max(emulator.calls.len());
+    let stopped = stops && matches!(emulator.end, End::Unsupported(_));
+    let most = if stopped {
+        emulator.calls.len()
+    } else {
+        kernel.calls.len().max(emulator.calls.len())
+    };
     for index in 0..most {
         let (left, right) = (kernel.calls.get(index), emulator.calls.get(index));
         if left != right {
@@ -317,7 +364,8 @@ pub fn compare(kernel: &Trace, emulator: &Trace) -> Findings {
             findings.stacks("entry", stack, other_stack, true);
             findings.memories(memory, other_memory);
         }
-        (left, right) if left == right => {}
+        (left, right) if left == right && !stops => {}
+        (End::Exit(_), End::Unsupported(_)) if stops => {}
         (left, right) => findings.differences.push(format!(
             "end: kernel {}, emulator {}",
             ending(left),
@@ -337,6 +385,7 @@ fn ending(end: &End) -> String {
         End::Entry { registers, .. } => format!("at the entry point {:#x}", registers[0]),
         End::Exit(code) => format!("exit code {code}"),
         End::Killed(signal) => format!("signal {signal}"),
+        End::Unsupported(what) => format!("no instruction {what}"),
         End::Stopped(why) => format!("stopped: {why}"),
     }
 }
@@ -349,7 +398,7 @@ mod tests {
     ///
     /// @return The trace.
     fn trace() -> Trace {
-        let words: [u64; 11] = [1, 0x9000, 0, 0x9002, 0, 25, 0x1058, 16, 7, 0, 0];
+        let words: [u64; 11] = [1, 0x9000, 0, 0x9002, 0, 25, 0x1058, 11, 7, 0, 0];
         let mut bytes: Vec<u8> = words.into_iter().flat_map(u64::to_le_bytes).collect();
         bytes.extend([0xaa; 16]);
         bytes.extend(b"p\0A=b\0");
@@ -370,6 +419,7 @@ mod tests {
                 text: "-".to_owned(),
                 result: Some((0, "-".to_owned())),
             }],
+            adopted: BTreeSet::new(),
             end: End::Entry {
                 registers: [3; 18],
                 stack,
@@ -397,16 +447,16 @@ mod tests {
     #[test]
     fn what_has_a_name_is_allowed() {
         let mut kernel = trace();
-        assert_eq!(compare(&kernel, &trace()), Findings::default());
+        assert_eq!(compare(&kernel, &trace(), false), Findings::default());
         kernel.registers[1] = 9;
-        // AT_HWCAP and a random byte.
+        // AT_UID and a random byte.
         kernel.stack.bytes[8 * 8] = 1;
         kernel.stack.bytes[11 * 8 + 3] = 1;
-        let findings = compare(&kernel, &trace());
+        let findings = compare(&kernel, &trace(), false);
         assert_eq!(findings.differences, [""; 0]);
         assert_eq!(findings.allowed.len(), 2);
         let flags = with_end(|registers, _| registers[17] |= RESUME);
-        assert_eq!(compare(&flags, &trace()), Findings::default());
+        assert_eq!(compare(&flags, &trace(), false), Findings::default());
     }
 
     #[test]
@@ -414,6 +464,69 @@ mod tests {
         let values = free_values(&trace().stack);
         assert_eq!(values, [(0x1058, 16), (0x1040, 8)]);
         assert_eq!(free_values(&Stack::default()), []);
+    }
+
+    #[test]
+    fn what_depends_on_the_processor_can_stay_different() {
+        let processor = |trace: &mut Trace, value| {
+            if let End::Entry { stack, .. } = &mut trace.end {
+                stack.bytes[7 * 8] = 16;
+                stack.bytes[8 * 8] = value;
+            }
+            trace.stack.bytes[7 * 8] = 16;
+            trace.stack.bytes[8 * 8] = value;
+        };
+        let (mut kernel, mut emulator) = (trace(), trace());
+        processor(&mut kernel, 1);
+        processor(&mut emulator, 2);
+        let findings = compare(&kernel, &emulator, false);
+        assert_eq!(findings.differences, [""; 0]);
+        assert_eq!(findings.allowed.len(), 1);
+        // The same entry in what is above the vector, and then alone.
+        for (vector, count) in [(true, 0), (false, 1)] {
+            let (mut kernel, mut emulator) = (trace(), trace());
+            for (trace, value) in [(&mut kernel, 1), (&mut emulator, 2)] {
+                if vector {
+                    processor(trace, value);
+                }
+                let above = [16_u64, value.into(), 0].map(u64::to_le_bytes);
+                trace.stack.bytes.truncate(11 * 8 + 16);
+                trace.stack.bytes.extend([0; 8]);
+                trace.stack.bytes.extend(above.as_flattened());
+            }
+            let findings = compare(&kernel, &emulator, false);
+            assert_eq!(findings.differences.len(), count);
+            // Without its type, only at the start of what is above.
+            for (size, count) in [(11 * 8, count), (12 * 8, 1)] {
+                for (trace, value) in [(&mut kernel, 1_u64), (&mut emulator, 2)] {
+                    // The random bytes are elsewhere.
+                    trace.stack.bytes[6 * 8 + 1] = 0x20;
+                    trace.stack.bytes.truncate(11 * 8);
+                    trace.stack.bytes.resize(size, 0);
+                    trace.stack.bytes.extend(value.to_le_bytes());
+                }
+                let findings = compare(&kernel, &emulator, false);
+                assert_eq!(findings.differences.len(), count);
+            }
+        }
+        // It is not taken from the kernel.
+        assert_eq!(free_values(&kernel.stack), [(0x1058, 16)]);
+    }
+
+    #[test]
+    fn a_program_that_stops_is_compared_up_to_there() {
+        let mut kernel = trace();
+        kernel.end = End::Exit(0);
+        let mut emulator = trace();
+        emulator.end = End::Unsupported("addsd".to_owned());
+        emulator.calls.clear();
+        assert_eq!(compare(&kernel, &emulator, true), Findings::default());
+        assert_eq!(compare(&kernel, &emulator, false).differences.len(), 2);
+        // If it does not stop, the list of those that do is wrong.
+        assert_eq!(compare(&kernel, &kernel, true).differences.len(), 1);
+        emulator.calls = trace().calls;
+        emulator.calls[0].number = 4;
+        assert_eq!(compare(&kernel, &emulator, true).differences.len(), 1);
     }
 
     #[test]
@@ -447,13 +560,16 @@ mod tests {
         changed.push((other, "emulator signal 5"));
         changed.push((with_end(|registers, _| registers[2] = 0), "entry: rcx"));
         // What is allowed at the start is not allowed later.
-        for (byte, text) in [(8 * 8, "entry: entry 16"), (11 * 8, "entry: byte")] {
+        for (byte, text) in [(8 * 8, "entry: entry 11"), (11 * 8, "entry: byte")] {
             let mut other = trace();
             if let End::Entry { stack, .. } = &mut other.end {
                 stack.bytes[byte] ^= 1;
             }
             changed.push((other, text));
         }
+        let mut other = trace();
+        other.end = End::Unsupported("addsd".to_owned());
+        changed.push((other, "no instruction addsd"));
         changed.push((
             with_end(|_, memory| memory.push(0x5000..0x6000, "rw-p")),
             "memory map",
@@ -464,7 +580,7 @@ mod tests {
         ));
         changed.push((with_end(|_, memory| memory.pages.clear()), "1 pages"));
         for (other, text) in changed {
-            let findings = compare(&trace(), &other);
+            let findings = compare(&trace(), &other, false);
             let all = findings.differences.join("\n");
             assert!(all.contains(text), "{text}: {all}");
         }

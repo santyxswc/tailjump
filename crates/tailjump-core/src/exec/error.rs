@@ -27,7 +27,8 @@ pub enum Exception {
     /// @brief #BP: the program executed `int3`. It is a trap and not a fault:
     /// the instruction is done, and RIP is at the next one.
     Breakpoint,
-    /// @brief #UD: the bytes are not an instruction, or are `ud2`.
+    /// @brief #UD: the bytes are not an instruction, or are `ud2`, or are an
+    /// instruction that [`cpuid`](crate::cpu::cpuid) does not announce.
     ///
     /// @note It also covers an encoding of more than 15 bytes, for which a
     /// processor raises #GP: a decoder does not tell one from the other.
@@ -54,6 +55,11 @@ pub enum Protection {
     /// the target of a branch.
     NonCanonical {
         /// @brief The first address that is not.
+        address: u64,
+    },
+    /// @brief An operand of 128 bits is not at a multiple of 16.
+    Misaligned {
+        /// @brief Its address.
         address: u64,
     },
     /// @brief The instruction is for the kernel only.
@@ -94,9 +100,9 @@ impl fmt::Display for Exception {
                 f.write_str("divide error: the divisor is zero or the quotient does not fit")
             }
             Self::Breakpoint => f.write_str("breakpoint: the program executed `int3`"),
-            Self::InvalidOpcode => {
-                f.write_str("invalid opcode: the bytes are not a valid instruction")
-            }
+            Self::InvalidOpcode => f.write_str(
+                "invalid opcode: the bytes are not an instruction of the emulated processor",
+            ),
             Self::StackFault { address } => {
                 write!(f, "stack fault: address {address:#x} is not canonical")
             }
@@ -104,6 +110,12 @@ impl fmt::Display for Exception {
                 write!(
                     f,
                     "general protection: address {address:#x} is not canonical"
+                )
+            }
+            Self::GeneralProtection(Protection::Misaligned { address }) => {
+                write!(
+                    f,
+                    "general protection: address {address:#x} is not a multiple of 16"
                 )
             }
             Self::GeneralProtection(Protection::Privileged) => {

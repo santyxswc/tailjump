@@ -59,7 +59,7 @@ impl Decoder for Listing {
             .copied()
             .ok_or(DecodeError::Unsupported {
                 length: 2,
-                mnemonic: "cpuid".to_owned(),
+                mnemonic: "emms".to_owned(),
             })
     }
 }
@@ -250,7 +250,7 @@ fn each_reason_to_return_is_told_apart() {
     for _ in 0..2 {
         let unsupported = Exit::Unsupported {
             length: 2,
-            mnemonic: "cpuid".to_owned(),
+            mnemonic: "emms".to_owned(),
         };
         assert_eq!(program.run(&mut budget, &mut ()), unsupported);
         assert_eq!(program.cpu().rip(), START + 3 * NEXT);

@@ -48,7 +48,7 @@ pub use condition::Condition;
 pub use decoder::{DecodeError, Decoder};
 pub use mnemonic::Mnemonic;
 pub use operand::{Mem, Operand, Scale, Segment};
-pub use register::{Gpr, Reg, RegPart, Width};
+pub use register::{Gpr, Reg, RegPart, Width, Xmm};
 
 /// @brief How a string instruction repeats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -166,7 +166,8 @@ impl Inst {
     /// The size of each operand is in the operand, and it is a different one
     /// for the source of `movzx` and `movsx`. For `push`, `pop`, `ret`, `leave`,
     /// `call` and `jmp` it is the size of what goes through the stack or into
-    /// the instruction pointer.
+    /// the instruction pointer. For an instruction with vector registers it is
+    /// how much is copied, or [`Width::W128`] if it works on elements.
     ///
     /// @return The size, [`Width::W64`] for an instruction that has none.
     #[must_use]

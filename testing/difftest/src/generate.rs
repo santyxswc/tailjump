@@ -212,7 +212,9 @@ fn operand(
         K::ax => set(Register::AX),
         K::eax => set(Register::EAX),
         K::rax => set(Register::RAX),
-        K::r8_or_mem | K::r16_or_mem | K::r32_or_mem | K::r64_or_mem if random.chance(60) => {
+        K::r8_or_mem | K::r16_or_mem | K::r32_or_mem | K::r64_or_mem | K::xmm_or_mem
+            if random.chance(60) =>
+        {
             memory(instruction, index, short, random);
         }
         K::mem => memory(instruction, index, short, random),
@@ -229,6 +231,7 @@ fn operand(
         K::r64_or_mem | K::r64_reg | K::r64_rm | K::r64_opcode => {
             set(general(Register::RAX, random));
         }
+        K::xmm_or_mem | K::xmm_reg | K::xmm_rm => set(general(Register::XMM0, random)),
         K::mem_offs => {
             instruction.set_op_kind(index, OpKind::Memory);
             segment(instruction, random);

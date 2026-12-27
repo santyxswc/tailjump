@@ -176,7 +176,8 @@ pub const EXPLANATIONS: &[Explanation] = &[
               processor asks for permission to write from the beginning.",
         link: translator!(1482),
         applies: |d| {
-            let (Some(address), Some(start)) = (page_fault(d.outcome), d.subject.address(0)) else {
+            let (Some(address), Some(start)) = (page_fault(d.outcome), bit_address(d.subject, 0))
+            else {
                 return false;
             };
             page_fault(d.other) == Some(start)
@@ -286,15 +287,108 @@ pub const EXPLANATIONS: &[Explanation] = &[
         processor: "unicorn",
         vendor: None,
         seen: &[ZEN_3, XEON_6],
-        what: "`bsf` with a prefix F3 followed by a prefix F2 is executed as `tzcnt`.",
-        why: "The last of the two decides, and F2 does not make a `tzcnt`. The translator \
+        what: "`bsf` with a prefix F3 followed by a prefix F2 is executed as `tzcnt`, and \
+               `bsr` as `lzcnt`.",
+        why: "The last of the two decides, and F2 makes neither of them. The translator \
               only looks whether there is an F3.",
         link: translator!(7633),
         applies: |d| {
-            d.subject.operation == "bsf"
+            matches!(d.subject.operation, "bsf" | "bsr")
                 && prefixes(d.subject).contains(&0xf3)
                 && d.outcome.end == End::Completed
                 && d.other.end == End::Completed
+        },
+    },
+    Explanation {
+        id: "vector-alignment",
+        processor: "unicorn",
+        vendor: None,
+        seen: &[ZEN_3],
+        what: "An operand of 16 bytes can be at any address.",
+        why: "All the instructions with one, except `movdqu`, are #GP if its address is \
+              not a multiple of 16. The translator does two accesses of 8 bytes and never \
+              checks it.",
+        link: translator!(2923),
+        applies: |d| {
+            let mut operands = 0..d.subject.instruction.op_count();
+            d.subject.instruction.memory_size().size() == 16
+                && operands.any(|operand| {
+                    d.subject
+                        .address(operand)
+                        .is_some_and(|address| !address.is_multiple_of(16))
+                })
+                && d.other.end == End::Exception(Exception::GeneralProtection)
+                && d.outcome.end != d.other.end
+        },
+    },
+    Explanation {
+        id: "vector-in-two-accesses",
+        processor: "unicorn",
+        vendor: None,
+        seen: &[ZEN_3],
+        what: "When an operand of 16 bytes is in two pages and the second is a page fault, \
+               the first 8 bytes were already copied.",
+        why: "An instruction that fails changes nothing. It is the same translation in two \
+              accesses of 8 bytes, and the second one is what fails.",
+        link: translator!(2923),
+        applies: |d| {
+            let Some(address) = page_fault(d.outcome) else {
+                return false;
+            };
+            let operands = 0..d.subject.instruction.op_count();
+            let mut starts = operands.filter_map(|operand| d.subject.address(operand));
+            let to = d.subject.instruction.op0_register();
+            d.subject.instruction.memory_size().size() == 16
+                && address.is_multiple_of(layout::PAGE)
+                && !d.differences.is_empty()
+                && starts.any(|start| {
+                    (8..16).contains(&address.wrapping_sub(start))
+                        && d.differences.iter().all(|difference| match difference {
+                            Difference::Vector(number) => to.is_xmm() && to.number() == *number,
+                            Difference::Memory(changed) => changed.wrapping_sub(start) < 8,
+                            _ => false,
+                        })
+                })
+        },
+    },
+    Explanation {
+        id: "cmpxchg-upper-half",
+        processor: "unicorn",
+        vendor: None,
+        seen: &[ZEN_3],
+        what: "`cmpxchg` with 32 bits clears the upper half of the register that it does \
+               not change: the destination if they are different, and RAX if they are equal.",
+        why: "The processor writes only one of the two. QEMU corrected it later, with the \
+              explanation that the other one must not be touched.",
+        link: translator!(5747),
+        applies: |d| {
+            let half = |number: &usize, outcome: &Outcome| {
+                outcome.after.cpu.gpr[*number] == d.subject.before.cpu.gpr[*number] & 0xffff_ffff
+            };
+            let kept = |number: &usize| {
+                d.other.after.cpu.gpr[*number] == d.subject.before.cpu.gpr[*number]
+            };
+            d.subject.operation == "cmpxchg"
+                && d.subject.width() == 32
+                && matches!(d.differences, [Difference::Register(number)]
+                    if half(number, d.outcome) && kept(number))
+        },
+    },
+    Explanation {
+        id: "vector-prefix-order",
+        processor: "unicorn",
+        vendor: None,
+        seen: &[ZEN_3],
+        what: "`movq` with the prefixes F3 and 66 stores the register instead of loading it.",
+        why: "F3 is part of the opcode and 66 does nothing then. The translator looks for \
+              66 first, and finds the instruction in the other direction.",
+        link: translator!(3325),
+        applies: |d| {
+            let prefixes = prefixes(d.subject);
+            d.subject.operation == "movd"
+                && prefixes.contains(&0x66)
+                && prefixes.contains(&0xf3)
+                && matches!(opcode(d.subject)[..], [0x0f, 0x7e, ..])
         },
     },
     Explanation {
@@ -490,17 +584,11 @@ pub const EXPLANATIONS: &[Explanation] = &[
               every case, so what changes is only the kind of exception.",
         link: INTEL,
         applies: |d| {
-            let base = match d.subject.instruction.memory_segment() {
-                Register::FS => d.subject.before.cpu.fs_base,
-                Register::GS => d.subject.before.cpu.gs_base,
-                _ => return false,
-            };
+            let base = segment_base(d.subject);
             let operands = 0..d.subject.instruction.op_count();
-            let mut addresses = operands.filter_map(|operand| {
-                let address = d.subject.address(operand)?;
-                Some(address.wrapping_add(bit_displacement(d.subject)))
-            });
-            d.outcome.end == End::Exception(Exception::GeneralProtection)
+            let mut addresses = operands.filter_map(|operand| bit_address(d.subject, operand));
+            base != 0
+                && d.outcome.end == End::Exception(Exception::GeneralProtection)
                 && page_fault(d.other).is_some()
                 && d.differences == [Difference::End]
                 && addresses.any(|address| {
@@ -584,14 +672,48 @@ fn read_fault(subject: &Subject<'_>, operand: u32) -> Option<End> {
     Some(End::Exception(exception))
 }
 
-/// @brief The distance that `bt` adds to the address of its operand.
+/// @brief The base that is added to the address of an operand.
+///
+/// @param subject The instruction.
+///
+/// @return The base of FS or GS, or 0.
+fn segment_base(subject: &Subject<'_>) -> u64 {
+    match subject.instruction.memory_segment() {
+        Register::FS => subject.before.cpu.fs_base,
+        Register::GS => subject.before.cpu.gs_base,
+        _ => 0,
+    }
+}
+
+/// @brief The address of an operand, with what a bit offset adds to it.
+///
+/// @param subject The instruction.
+///
+/// @param operand Number of the operand.
+///
+/// @return The address, or `None` if the operand is not in memory. With the
+/// prefix 67 the sum has 32 bits, before the base of the segment.
+fn bit_address(subject: &Subject<'_>, operand: u32) -> Option<u64> {
+    let address = subject.address(operand)?;
+    let distance = bit_displacement(subject);
+    if distance == 0 {
+        return Some(address);
+    }
+    let base = segment_base(subject);
+    let offset = address.wrapping_sub(base).wrapping_add(distance);
+    let short = prefixes(subject).contains(&0x67);
+    Some(base.wrapping_add(if short { offset & 0xffff_ffff } else { offset }))
+}
+
+/// @brief The distance that `bt`, `btr` and `bts` add to the address of its operand.
 ///
 /// @param subject The instruction.
 ///
 /// @return The bytes, or 0 if the bit offset is not in a register.
 fn bit_displacement(subject: &Subject<'_>) -> u64 {
     let width = subject.width();
-    if subject.operation != "bt" || subject.instruction.op1_kind() != OpKind::Register {
+    let tests_bits = matches!(subject.operation, "bt" | "btr" | "bts");
+    if !tests_bits || subject.instruction.op1_kind() != OpKind::Register {
         return 0;
     }
     let unused = 64 - width;

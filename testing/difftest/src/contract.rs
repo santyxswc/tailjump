@@ -27,7 +27,7 @@ struct Check {
     /// @brief How it ends.
     end: End,
     /// @brief The registers that change, with their new values.
-    registers: &'static [(&'static str, u64)],
+    registers: &'static [(&'static str, u128)],
     /// @brief The bytes of memory that change, with the address of the first one.
     memory: Option<(u64, &'static [u8])>,
 }
@@ -191,6 +191,40 @@ const CHECKS: &[Check] = &[
         memory: None,
     },
     Check {
+        name: "movdqa xmm1, xmm14 copies the right register",
+        case: "code 66 41 0f 6f ce\nrip 0x10000000\nxmm1 0x1\n\
+               xmm14 0xffeeddccbbaa99887766554433221100",
+        end: End::Completed,
+        registers: &[
+            ("xmm1", 0xffee_ddcc_bbaa_9988_7766_5544_3322_1100),
+            ("rip", 0x1000_0005),
+        ],
+        memory: None,
+    },
+    Check {
+        name: "movups stores the lowest byte first, at any address",
+        case: "code 0f 11 03\nrip 0x10000000\nrbx 0x30000001\n\
+               xmm0 0x0f0e0d0c0b0a09080706050403020100",
+        end: End::Completed,
+        registers: &[("rip", 0x1000_0003)],
+        memory: Some((
+            0x3000_0001,
+            &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+        )),
+    },
+    Check {
+        name: "paddd adds each 32 bits, and leaves MXCSR alone",
+        case: "code 66 0f fe 03\nrip 0x10000000\nrbx 0x20000010\nmxcsr 0x1fa1\n\
+               xmm0 0x7fffffffffffffff00000001ffffffff\n\
+               memory 0x20000010 01 00 00 00 01 00 00 00 01 00 00 00 01",
+        end: End::Completed,
+        registers: &[
+            ("xmm0", 0x8000_0000_0000_0000_0000_0002_0000_0000),
+            ("rip", 0x1000_0004),
+        ],
+        memory: None,
+    },
+    Check {
         name: "nop, after all the others",
         case: "code 90\nrip 0x10000ffe\nrax 0x1\nr15 0xf\nrflags 0x202",
         end: End::Completed,
@@ -209,12 +243,18 @@ const CHECKS: &[Check] = &[
 fn expected(before: &MachineState, check: &Check) -> MachineState {
     let mut after = before.clone();
     for (name, value) in check.registers {
+        let number = u64::try_from(*value);
+        let short = || number.expect("a number of 64 bits");
         match *name {
-            "rip" => after.cpu.rip = *value,
-            "rflags" => after.cpu.rflags = *value,
+            "rip" => after.cpu.rip = short(),
+            "rflags" => after.cpu.rflags = short(),
+            _ if name.starts_with("xmm") => {
+                let index: usize = name[3..].parse().expect("a number");
+                after.cpu.xmm[index] = *value;
+            }
             _ => {
                 let index = REGISTER_NAMES.iter().position(|register| register == name);
-                after.cpu.gpr[index.expect("a register")] = *value;
+                after.cpu.gpr[index.expect("a register")] = short();
             }
         }
     }

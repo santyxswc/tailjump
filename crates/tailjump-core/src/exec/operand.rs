@@ -54,13 +54,25 @@ pub const fn in_stack(mem: &Mem) -> bool {
     mem.segment.is_none() && matches!(mem.base, Some(Gpr::Rsp | Gpr::Rbp))
 }
 
+/// @brief Cuts a vector register in two.
+///
+/// @param value The register.
+///
+/// @return The lower half and the upper one.
+pub fn halves(value: u128) -> (u64, u64) {
+    let [low, high] = [value, value >> 64].map(|half| half & u128::from(u64::MAX));
+    // Both always fit after the mask.
+    let half = |value| u64::try_from(value).unwrap_or_default();
+    (half(low), half(high))
+}
+
 /// @brief Reads from memory.
 ///
 /// @param space The memory.
 ///
 /// @param address The address.
 ///
-/// @param width The size.
+/// @param width The size, 64 bits at most. Of a larger one nothing is read.
 ///
 /// @param stack Whether the access goes through the stack segment.
 ///
@@ -90,12 +102,13 @@ pub fn load(
 /// @param operand The operand.
 ///
 /// @return A register or memory with zeros above it, an immediate as it is
-/// extended, or the address of a branch.
+/// extended, the address of a branch, or the lower half of a vector register.
 ///
 /// @retval `Err(Exception)` It is in memory that cannot be read.
 pub fn read(cpu: &Cpu, space: &AddressSpace, operand: &Operand) -> Result<u64, Exception> {
     match operand {
         Operand::Reg(reg) => Ok(cpu.read(*reg)),
+        Operand::Xmm(xmm) => Ok(halves(cpu.xmm(*xmm)).0),
         Operand::Mem(mem) => load(space, address(cpu, mem), mem.width, in_stack(mem)),
         Operand::Imm(value) => Ok(value.cast_unsigned()),
         Operand::Target(address) => Ok(*address),

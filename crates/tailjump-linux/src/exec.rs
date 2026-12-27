@@ -62,6 +62,7 @@ use tailjump_core::mem::{
 use tailjump_elf::Elf;
 
 use crate::binfmt::{Image, Launch, Layout, LoadError, StackError, fill_stack, load, map_stack};
+use crate::clock::START;
 use crate::files::Files;
 use crate::process::Process;
 
@@ -229,9 +230,11 @@ pub fn exec(program: &Program<'_>) -> Result<Started, ExecError> {
     let mut cpu = Cpu::new();
     cpu.set_rip(image.entry);
     cpu.set_gpr(Gpr::Rsp, stack);
+    cpu.set_time_stamp(START);
     let process = Process::new(program.output_limit)
         .with_addresses(*layout, image.program_break)
-        .with_files(files);
+        .with_files(files)
+        .with_start(START);
     Ok(Started {
         cpu,
         space,

@@ -23,7 +23,7 @@ use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::ptr;
 
-use libc::{c_int, c_long, c_void, pid_t, user_regs_struct};
+use libc::{c_int, c_long, c_void, pid_t, user_fpregs_struct, user_regs_struct};
 
 /// @brief `PTRACE_SYSEMU_SINGLESTEP`. The crate `libc` has it for some targets
 /// only.
@@ -227,6 +227,50 @@ pub fn set_registers(pid: pid_t, registers: &user_regs_struct) -> io::Result<()>
     check::<c_long>(unsafe {
         libc::ptrace(
             libc::PTRACE_SETREGS,
+            pid,
+            ptr::null_mut::<c_void>(),
+            ptr::from_ref(registers),
+        )
+    })?;
+    Ok(())
+}
+
+/// @brief Reads the registers of x87 and SSE.
+///
+/// @param pid The traced process, stopped.
+///
+/// @return The registers.
+///
+/// @retval `Err` The kernel refused.
+pub fn vector_registers(pid: pid_t) -> io::Result<user_fpregs_struct> {
+    // SAFETY: the structure has numbers only, and zero is a valid number.
+    let mut registers: user_fpregs_struct = unsafe { std::mem::zeroed() };
+    // SAFETY: the kernel writes one structure of this type to the pointer.
+    check::<c_long>(unsafe {
+        libc::ptrace(
+            libc::PTRACE_GETFPREGS,
+            pid,
+            ptr::null_mut::<c_void>(),
+            &raw mut registers,
+        )
+    })?;
+    Ok(registers)
+}
+
+/// @brief Writes the registers of x87 and SSE.
+///
+/// @param pid The traced process, stopped.
+///
+/// @param registers The registers.
+///
+/// @return Nothing.
+///
+/// @retval `Err` The kernel refused, for example a reserved bit of MXCSR.
+pub fn set_vector_registers(pid: pid_t, registers: &user_fpregs_struct) -> io::Result<()> {
+    // SAFETY: the kernel reads one structure of this type from the pointer.
+    check::<c_long>(unsafe {
+        libc::ptrace(
+            libc::PTRACE_SETFPREGS,
             pid,
             ptr::null_mut::<c_void>(),
             ptr::from_ref(registers),

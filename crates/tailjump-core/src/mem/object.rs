@@ -23,6 +23,16 @@ use super::range::{PAGE_SIZE, page_number, page_offset, pieces, wide};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ObjectId(pub(super) u64);
 
+impl ObjectId {
+    /// @brief Gives a number for the object, for example to show it as an inode.
+    ///
+    /// @return The number. No other object of the address space has it.
+    #[must_use]
+    pub const fn number(self) -> u64 {
+        self.0
+    }
+}
+
 impl fmt::Display for ObjectId {
     /// @brief Writes the number of the object.
     ///

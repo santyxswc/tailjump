@@ -21,7 +21,7 @@ use difftest::{
 };
 use tailjump_core::cpu::Cpu;
 use tailjump_core::exec::{self, Step, StepError};
-use tailjump_core::inst::{Gpr, Segment};
+use tailjump_core::inst::{Gpr, Segment, Xmm};
 use tailjump_core::mem::{
     self, AddressSpace, Backing, Bounds, FaultKind, Limits, ObjectId, Overlap, PageRange, Paging,
     Permissions,
@@ -230,6 +230,12 @@ fn to_cpu(state: &CpuState) -> Cpu {
     cpu.set_rflags(state.rflags);
     cpu.set_segment_base(Segment::Fs, state.fs_base);
     cpu.set_segment_base(Segment::Gs, state.gs_base);
+    for (number, value) in (0..).zip(state.xmm) {
+        if let Some(xmm) = Xmm::new(number) {
+            cpu.set_xmm(xmm, value);
+        }
+    }
+    cpu.set_mxcsr(state.mxcsr);
     cpu
 }
 
@@ -239,12 +245,18 @@ fn to_cpu(state: &CpuState) -> Cpu {
 ///
 /// @return The registers of the case.
 fn from_cpu(cpu: &Cpu) -> CpuState {
+    let mut xmm = [0; 16];
+    for (number, value) in (0..).zip(&mut xmm) {
+        *value = Xmm::new(number).map_or(0, |xmm| cpu.xmm(xmm));
+    }
     CpuState {
         gpr: Gpr::ALL.map(|gpr| cpu.gpr(gpr)),
         rip: cpu.rip(),
         rflags: cpu.rflags(),
         fs_base: cpu.segment_base(Segment::Fs),
         gs_base: cpu.segment_base(Segment::Gs),
+        xmm,
+        mxcsr: cpu.mxcsr(),
     }
 }
 

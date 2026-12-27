@@ -48,6 +48,8 @@ pub fn case(code: &[u8], random: &mut Random) -> Case {
             rflags: FLAGS_ALWAYS_SET | random.next() & STATUS_FLAGS,
             fs_base: segment_base(random),
             gs_base: segment_base(random),
+            xmm: std::array::from_fn(|_| random.vector()),
+            mxcsr: random.mxcsr(),
         },
         code: code.to_vec(),
         fill: if random.chance(10) { 0 } else { random.next() },
@@ -113,8 +115,25 @@ pub fn segment_base(random: &mut Random) -> u64 {
 ///
 /// @param random Source of the choice.
 ///
-/// @return The address. Most are mapped.
+/// @return The address. Most are mapped, and most of those for 16 bytes are a
+/// multiple of 16, because few instructions take another one.
 pub fn target(size: u64, random: &mut Random) -> u64 {
+    let address = place_of(size, random);
+    if size == 16 && random.chance(80) {
+        address & !15
+    } else {
+        address
+    }
+}
+
+/// @brief Chooses where an access goes, aligned or not.
+///
+/// @param size How many bytes it has.
+///
+/// @param random Source of the choice.
+///
+/// @return The address.
+fn place_of(size: u64, random: &mut Random) -> u64 {
     let page = layout::PAGE;
     // Some of the bytes on each side of an address.
     let across = |end: u64, random: &mut Random| end - random.below(size + 1);
@@ -178,7 +197,7 @@ fn implicit(case: &mut Case, instruction: &Instruction, operation: &str, random:
                 target(8, random)
             };
         }
-        "sar" | "shl" | "shr" | "shld" | "shrd" if random.chance(80) => {
+        "rol" | "ror" | "sar" | "shl" | "shr" | "shld" | "shrd" if random.chance(80) => {
             gpr[RCX] = gpr[RCX] & !0xff | u64::from(random.count());
         }
         "cmps" | "lods" | "loop" | "movs" | "scas" | "stos" => {
@@ -199,7 +218,25 @@ fn implicit(case: &mut Case, instruction: &Instruction, operation: &str, random:
                 gpr[RAX] &= !0xff00;
             }
         }
-        "bt" if instruction.op1_kind() == OpKind::Register => {
+        "idiv" if random.chance(80) => {
+            // The same for a number with sign: the upper half extends the lower
+            // one, or is a little different.
+            let bits = 8 * instruction.memory_size().size().max(1);
+            let bits = match instruction.op0_kind() {
+                OpKind::Register => 8 * instruction.op0_register().size(),
+                _ => bits,
+            };
+            if bits == 8 {
+                gpr[RAX] = i64::from(gpr[RAX].to_le_bytes()[0].cast_signed()).cast_unsigned();
+            } else {
+                let sign = gpr[RAX] >> (bits - 1) & 1;
+                gpr[RDX] = sign.wrapping_neg();
+            }
+            if random.chance(30) {
+                gpr[RDX] ^= random.below(4);
+            }
+        }
+        "bt" | "btr" | "bts" if instruction.op1_kind() == OpKind::Register => {
             let register = instruction.op1_register().full_register().number();
             gpr[register] = match random.below(4) {
                 0 | 1 => random.below(64),
@@ -308,16 +345,42 @@ fn contents(case: &mut Case, instruction: &Instruction, operation: &str, random:
         if let Some(address) = address(instruction, operand, &case.cpu)
             && random.chance(60)
         {
-            let size = instruction.memory_size().size().min(8);
+            let size = instruction.memory_size().size().min(16);
             let value = if jumps {
-                destination(random)
+                destination(random).into()
+            } else if size == 16 {
+                random.vector()
             } else {
-                random.value()
+                random.value().into()
             };
             patch(case, address, &value.to_le_bytes()[..size]);
         }
     }
+    if instruction.op_count() > 1 && instruction.op0_register().is_xmm() && random.chance(40) {
+        // A source that looks like the destination.
+        let value = random.similar(case.cpu.xmm[instruction.op0_register().number()]);
+        let from = instruction.op1_register();
+        if from.is_xmm() {
+            case.cpu.xmm[from.number()] = value;
+        } else if let Some(address) = address(instruction, 1, &case.cpu) {
+            let size = instruction.memory_size().size().min(16);
+            patch(case, address, &value.to_le_bytes()[..size]);
+        }
+    }
     match operation {
+        "cmpxchg" if random.chance(50) => {
+            // A destination that is equal to the accumulator.
+            let value = case.cpu.gpr[RAX].to_le_bytes();
+            if let Some(address) = address(instruction, 0, &case.cpu) {
+                let size = instruction.memory_size().size().min(8);
+                patch(case, address, &value[..size]);
+            } else {
+                let register = instruction.op0_register().full_register().number();
+                if register != RAX {
+                    case.cpu.gpr[register] = case.cpu.gpr[RAX];
+                }
+            }
+        }
         "cmps" if random.chance(40) => {
             // Two elements that are equal.
             let value = random.value().to_le_bytes();

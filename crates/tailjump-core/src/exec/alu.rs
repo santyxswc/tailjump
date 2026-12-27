@@ -562,6 +562,10 @@ pub fn after_product(overflow: bool, before: Flags) -> Flags {
     before.without(changed) | changed.when(overflow)
 }
 
+/// @brief A division: from the upper half of the dividend, the lower one and
+/// the divisor, to the quotient and the remainder.
+pub type Division = fn(u64, u64, u64, Width) -> Option<(u64, u64)>;
+
 /// @brief `div`.
 ///
 /// @param high The upper half of the dividend.
@@ -581,6 +585,32 @@ pub fn div(high: u64, low_half: u64, divisor: u64, width: Width) -> Option<(u64,
     (quotient <= width.mask()).then_some((quotient, remainder))
 }
 
+/// @brief `idiv`.
+///
+/// @param high The upper half of the dividend.
+///
+/// @param low_half The lower half.
+///
+/// @param divisor The divisor.
+///
+/// @param width The size of each one.
+///
+/// @return The quotient, rounded towards zero, and the remainder, or `None` if
+/// the divisor is zero or the quotient does not fit.
+pub fn idiv(high: u64, low_half: u64, divisor: u64, width: Width) -> Option<(u64, u64)> {
+    let unused = 128_u32.wrapping_sub(width.bits().wrapping_mul(2));
+    let dividend = join(high, low_half, width)
+        .wrapping_shl(unused)
+        .cast_signed()
+        .wrapping_shr(unused);
+    let divisor = i128::from(sign_extend(divisor, width));
+    let quotient = dividend.checked_div(divisor)?;
+    let remainder = dividend.checked_rem(divisor)?;
+    let cut = |value: i128| low(value.cast_unsigned()) & width.mask();
+    let fits = i128::from(sign_extend(cut(quotient), width)) == quotient;
+    fits.then_some((cut(quotient), cut(remainder)))
+}
+
 /// @brief The flags after a division, which are all undefined.
 ///
 /// @param before The flags before it.
@@ -588,4 +618,84 @@ pub fn div(high: u64, low_half: u64, divisor: u64, width: Width) -> Option<(u64,
 /// @return CF and OF as they were, AF set, and SF, ZF and PF clear.
 pub fn after_division(before: Flags) -> Flags {
     before.without(Flags::SF | Flags::ZF | Flags::PF) | Flags::AF
+}
+
+/// @brief Rotates to the left inside the width.
+///
+/// @param a The value.
+///
+/// @param count How much, less than the width.
+///
+/// @param width The size.
+///
+/// @return The rotated value.
+fn turn(a: u64, count: u32, width: Width) -> u64 {
+    let twice = join(a, a, width).wrapping_shl(count);
+    low(twice.wrapping_shr(width.bits())) & width.mask()
+}
+
+/// @brief Gives the flags of a rotation by one or more: only CF and OF change.
+///
+/// @param result The result.
+///
+/// @param carry The last bit that went from one end to the other.
+///
+/// @param overflow OF.
+///
+/// @param before The flags before the instruction.
+///
+/// @return The result with its flags.
+fn rotated(result: u64, carry: bool, overflow: bool, before: Flags) -> Outcome {
+    let flags = before.without(Flags::CF | Flags::OF);
+    (
+        result,
+        flags | Flags::CF.when(carry) | Flags::OF.when(overflow),
+    )
+}
+
+/// @brief `rol`.
+///
+/// @param a The value.
+///
+/// @param count The count, not reduced yet.
+///
+/// @param width The size.
+///
+/// @param before The flags before the instruction. A count of zero keeps them,
+/// but one that is a multiple of the width does not.
+///
+/// @return The rotated value.
+pub fn rol(a: u64, count: u64, width: Width, before: Flags) -> Outcome {
+    let count = shift_count(count, width);
+    if count == 0 {
+        return (a, before);
+    }
+    let result = turn(a, count & width.bits().wrapping_sub(1), width);
+    let carry = result & 1 != 0;
+    rotated(result, carry, negative(result, width) != carry, before)
+}
+
+/// @brief `ror`.
+///
+/// @param a The value.
+///
+/// @param count The count, not reduced yet.
+///
+/// @param width The size.
+///
+/// @param before The flags before the instruction. A count of zero keeps them,
+/// but one that is a multiple of the width does not.
+///
+/// @return The rotated value.
+pub fn ror(a: u64, count: u64, width: Width, before: Flags) -> Outcome {
+    let count = shift_count(count, width);
+    if count == 0 {
+        return (a, before);
+    }
+    let bits = width.bits();
+    let left = bits.wrapping_sub(count & bits.wrapping_sub(1));
+    let result = turn(a, left & bits.wrapping_sub(1), width);
+    let carry = negative(result, width);
+    let overflow = negative(result << 1, width) != carry;
+    rotated(result, carry, overflow, before)
 }

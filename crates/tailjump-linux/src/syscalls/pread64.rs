@@ -34,7 +34,9 @@ fn run(context: &mut Context<'_>, arguments: &[u64; 6]) -> Answer {
         return Err(Errno::Einval.into());
     }
     match context.process.descriptors.get(number)? {
-        Descriptor::Input | Descriptor::Output(_) => Err(Errno::Espipe.into()),
+        Descriptor::Input | Descriptor::Output(_) | Descriptor::Socket(_) => {
+            Err(Errno::Espipe.into())
+        }
         Descriptor::File(file) => user::read_file(
             context.space,
             &mut context.effects,

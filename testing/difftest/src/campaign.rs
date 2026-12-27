@@ -867,8 +867,8 @@ mod tests {
 
     #[test]
     fn an_instruction_that_is_not_under_test_is_a_failure() {
-        // cpuid
-        let case: Case = "code 0f a2".parse().unwrap();
+        // emms
+        let case: Case = "code 0f 77".parse().unwrap();
         let lines = replay(&case, &mut two(0).unwrap()).unwrap().lines();
         assert_eq!(lines, ["case / decoder: the instruction is not under test"]);
     }

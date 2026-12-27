@@ -21,8 +21,12 @@ pub enum Errno {
     Eperm,
     /// @brief `ENOENT`: there is no such file.
     Enoent,
+    /// @brief `ESRCH`: there is no such process.
+    Esrch,
     /// @brief `EBADF`: the descriptor is not open, or not for that.
     Ebadf,
+    /// @brief `EAGAIN`: there is nothing now, and waiting would be needed.
+    Eagain,
     /// @brief `ENOMEM`: there is no memory or no addresses, or nothing is mapped there.
     Enomem,
     /// @brief `EACCES`: the permissions do not allow it.
@@ -39,12 +43,16 @@ pub enum Errno {
     Einval,
     /// @brief `EMFILE`: the process has too many descriptors.
     Emfile,
+    /// @brief `ENOTTY`: the file does not have that control operation.
+    Enotty,
     /// @brief `ETXTBSY`: the file is being executed, so it cannot be written.
     Etxtbsy,
     /// @brief `EFBIG`: the file would be too large.
     Efbig,
     /// @brief `ESPIPE`: that kind of file has no position.
     Espipe,
+    /// @brief `EPIPE`: nobody can receive what is sent.
+    Epipe,
     /// @brief `ENAMETOOLONG`: a path is too long.
     Enametoolong,
     /// @brief `ENOSYS`: there is no such system call.
@@ -53,8 +61,24 @@ pub enum Errno {
     Eloop,
     /// @brief `EOVERFLOW`: an offset is too large.
     Eoverflow,
+    /// @brief `ENOTSOCK`: the descriptor is not a socket.
+    Enotsock,
+    /// @brief `EDESTADDRREQ`: the socket needs a destination.
+    Edestaddrreq,
+    /// @brief `EPROTONOSUPPORT`: the protocol is not supported.
+    Eprotonosupport,
+    /// @brief `ESOCKTNOSUPPORT`: the type of socket is not supported.
+    Esocktnosupport,
     /// @brief `EOPNOTSUPP`: an option is not supported.
     Eopnotsupp,
+    /// @brief `EAFNOSUPPORT`: the family of addresses is not supported.
+    Eafnosupport,
+    /// @brief `ENETUNREACH`: the network cannot be reached.
+    Enetunreach,
+    /// @brief `ENOTCONN`: the socket is not connected.
+    Enotconn,
+    /// @brief `ECONNREFUSED`: nobody is listening there.
+    Econnrefused,
 }
 
 impl Errno {
@@ -66,7 +90,9 @@ impl Errno {
         match self {
             Self::Eperm => 1,
             Self::Enoent => 2,
+            Self::Esrch => 3,
             Self::Ebadf => 9,
+            Self::Eagain => 11,
             Self::Enomem => 12,
             Self::Eacces => 13,
             Self::Efault => 14,
@@ -75,14 +101,24 @@ impl Errno {
             Self::Enotdir => 20,
             Self::Einval => 22,
             Self::Emfile => 24,
+            Self::Enotty => 25,
             Self::Etxtbsy => 26,
             Self::Efbig => 27,
             Self::Espipe => 29,
+            Self::Epipe => 32,
             Self::Enametoolong => 36,
             Self::Enosys => 38,
             Self::Eloop => 40,
             Self::Eoverflow => 75,
+            Self::Enotsock => 88,
+            Self::Edestaddrreq => 89,
+            Self::Eprotonosupport => 93,
+            Self::Esocktnosupport => 94,
             Self::Eopnotsupp => 95,
+            Self::Eafnosupport => 97,
+            Self::Enetunreach => 101,
+            Self::Enotconn => 107,
+            Self::Econnrefused => 111,
         }
     }
 
@@ -105,7 +141,9 @@ impl fmt::Display for Errno {
         f.write_str(match self {
             Self::Eperm => "EPERM",
             Self::Enoent => "ENOENT",
+            Self::Esrch => "ESRCH",
             Self::Ebadf => "EBADF",
+            Self::Eagain => "EAGAIN",
             Self::Enomem => "ENOMEM",
             Self::Eacces => "EACCES",
             Self::Efault => "EFAULT",
@@ -114,14 +152,24 @@ impl fmt::Display for Errno {
             Self::Enotdir => "ENOTDIR",
             Self::Einval => "EINVAL",
             Self::Emfile => "EMFILE",
+            Self::Enotty => "ENOTTY",
             Self::Etxtbsy => "ETXTBSY",
             Self::Efbig => "EFBIG",
             Self::Espipe => "ESPIPE",
+            Self::Epipe => "EPIPE",
             Self::Enametoolong => "ENAMETOOLONG",
             Self::Enosys => "ENOSYS",
             Self::Eloop => "ELOOP",
             Self::Eoverflow => "EOVERFLOW",
+            Self::Enotsock => "ENOTSOCK",
+            Self::Edestaddrreq => "EDESTADDRREQ",
+            Self::Eprotonosupport => "EPROTONOSUPPORT",
+            Self::Esocktnosupport => "ESOCKTNOSUPPORT",
             Self::Eopnotsupp => "EOPNOTSUPP",
+            Self::Eafnosupport => "EAFNOSUPPORT",
+            Self::Enetunreach => "ENETUNREACH",
+            Self::Enotconn => "ENOTCONN",
+            Self::Econnrefused => "ECONNREFUSED",
         })
     }
 }

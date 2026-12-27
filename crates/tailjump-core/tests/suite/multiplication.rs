@@ -178,3 +178,88 @@ fn a_quotient_that_does_not_fit_is_a_divide_error() {
         machine.run(&div);
     }
 }
+
+#[test]
+fn a_division_with_sign_truncates_towards_zero() {
+    let mut random = Random::new(0x6964_6976_0000_0001);
+    for width in Width::ALL {
+        let bits = width.bits();
+        let extended = |value: u64| i128::from((value << (64 - bits)).cast_signed() >> (64 - bits));
+        let half = |value: i128| {
+            let cut = value.cast_unsigned() & u128::from(width.mask());
+            u64::try_from(cut).expect("cut")
+        };
+        for _ in 0..500 {
+            let shift = random.next() % u64::from(bits - 1);
+            let divisor = match extended((random.next() & width.mask()) >> shift) {
+                0 => -3,
+                other => other,
+            };
+            let quotient = extended(random.next() & width.mask());
+            let size = i128::from(random.next()) % divisor.abs();
+            // The remainder has the sign of the dividend.
+            let negative = (quotient < 0) != (divisor < 0);
+            let remainder = if negative { -size } else { size };
+            if quotient == 0 {
+                continue;
+            }
+            let dividend = quotient * divisor + remainder;
+            let (high, low) = (half(dividend >> bits), half(dividend));
+            let mut machine = dividing(width, high, low, half(divisor));
+            machine.run(&inst(Mnemonic::Idiv, width, &[reg(Gpr::Rcx, width)]));
+            let (rax, rdx) = (machine.gpr(Gpr::Rax), machine.gpr(Gpr::Rdx));
+            let got = match width {
+                W8 => (rax & 0xff, rax >> 8),
+                _ => (rax, rdx),
+            };
+            let expected = (half(quotient), half(remainder));
+            assert_eq!(got, expected, "{width:?} {dividend} / {divisor}");
+        }
+    }
+}
+
+#[test]
+fn a_quotient_with_sign_that_does_not_fit_is_a_divide_error() {
+    for width in Width::ALL {
+        let max = width.mask();
+        let lowest = 1 << (width.bits() - 1);
+        let idiv = inst(Mnemonic::Idiv, width, &[reg(Gpr::Rcx, width)]);
+        for (high, low, divisor) in [
+            (0, 1, 0),
+            // The lowest number of the size, and of twice the size, by -1.
+            (max, lowest, max),
+            (lowest, 0, max),
+            (0, lowest, 1),
+            (1, 0, 1),
+        ] {
+            let error = dividing(width, high, low, divisor).refuse(&idiv);
+            assert_eq!(error, StepError::Exception(Exception::DivideError));
+        }
+        // The lowest quotient that fits.
+        dividing(width, max, lowest, 1).run(&idiv);
+        dividing(width, 0, lowest, max).run(&idiv);
+    }
+}
+
+#[test]
+fn cqo_copies_the_sign() {
+    for (width, sign, rdx) in [
+        (W16, 0x8000, 0x7777_7777_7777_ffff),
+        (W32, 0x8000_0000, 0xffff_ffff),
+        (W64, 1 << 63, u64::MAX),
+    ] {
+        let empty = if width == W16 {
+            0x7777_7777_7777_0000
+        } else {
+            0
+        };
+        for (rax, rdx) in [(sign, rdx), (sign - 1, empty)] {
+            let values = [(Gpr::Rax, rax), (Gpr::Rdx, 0x7777_7777_7777_7777)];
+            let mut machine = Machine::new().with(&values).with_flags(Flags::ALL);
+            machine.run(&inst(Mnemonic::Cqo, width, &[]));
+            assert_eq!(machine.gpr(Gpr::Rdx), rdx, "{width:?} {rax:#x}");
+            assert_eq!(machine.gpr(Gpr::Rax), rax);
+            assert_eq!(machine.cpu.flags(), Flags::ALL);
+        }
+    }
+}

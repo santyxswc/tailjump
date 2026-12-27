@@ -15,13 +15,14 @@ use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 
 use tailjump_core::cpu::Cpu;
-use tailjump_core::inst::Gpr;
+use tailjump_core::inst::{Gpr, Segment};
 use tailjump_core::mem::{
     Access, AddressSpace, Backing, Limits, Overlap, PAGE_SIZE, PageId, PageRange, Permissions,
 };
 use tailjump_linux::binfmt::Layout;
 use tailjump_linux::effects::{Effect, Observer};
 use tailjump_linux::files::{Files, MissingFiles};
+use tailjump_linux::network::NetworkRequests;
 use tailjump_linux::process::{Call, Process, Stream, UnknownCalls};
 use tailjump_linux::syscalls::{End, dispatch_with, name};
 
@@ -32,9 +33,17 @@ pub const MEMORY: u64 = 0x10_0000;
 pub const OUTPUT_LIMIT: usize = 0x5000;
 
 /// @brief The numbers of the system calls that there are, and one that is not.
-pub const NUMBERS: [u64; 18] = [
-    0, 1, 2, 3, 8, 9, 10, 11, 12, 17, 26, 60, 77, 89, 231, 257, 319, 5000,
+pub const NUMBERS: [u64; 50] = [
+    0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 20, 25, 26, 35, 39, 41, 42, 44, 60,
+    63, 77, 89, 96, 97, 102, 104, 107, 108, 110, 158, 186, 201, 218, 228, 230, 231, 257, 267, 273,
+    302, 318, 319, 5000,
 ];
+
+/// @brief `writev`, which writes to the outputs as `write` does.
+const WRITEV: u64 = 20;
+
+/// @brief `mremap`. With some flags it is a call that there is not.
+const MREMAP: u64 = 25;
 
 /// @brief What each page of the memory is: `Some` with its permissions, or
 /// nothing.
@@ -60,6 +69,9 @@ pub const PATHS: [&[u8]; 6] = [
 
 /// @brief Address of the first path.
 pub const FIRST_PATH: u64 = MEMORY + 5 * PAGE_SIZE;
+
+/// @brief A range without addresses.
+const NOTHING: (u64, u64) = (0, 0);
 
 /// @brief Where the heap starts.
 const HEAP: u64 = MEMORY + 8 * PAGE_SIZE;
@@ -190,8 +202,8 @@ fn check_effects(before: &AddressSpace, after: &AddressSpace, effects: &[Effect]
 ///
 /// @param after The memory after it.
 ///
-/// @param changed The range that the call can have changed.
-fn check_mappings(before: &AddressSpace, after: &AddressSpace, changed: (u64, u64)) {
+/// @param changed The two ranges that the call can have changed.
+fn check_mappings(before: &AddressSpace, after: &AddressSpace, changed: [(u64, u64); 2]) {
     let ends = |space: &AddressSpace| {
         let mappings = space.mappings();
         mappings
@@ -199,8 +211,12 @@ fn check_mappings(before: &AddressSpace, after: &AddressSpace, changed: (u64, u6
             .collect::<Vec<_>>()
     };
     // Nothing changes between two of these addresses.
-    let mut places = [ends(before), ends(after), vec![changed.1]].concat();
-    places.retain(|address| *address < changed.0 || *address >= changed.1);
+    let after_each = changed.map(|(_, end)| end).to_vec();
+    let mut places = [ends(before), ends(after), after_each].concat();
+    places.retain(|address| {
+        let mut ranges = changed.iter();
+        ranges.all(|(start, end)| address < start || address >= end)
+    });
     for address in places {
         let access = |space: &AddressSpace| space.mapping_at(address).map(|it| it.permissions);
         assert_eq!(access(before), access(after), "{address:#x}");
@@ -315,14 +331,33 @@ impl Session {
 
         let result = cpu.gpr(Gpr::Rax);
         cpu.set_gpr(Gpr::Rax, number);
-        assert_eq!(cpu, before, "only RAX changes");
+        let mut expected = before.clone();
+        match number % (1 << 32) {
+            // arch_prctl
+            158 => {
+                for segment in [Segment::Fs, Segment::Gs] {
+                    let base = cpu.segment_base(segment);
+                    assert!(base < 0x7fff_ffff_f000);
+                    expected.set_segment_base(segment, base);
+                }
+            }
+            // nanosleep and clock_nanosleep
+            35 | 230 => {
+                assert!(cpu.time_stamp() >= before.time_stamp());
+                expected.set_time_stamp(cpu.time_stamp());
+            }
+            _ => {}
+        }
+        assert_eq!(cpu, expected, "only RAX changes");
         let limits = self.space.limits();
         assert!(self.space.pages_in_use() <= limits.pages);
         assert!(self.space.mappings().count() <= limits.mappings);
         assert!(self.process.files().missing().first().len() <= MissingFiles::KEPT);
+        assert!(self.process.network().first().len() <= NetworkRequests::KEPT);
         let number = number % (1 << 32);
         let known = number != 5000 && NUMBERS.contains(&number);
         let calls = self.process.unknown_calls();
+        let known = known && (number != MREMAP || calls.total() == unknown);
         assert_eq!(calls.total(), unknown + u64::from(!known));
         assert!(calls.first().len() <= UnknownCalls::KEPT);
 
@@ -331,9 +366,24 @@ impl Session {
         assert!(output.starts_with(&written), "the output only grows");
         let added = &output[written.len()..];
         let stream = match self.open.get(&(arguments[0] % (1 << 32))) {
-            Some(Open::Output(stream)) if number == 1 => Some(*stream),
+            Some(Open::Output(stream)) if matches!(number, 1 | WRITEV) => Some(*stream),
             _ => None,
         };
+        if let Some(stream) = stream
+            && number == WRITEV
+        {
+            assert!(added.iter().all(|(to, _)| *to == stream));
+            match flow {
+                ControlFlow::Continue(()) => {
+                    assert_eq!(
+                        result.cast_signed().max(0).unsigned_abs(),
+                        added.len() as u64
+                    );
+                }
+                ControlFlow::Break(end) => assert_eq!(end, End::OutputLimit),
+            }
+            return flow;
+        }
         if let Some(stream) = stream {
             let room = OUTPUT_LIMIT - written.len();
             let expected = expected_write(&space, arguments[1], arguments[2]);
@@ -394,7 +444,17 @@ impl Session {
                 assert_eq!(mapped.range.intersection(&range), Some(range));
                 assert_eq!(mapped.permissions.allow(Access::Write), third & 2 != 0);
                 assert_eq!(mapped.permissions.allow(Access::Execute), third & 4 != 0);
-                (result, end)
+                [(result, end), NOTHING]
+            }
+            "mremap" if !failed => {
+                let end = result + round(third);
+                let range = PageRange::new(result, round(third)).expect("whole pages");
+                let mapped = self.space.mapping_at(result).expect("it is mapped");
+                assert!(result == first || mapped.range.intersection(&range) == Some(range));
+                [
+                    (first, first + round(second).max(round(third))),
+                    (result, end),
+                ]
             }
             "munmap" if !failed => {
                 let end = first + round(second);
@@ -403,22 +463,25 @@ impl Session {
                     range.start() < end && range.end() > first
                 });
                 assert!(!left, "something is still there");
-                (first, end)
+                [(first, end), NOTHING]
             }
             // It can fail in the middle.
-            "mprotect" => (first, first.saturating_add(second).saturating_add(4096)),
+            "mprotect" => {
+                let end = first.saturating_add(second).saturating_add(4096);
+                [(first, end), NOTHING]
+            }
             "brk" => {
                 let larger = result.max(self.program_break);
                 self.program_break = result;
                 assert!(result >= HEAP);
-                (HEAP, round(larger))
+                [(HEAP, round(larger)), NOTHING]
             }
-            _ => (0, 0),
+            _ => [NOTHING; 2],
         };
         check_mappings(before, &self.space, changed);
         let descriptor = first % (1 << 32);
         match name {
-            "open" | "openat" | "memfd_create" if !failed => {
+            "open" | "openat" | "memfd_create" | "socket" if !failed => {
                 let free = (0..1024).find(|number| !self.open.contains_key(number));
                 assert_eq!(Some(result), free);
                 self.open.insert(result, Open::File);
@@ -435,7 +498,7 @@ impl Session {
             "" => assert_eq!(result.cast_signed(), -38),
             _ => {}
         }
-        if !NUMBERS.contains(&number) {
+        if !NUMBERS.contains(&number) || number == 5000 {
             assert_eq!(result.cast_signed(), -38);
         }
     }

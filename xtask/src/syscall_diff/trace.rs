@@ -1,16 +1,16 @@
 /*
  * @file trace.rs
- * @brief What a program did up to the entry point of the one that it unpacks.
+ * @brief What a program did up to its end, or up to the entry point of the one that it unpacks.
  * @author Santiago Caicedo
  * @date 2026-12-27
  * @since 0.4.0
  * @copyright Apache-2.0
  */
 
-//! @brief What a program did up to the entry point of the one that it unpacks,
-//! on the kernel or in the emulator, in the same form.
+//! @brief What a program did, up to its end or to the entry point of the one that
+//! it unpacks, on the kernel or in the emulator, in the same form.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 /// @brief RIP, the 16 general registers in the order of their numbers, and
@@ -26,8 +26,8 @@ pub struct Call {
     pub next: u64,
     /// @brief The six registers of the arguments.
     pub arguments: [u64; 6],
-    /// @brief The string that it receives in hexadecimal, the hash of the bytes
-    /// that it writes, or `-`.
+    /// @brief The string or the structure that it receives in hexadecimal, the
+    /// hash of the bytes that it writes, or `-`.
     pub text: String,
     /// @brief The value of RAX after it, and what it left in memory. `None` if
     /// it did not return.
@@ -86,7 +86,10 @@ pub enum End {
     Exit(u8),
     /// @brief A signal ended it.
     Killed(u8),
-    /// @brief The emulator stopped it.
+    /// @brief The emulator does not have an instruction: its name and its
+    /// address.
+    Unsupported(String),
+    /// @brief The emulator stopped it for another reason.
     Stopped(String),
 }
 
@@ -99,6 +102,9 @@ pub struct Trace {
     pub stack: Stack,
     /// @brief The system calls in order.
     pub calls: Vec<Call>,
+    /// @brief What the emulator took from the kernel in the answers of the
+    /// system calls, because it is not the same in every machine.
+    pub adopted: BTreeSet<&'static str>,
     /// @brief How it ended.
     pub end: End,
 }
@@ -139,6 +145,21 @@ pub fn hexadecimal(bytes: &[u8]) -> String {
     pairs.flatten().map(digit).collect()
 }
 
+/// @brief Reads bytes in hexadecimal.
+///
+/// @param digits What [`hexadecimal`] writes.
+///
+/// @return The bytes, or `None` if they are something else.
+pub fn from_hexadecimal(digits: &str) -> Option<Vec<u8>> {
+    if digits == "." {
+        return Some(Vec::new());
+    }
+    let pairs = digits.as_bytes().chunks(2);
+    pairs
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
+        .collect()
+}
+
 /// @brief Reads a number of the tracer.
 ///
 /// @param digits Hexadecimal digits.
@@ -165,14 +186,9 @@ fn numbers<const N: usize>(fields: &[&str]) -> Option<[u64; N]> {
 /// @return The stack, or `None` if the record is malformed.
 fn stack(fields: &[&str]) -> Option<Stack> {
     let [start, digits] = fields else { return None };
-    let digits = digits.as_bytes();
-    let bytes = digits.chunks(2).map(|pair| {
-        let pair = std::str::from_utf8(pair).ok()?;
-        u8::from_str_radix(pair, 16).ok()
-    });
     Some(Stack {
         start: number(start)?,
-        bytes: bytes.collect::<Option<_>>()?,
+        bytes: from_hexadecimal(digits)?,
     })
 }
 
@@ -211,6 +227,7 @@ impl Native {
                 registers: [0; 18],
                 stack: Stack::default(),
                 calls: Vec::new(),
+                adopted: BTreeSet::new(),
                 end: End::Stopped("the tracer reported no end".to_owned()),
             },
         };
@@ -349,6 +366,13 @@ area 3000 4000 r-xs
     fn bytes_are_written_as_the_tracer_does() {
         assert_eq!(hexadecimal(b""), ".");
         assert_eq!(hexadecimal(b"\x01\xff"), "01ff");
+        for bytes in [&b""[..], b"\x01\xff"] {
+            assert_eq!(
+                from_hexadecimal(&hexadecimal(bytes)).as_deref(),
+                Some(bytes)
+            );
+        }
+        assert_eq!(from_hexadecimal("-"), None);
         // The test vectors of the authors of the hash.
         assert_eq!(hash(b""), 0xcbf2_9ce4_8422_2325);
         assert_eq!(hash(b"a"), 0xaf63_dc4c_8601_ec8c);

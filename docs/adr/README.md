@@ -24,5 +24,7 @@ Decisions that shape tailjump, written in the [MADR](https://adr.github.io/madr/
 | [0018](0018-generated-code-by-byte-of-the-physical-page.md) | Track generated code for each byte of the physical page |
 | [0019](0019-candidates-and-a-verdict-by-evidence.md) | Keep every candidate for the entry point and decide with evidence |
 | [0020](0020-only-an-accepted-entry-point-gives-a-file.md) | Rebuild a file only for an entry point that is confirmed or chosen, and create it private |
+| [0021](0021-cpuid-as-a-contract.md) | Announce an old processor, and hold the program to it |
+| [0022](0022-determinism-and-the-virtual-clock.md) | Count time in instructions, and take random bytes from a seed |
 
 A record is not edited once accepted, except to fix errors. A decision that changes gets a new record that supersedes the old one.

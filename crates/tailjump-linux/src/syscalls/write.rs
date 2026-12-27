@@ -36,6 +36,21 @@ pub(super) const LARGEST_FILE: u64 = i64::MAX.cast_unsigned();
 /// @return The bytes written, or why none was.
 fn run(context: &mut Context<'_>, arguments: &[u64; 6]) -> Answer {
     let [number, address, count, ..] = *arguments;
+    transfer(context, number, address, count)
+}
+
+/// @brief Writes one buffer.
+///
+/// @param context What a system call receives.
+///
+/// @param number The descriptor.
+///
+/// @param address Address of the buffer.
+///
+/// @param count Its size.
+///
+/// @return The bytes written, or why none was.
+pub(super) fn transfer(context: &mut Context<'_>, number: u64, address: u64, count: u64) -> Answer {
     let process = &mut *context.process;
     let space = &mut *context.space;
     let effects = &mut context.effects;
@@ -76,6 +91,10 @@ fn run(context: &mut Context<'_>, arguments: &[u64; 6]) -> Answer {
                 })?;
             file.position = start.saturating_add(written);
             Ok(written)
+        }
+        Descriptor::Socket(socket) => {
+            user::in_bounds(space, address, count)?;
+            Err(socket.no_destination().into())
         }
         Descriptor::Input | Descriptor::File(_) => Err(Errno::Ebadf.into()),
     }

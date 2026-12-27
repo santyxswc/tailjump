@@ -18,6 +18,7 @@ mod image;
 mod linux;
 mod memory_calls;
 mod placement;
+mod process_calls;
 mod properties;
 mod random;
 mod stack;

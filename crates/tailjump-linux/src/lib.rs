@@ -17,6 +17,9 @@
 //! * [`exec`]: all of that at once, up to a process that is ready to run.
 //! * [`process`]: what the simulated kernel keeps for it, such as its output.
 //! * [`files`]: the only files that it can open.
+//! * [`network`]: where it wanted to connect.
+//! * [`clock`] and [`random`]: time and random bytes that are the same in every
+//!   run.
 //! * [`signal`]: what an exception of the processor becomes.
 //!
 //! The sample is assumed to be hostile, and nothing here reaches the kernel of
@@ -39,12 +42,16 @@
 extern crate alloc;
 
 pub mod binfmt;
+pub mod clock;
 mod descriptors;
 pub mod effects;
 pub mod errno;
 pub mod exec;
 pub mod files;
+mod limits;
+pub mod network;
 pub mod process;
+pub mod random;
 pub mod signal;
 pub mod syscalls;
 

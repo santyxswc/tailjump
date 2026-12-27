@@ -218,6 +218,39 @@ struct Request {
     aligned: bool,
 }
 
+/// @brief Decides where a mapping that has to move goes.
+///
+/// @param space The memory.
+///
+/// @param layout Where the kernel puts things.
+///
+/// @param size Its new size in whole pages, not zero.
+///
+/// @param address Where it is.
+///
+/// @param backing What is behind it.
+///
+/// @return The range.
+///
+/// @retval `Err(Errno)` There is no place.
+pub(super) fn find_place(
+    space: &AddressSpace,
+    layout: &Layout,
+    size: u64,
+    address: u64,
+    backing: Backing,
+) -> Result<PageRange, Errno> {
+    let request = Request {
+        hint: 0,
+        size,
+        flags: 0,
+        // The kernel numbers the pages of anonymous memory by their address.
+        offset: backing.object().map_or(address, |(_, offset)| offset),
+        aligned: backing == Backing::Anonymous,
+    };
+    request.place(space, layout)
+}
+
 impl Request {
     /// @brief Checks that a file can be mapped as the program wants.
     ///
@@ -290,6 +323,19 @@ impl Request {
         Ok(range)
     }
 
+    /// @brief Tells whether a whole huge page fits after the offset is rounded
+    /// up to one.
+    ///
+    /// @return Whether it does. If not, the kernel does not align the mapping.
+    fn fills_huge_page(&self) -> bool {
+        let start = self.offset.checked_next_multiple_of(HUGE_PAGE);
+        let end = self.offset.checked_add(self.size);
+        let whole = end
+            .zip(start)
+            .and_then(|(end, start)| end.checked_sub(start));
+        whole.is_some_and(|size| size >= HUGE_PAGE)
+    }
+
     /// @brief Looks for a free range (`arch_get_unmapped_area_topdown` and
     /// `thp_get_unmapped_area`).
     ///
@@ -331,6 +377,7 @@ impl Request {
         if self.aligned
             && hint == 0
             && self.size.is_multiple_of(HUGE_PAGE)
+            && self.fills_huge_page()
             && let Some(start) = find(self.size.saturating_add(HUGE_PAGE))
         {
             // The room is one huge page too large, and the end of it is used.

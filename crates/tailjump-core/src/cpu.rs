@@ -10,7 +10,9 @@
 //! @brief The state of the processor that a program sees.
 //!
 //! [`Cpu`] has the general-purpose registers, the instruction pointer, the
-//! flags and the bases of FS and GS. The vector registers are not here yet.
+//! flags, the bases of FS and GS, the vector registers of SSE and the counter
+//! that `rdtsc` reads. The registers of x87 are not here. [`cpuid`] says which
+//! processor it is.
 //!
 //! ```
 //! use tailjump_core::cpu::{Cpu, Flags};
@@ -29,11 +31,12 @@
 //! assert_eq!(cpu.rflags(), 0x243);
 //! ```
 
+pub mod cpuid;
 mod flags;
 
 pub use flags::Flags;
 
-use crate::inst::{Gpr, Reg, RegPart, Segment, Width};
+use crate::inst::{Gpr, Reg, RegPart, Segment, Width, Xmm};
 
 /// @brief The registers of one thread in 64-bit mode.
 ///
@@ -51,6 +54,12 @@ pub struct Cpu {
     fs_base: u64,
     /// @brief Base of the segment GS.
     gs_base: u64,
+    /// @brief The vector registers. The first byte in memory is the lowest one.
+    xmms: [u128; 16],
+    /// @brief Control and status of the floating-point operations of SSE.
+    mxcsr: u32,
+    /// @brief The time-stamp counter.
+    time_stamp: u64,
 }
 
 impl Cpu {
@@ -58,7 +67,12 @@ impl Cpu {
     /// reserved, and IF, because the interrupts of the machine are enabled.
     pub const FIXED_FLAGS: u64 = 0x202;
 
-    /// @brief A processor with every register at zero and every flag clear.
+    /// @brief MXCSR as a program finds it when it starts: every exception is
+    /// masked, and results are rounded to the nearest.
+    pub const INITIAL_MXCSR: u32 = 0x1f80;
+
+    /// @brief A processor with every register at zero, except MXCSR, and every
+    /// flag clear.
     ///
     /// @return The state.
     #[must_use]
@@ -69,6 +83,9 @@ impl Cpu {
             flags: Flags::NONE,
             fs_base: 0,
             gs_base: 0,
+            xmms: [0; 16],
+            mxcsr: Self::INITIAL_MXCSR,
+            time_stamp: 0,
         }
     }
 
@@ -198,6 +215,67 @@ impl Cpu {
             Segment::Fs => self.fs_base = base,
             Segment::Gs => self.gs_base = base,
         }
+    }
+
+    /// @brief Reads a vector register.
+    ///
+    /// @param xmm The register.
+    ///
+    /// @return Its 128 bits.
+    #[must_use]
+    pub fn xmm(&self, xmm: Xmm) -> u128 {
+        // The number of a register is always inside the array.
+        self.xmms
+            .get(usize::from(xmm.number()))
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// @brief Writes a vector register.
+    ///
+    /// @param xmm The register.
+    ///
+    /// @param value Its 128 bits.
+    pub fn set_xmm(&mut self, xmm: Xmm, value: u128) {
+        if let Some(slot) = self.xmms.get_mut(usize::from(xmm.number())) {
+            *slot = value;
+        }
+    }
+
+    /// @brief The register MXCSR. No instruction that the engine executes reads
+    /// it or changes it: it is here because it is part of the state.
+    ///
+    /// @return Its value.
+    #[must_use]
+    pub const fn mxcsr(&self) -> u32 {
+        self.mxcsr
+    }
+
+    /// @brief Replaces MXCSR.
+    ///
+    /// @param value Its value. It is not checked.
+    pub const fn set_mxcsr(&mut self, value: u32) {
+        self.mxcsr = value;
+    }
+
+    /// @brief The time-stamp counter, which is what `rdtsc` gives.
+    ///
+    /// It has nothing to do with the clock of the host. It goes up by one with
+    /// each instruction that is executed, and with each iteration of a repeated
+    /// one, so the same program always sees the same times.
+    ///
+    /// @return Its value.
+    #[must_use]
+    pub const fn time_stamp(&self) -> u64 {
+        self.time_stamp
+    }
+
+    /// @brief Changes the time-stamp counter: where it starts, or time that goes
+    /// by without executing anything.
+    ///
+    /// @param value Its value.
+    pub const fn set_time_stamp(&mut self, value: u64) {
+        self.time_stamp = value;
     }
 }
 

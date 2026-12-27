@@ -12,8 +12,13 @@
 use alloc::vec::Vec;
 
 use crate::binfmt::Layout;
+use crate::clock::Clock;
 use crate::descriptors::Descriptors;
 use crate::files::Files;
+use crate::limits::ResourceLimits;
+use crate::network::NetworkRequests;
+use crate::random::Random;
+use crate::signal::Signals;
 
 /// @brief One of the two outputs of a process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -202,6 +207,16 @@ pub struct Process {
     pub(crate) files: Files,
     /// @brief The limits of its addresses.
     pub(crate) addresses: Addresses,
+    /// @brief When it started.
+    pub(crate) clock: Clock,
+    /// @brief Where its random bytes come from.
+    pub(crate) random: Random,
+    /// @brief What it wants to do with each signal.
+    pub(crate) signals: Signals,
+    /// @brief Its resource limits, which are only numbers.
+    pub(crate) limits: ResourceLimits,
+    /// @brief What it asked of the network.
+    pub(crate) network: NetworkRequests,
 }
 
 impl Process {
@@ -229,6 +244,11 @@ impl Process {
                 first_break: Layout::FOUR_LEVEL.default_break(),
                 program_break: Layout::FOUR_LEVEL.default_break(),
             },
+            clock: Clock::default(),
+            random: Random::new(0),
+            signals: Signals::default(),
+            limits: ResourceLimits::default(),
+            network: NetworkRequests::default(),
         }
     }
 
@@ -261,6 +281,32 @@ impl Process {
         Self { addresses, ..self }
     }
 
+    /// @brief Says when the process started.
+    ///
+    /// @param counter The time-stamp counter of its processor at that moment.
+    ///
+    /// @return The process.
+    #[must_use]
+    pub fn with_start(self, counter: u64) -> Self {
+        let clock = Clock {
+            started: counter,
+            slept: 0,
+        };
+        Self { clock, ..self }
+    }
+
+    /// @brief Decides the random bytes that the process receives when it asks
+    /// for them. Those that it starts with are in
+    /// [`Launch::random`](crate::binfmt::Launch::random).
+    ///
+    /// @param random Where they come from.
+    ///
+    /// @return The process.
+    #[must_use]
+    pub fn with_random(self, random: Random) -> Self {
+        Self { random, ..self }
+    }
+
     /// @brief Decides what an unknown system call does.
     ///
     /// @param strict Whether it ends the run instead of returning `ENOSYS`.
@@ -285,6 +331,14 @@ impl Process {
     #[must_use]
     pub const fn files(&self) -> &Files {
         &self.files
+    }
+
+    /// @brief Gives what the process asked of the network.
+    ///
+    /// @return The requests.
+    #[must_use]
+    pub const fn network(&self) -> &NetworkRequests {
+        &self.network
     }
 
     /// @brief Gives the calls to what the simulated kernel does not have.

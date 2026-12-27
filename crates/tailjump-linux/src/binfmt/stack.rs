@@ -17,6 +17,7 @@ use alloc::vec::Vec;
 use core::error::Error;
 use core::fmt;
 
+use tailjump_core::cpu::cpuid::FEATURES;
 use tailjump_core::mem::{
     AddressSpace, Backing, Limit, MapError, Overlap, PAGE_SIZE, PageRange, Permissions, WriteError,
 };
@@ -47,11 +48,7 @@ const PLATFORM: &[u8] = b"x86_64\0";
 
 /// @brief The user and the group of the process: the first ones that a system
 /// gives to a person.
-const USER: u64 = 1000;
-
-/// @brief `AT_HWCAP`: the register EDX of the leaf 1 of `cpuid`. It has only the
-/// bit of `cmov`, the one that the engine executes.
-const CAPABILITIES: u64 = 1 << 15;
+pub(crate) const USER: u32 = 1000;
 
 /// @brief `AT_MINSIGSTKSZ`: the largest frame of a signal. This is the constant
 /// `MINSIGSTKSZ`; the kernel adds what the registers of the processor need.
@@ -370,8 +367,8 @@ fn auxiliary_vector(elf: &Elf<'_>, image: &Image, strings: &Strings) -> Vec<u64>
         [33, 0],
         // AT_MINSIGSTKSZ
         [51, SIGNAL_STACK],
-        // AT_HWCAP
-        [16, CAPABILITIES],
+        // AT_HWCAP, the register EDX of the leaf 1 of `cpuid`
+        [16, FEATURES.into()],
         // AT_PAGESZ
         [6, PAGE_SIZE],
         // AT_CLKTCK
@@ -387,15 +384,15 @@ fn auxiliary_vector(elf: &Elf<'_>, image: &Image, strings: &Strings) -> Vec<u64>
         // AT_ENTRY
         [9, image.entry],
         // AT_UID, AT_EUID, AT_GID and AT_EGID
-        [11, USER],
-        [12, USER],
-        [13, USER],
-        [14, USER],
+        [11, USER.into()],
+        [12, USER.into()],
+        [13, USER.into()],
+        [14, USER.into()],
         // AT_SECURE
         [23, 0],
         // AT_RANDOM
         [25, strings.random],
-        // AT_HWCAP2
+        // AT_HWCAP2. Its bits are of processors later than the announced one
         [26, 0],
         // AT_EXECFN
         [31, strings.path],

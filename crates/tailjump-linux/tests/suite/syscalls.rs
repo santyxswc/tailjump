@@ -71,18 +71,50 @@ fn the_table_has_a_name_for_each_number_and_no_number_twice() {
         (1, "write"),
         (2, "open"),
         (3, "close"),
+        (4, "stat"),
+        (5, "fstat"),
+        (6, "lstat"),
         (8, "lseek"),
         (9, "mmap"),
         (10, "mprotect"),
         (11, "munmap"),
         (12, "brk"),
+        (13, "rt_sigaction"),
+        (14, "rt_sigprocmask"),
+        (16, "ioctl"),
         (17, "pread64"),
+        (19, "readv"),
+        (20, "writev"),
+        (25, "mremap"),
         (26, "msync"),
+        (35, "nanosleep"),
+        (39, "getpid"),
+        (41, "socket"),
+        (42, "connect"),
+        (44, "sendto"),
         (60, "exit"),
+        (63, "uname"),
         (77, "ftruncate"),
         (89, "readlink"),
+        (96, "gettimeofday"),
+        (97, "getrlimit"),
+        (102, "getuid"),
+        (104, "getgid"),
+        (107, "geteuid"),
+        (108, "getegid"),
+        (110, "getppid"),
+        (158, "arch_prctl"),
+        (186, "gettid"),
+        (201, "time"),
+        (218, "set_tid_address"),
+        (228, "clock_gettime"),
+        (230, "clock_nanosleep"),
         (231, "exit_group"),
         (257, "openat"),
+        (267, "readlinkat"),
+        (273, "set_robust_list"),
+        (302, "prlimit64"),
+        (318, "getrandom"),
         (319, "memfd_create"),
     ];
     assert_eq!(names, expected);
@@ -204,8 +236,8 @@ fn a_strict_process_ends_at_an_unknown_call() {
     let mut linux = Linux::new();
     linux.process = Process::new(OUTPUT_LIMIT).with_strict_calls(true);
     // The kernel does not look at the upper half of RAX.
-    let end = linux.try_call(0xffff_ffff_0000_0027, &[]);
-    assert!(matches!(end, Err(End::Unknown(call)) if call.number == 39));
+    let end = linux.try_call(0xffff_ffff_0000_0039, &[]);
+    assert!(matches!(end, Err(End::Unknown(call)) if call.number == 57));
     assert_eq!(linux.process.unknown_calls().total(), 1);
 }
 
@@ -214,7 +246,7 @@ fn any_call_with_any_argument_keeps_the_rules() {
     let mut random = Random::new(0x2026_1227_0000_0001);
     let sizes = [0, 1, 4096, 5000, 3 * 4096, 1 << 21, 1 << 40, u64::MAX];
     let (mut ends, mut successes) = (0, [0; NUMBERS.len()]);
-    for round in 0..1500 {
+    for round in 0..3000 {
         let mut session = Session::new(round % 3 == 0);
         for _ in 0..30 {
             let index = random.below(NUMBERS.len());
@@ -231,7 +263,7 @@ fn any_call_with_any_argument_keeps_the_rules() {
                 _ => random.below(64) as u64,
             });
             match number {
-                0 | 1 | 3 | 8 | 17 | 77 if random.below(4) != 0 => {
+                0 | 1 | 3 | 5 | 8 | 16 | 17 | 19 | 20 | 42 | 44 | 77 if random.below(4) != 0 => {
                     arguments[0] = random.below(6) as u64;
                     arguments[1] = arguments[1].max(random.below(9000) as u64);
                 }
@@ -241,6 +273,17 @@ fn any_call_with_any_argument_keeps_the_rules() {
                     arguments[3] = random.pick(&[0x22, 0x32, 0x21, 1, 2, 0x11, 0x12, 0x62]);
                     arguments[4] = random.below(6) as u64;
                     arguments[5] = 4096 * random.below(3) as u64;
+                }
+                25 if random.below(8) != 0 => {
+                    arguments[0] = MEMORY + 4096 * random.below(6) as u64;
+                    arguments[1] = 4096 * random.below(3) as u64;
+                    arguments[2] = 4096 * random.below(5) as u64;
+                    arguments[3] = random.pick(&[0, 1, 1, 1, 2, 3]);
+                }
+                41 if random.below(8) != 0 => {
+                    arguments[0] = random.pick(&[1, 2, 10, 16]);
+                    arguments[1] = random.pick(&[1, 2, 3, 0x80801]);
+                    arguments[2] = 0;
                 }
                 2 | 89 | 319 if random.below(4) != 0 => {
                     arguments[0] = FIRST_PATH + PATH_ROOM * random.below(PATHS.len()) as u64;
@@ -257,8 +300,8 @@ fn any_call_with_any_argument_keeps_the_rules() {
         }
     }
     assert!(ends > 100, "{ends}");
-    // mmap, munmap and brk are not only refused.
-    for number in [9, 11, 12] {
+    // mmap, munmap, brk and mremap are not only refused.
+    for number in [9, 11, 12, 25] {
         let index = NUMBERS.iter().position(|known| *known == number);
         let count = successes[index.expect("it is there")];
         assert!(count > 100, "{number}: {count}");
@@ -270,7 +313,9 @@ fn errors_have_the_numbers_and_names_of_linux() {
     for (error, code, name) in [
         (Errno::Eperm, 1, "EPERM"),
         (Errno::Enoent, 2, "ENOENT"),
+        (Errno::Esrch, 3, "ESRCH"),
         (Errno::Ebadf, 9, "EBADF"),
+        (Errno::Eagain, 11, "EAGAIN"),
         (Errno::Enomem, 12, "ENOMEM"),
         (Errno::Eacces, 13, "EACCES"),
         (Errno::Efault, 14, "EFAULT"),
@@ -279,14 +324,24 @@ fn errors_have_the_numbers_and_names_of_linux() {
         (Errno::Enotdir, 20, "ENOTDIR"),
         (Errno::Einval, 22, "EINVAL"),
         (Errno::Emfile, 24, "EMFILE"),
+        (Errno::Enotty, 25, "ENOTTY"),
         (Errno::Etxtbsy, 26, "ETXTBSY"),
         (Errno::Efbig, 27, "EFBIG"),
         (Errno::Espipe, 29, "ESPIPE"),
+        (Errno::Epipe, 32, "EPIPE"),
         (Errno::Enametoolong, 36, "ENAMETOOLONG"),
         (Errno::Enosys, 38, "ENOSYS"),
         (Errno::Eloop, 40, "ELOOP"),
         (Errno::Eoverflow, 75, "EOVERFLOW"),
+        (Errno::Enotsock, 88, "ENOTSOCK"),
+        (Errno::Edestaddrreq, 89, "EDESTADDRREQ"),
+        (Errno::Eprotonosupport, 93, "EPROTONOSUPPORT"),
+        (Errno::Esocktnosupport, 94, "ESOCKTNOSUPPORT"),
         (Errno::Eopnotsupp, 95, "EOPNOTSUPP"),
+        (Errno::Eafnosupport, 97, "EAFNOSUPPORT"),
+        (Errno::Enetunreach, 101, "ENETUNREACH"),
+        (Errno::Enotconn, 107, "ENOTCONN"),
+        (Errno::Econnrefused, 111, "ECONNREFUSED"),
     ] {
         assert_eq!((error.code(), &*error.to_string()), (code, name));
         assert_eq!(error.register().cast_signed(), -i64::from(code));

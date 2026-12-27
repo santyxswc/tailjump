@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use iced_x86::{Code, Encoder, Instruction, OpCodeOperandKind as Kind, OpKind, Register};
 use tailjump_core::inst::{
-    Decoder, Gpr, Inst, Mem, Mnemonic, Operand, Reg, Repeat, Scale, Segment, Width,
+    Decoder, Gpr, Inst, Mem, Mnemonic, Operand, Reg, Repeat, Scale, Segment, Width, Xmm,
 };
 use tailjump_decode_iced::IcedDecoder;
 
@@ -70,6 +70,7 @@ impl Registers {
                 (Width::W16, _) => format!("R{number}W"),
                 (Width::W32, _) => format!("R{number}D"),
                 (Width::W64, _) => format!("R{number}"),
+                (Width::W128, _) => unreachable!("it is a vector register"),
             }
         };
         self.0[&name]
@@ -109,12 +110,17 @@ impl Generator<'_> {
                 self.register(index, Reg::new(Gpr::Rax, width))
             }
             Kind::cl => self.register(index, Reg::new(Gpr::Rcx, width)),
-            Kind::r8_or_mem | Kind::r16_or_mem | Kind::r32_or_mem | Kind::r64_or_mem
+            Kind::r8_or_mem
+            | Kind::r16_or_mem
+            | Kind::r32_or_mem
+            | Kind::r64_or_mem
+            | Kind::xmm_or_mem
                 if self.random.below(3) > 0 =>
             {
                 self.memory(index, width)
             }
             Kind::mem => self.memory(index, width),
+            Kind::xmm_reg | Kind::xmm_rm | Kind::xmm_or_mem => self.vector(index),
             Kind::mem_offs => self.fixed(index, width),
             Kind::es_rDI | Kind::seg_rSI => self.element(index, kind, width),
             Kind::br64_1 => self.target(index, 100),
@@ -132,6 +138,20 @@ impl Generator<'_> {
                 self.register(index, high.unwrap_or(Reg::new(gpr, width)))
             }
         }
+    }
+
+    /// @brief Sets a vector register as an operand.
+    ///
+    /// @param index Index of the operand.
+    ///
+    /// @return The operand.
+    fn vector(&mut self, index: u32) -> Operand {
+        let number = self.random.below(16);
+        let register = self.registers.0[&format!("XMM{number}")];
+        self.instruction.set_op_kind(index, OpKind::Register);
+        self.instruction.set_op_register(index, register);
+        let xmm = u8::try_from(number).ok().and_then(Xmm::new);
+        Operand::Xmm(xmm.expect("one of the 16"))
     }
 
     /// @brief Sets a register operand.
@@ -185,12 +205,20 @@ impl Generator<'_> {
         let value = match self.mnemonic {
             _ if kind == Kind::imm8_const_1 => 1,
             Mnemonic::Bt
+            | Mnemonic::Btr
+            | Mnemonic::Bts
+            | Mnemonic::Pshufd
+            | Mnemonic::Pslldq
+            | Mnemonic::Psrldq
             | Mnemonic::Ret
+            | Mnemonic::Rol
+            | Mnemonic::Ror
             | Mnemonic::Sar
             | Mnemonic::Shl
             | Mnemonic::Shld
             | Mnemonic::Shr
-            | Mnemonic::Shrd => (raw >> (64 - bits)).cast_signed(),
+            | Mnemonic::Shrd
+            | Mnemonic::Shufps => (raw >> (64 - bits)).cast_signed(),
             _ => raw.cast_signed() >> (64 - bits),
         };
         self.instruction.set_op_kind(index, op_kind);
@@ -362,6 +390,22 @@ fn kind_width(kind: Kind) -> Option<Width> {
     .find_map(|(prefix, width)| name.starts_with(prefix).then_some(width))
 }
 
+/// @brief The operand size of an operation with vector registers.
+///
+/// @param mnemonic The operation.
+///
+/// @return The size, or `None` if it is another operation.
+fn vector_width(mnemonic: Mnemonic) -> Option<Width> {
+    match mnemonic {
+        Mnemonic::Movd => Some(Width::W32),
+        Mnemonic::Movhps | Mnemonic::Movlps => Some(Width::W64),
+        Mnemonic::Movdqa | Mnemonic::Movdqu | Mnemonic::Shufps => Some(Width::W128),
+        // All the others that start with it, except `pop` and `push`.
+        Mnemonic::Pop | Mnemonic::Push => None,
+        _ => mnemonic.name().starts_with('p').then_some(Width::W128),
+    }
+}
+
 /// @brief The names that iced-x86 gives to the operations of the engine.
 ///
 /// @return Each name with its operation, and the width when it is in the name.
@@ -381,7 +425,7 @@ fn names() -> BTreeMap<String, (Mnemonic, Option<Width>)> {
                 }
             }
             _ => {
-                names.insert(mnemonic.to_string(), (*mnemonic, None));
+                names.insert(mnemonic.to_string(), (*mnemonic, vector_width(*mnemonic)));
             }
         }
     }
@@ -389,6 +433,23 @@ fn names() -> BTreeMap<String, (Mnemonic, Option<Width>)> {
     names.insert("movsxd".to_owned(), (Mnemonic::Movsx, None));
     names.insert("cbw".to_owned(), (Mnemonic::Cdqe, Some(Width::W16)));
     names.insert("cwde".to_owned(), (Mnemonic::Cdqe, Some(Width::W32)));
+    names.insert("cwd".to_owned(), (Mnemonic::Cqo, Some(Width::W16)));
+    names.insert("cdq".to_owned(), (Mnemonic::Cqo, Some(Width::W32)));
+    names.insert("movq".to_owned(), (Mnemonic::Movd, Some(Width::W64)));
+    // The same operation in the encodings for elements of another type.
+    for (mnemonic, others) in [
+        (Mnemonic::Movdqa, ["movaps", "movapd"]),
+        (Mnemonic::Movdqu, ["movups", "movupd"]),
+        (Mnemonic::Movhps, ["movhpd", "movhps"]),
+        (Mnemonic::Movlps, ["movlpd", "movlps"]),
+        (Mnemonic::Pand, ["andps", "andpd"]),
+        (Mnemonic::Por, ["orps", "orpd"]),
+        (Mnemonic::Pxor, ["xorps", "xorpd"]),
+    ] {
+        for name in others {
+            names.insert(name.to_owned(), (mnemonic, vector_width(mnemonic)));
+        }
+    }
     names
 }
 
@@ -397,7 +458,7 @@ fn names() -> BTreeMap<String, (Mnemonic, Option<Width>)> {
 /// @param kind The kind.
 ///
 /// @param mnemonic The operation. A memory operand without a size is a far
-/// pointer, except for `lea`.
+/// pointer, except for a few.
 ///
 /// @return Whether an instruction with it has to be translated.
 fn expressible(kind: Kind, mnemonic: Mnemonic) -> bool {
@@ -407,7 +468,13 @@ fn expressible(kind: Kind, mnemonic: Mnemonic) -> bool {
             kind,
             Kind::mem_offs | Kind::es_rDI | Kind::seg_rSI | Kind::br64_1 | Kind::br64_4
         )
-        || (kind == Kind::mem && mnemonic == Mnemonic::Lea)
+        || (kind == Kind::mem
+            && matches!(
+                mnemonic,
+                Mnemonic::Lea | Mnemonic::Movhps | Mnemonic::Movlps
+            ))
+        || (matches!(kind, Kind::xmm_reg | Kind::xmm_rm | Kind::xmm_or_mem)
+            && vector_width(mnemonic).is_some())
 }
 
 #[test]
@@ -481,6 +548,7 @@ fn every_form_of_the_supported_instructions_survives_the_encoder() {
                 operands.clear();
             }
             let width = match operands.first() {
+                _ if vector_width(mnemonic).is_some() => named_width.expect("it has one"),
                 Some(Operand::Reg(reg)) => reg.width(),
                 Some(Operand::Mem(mem)) => mem.width,
                 _ => match code {

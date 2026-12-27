@@ -12,7 +12,8 @@ keywords = ["disassembler", "x86-64", "emulator", "malware", "no-std"]
 categories = ["emulators", "no-std"]
 
 [dependencies]
-iced-x86 = { workspace = true }
+# It says which extension each instruction belongs to.
+iced-x86 = { workspace = true, features = ["instr_info"] }
 tailjump-core = { workspace = true }
 
 [dev-dependencies]

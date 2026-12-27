@@ -85,3 +85,46 @@ impl fmt::Display for Signal {
         })
     }
 }
+
+/// @brief The number of signals. The first one is 1.
+const COUNT: usize = 64;
+
+/// @brief The signals that a program cannot handle, ignore or block, `SIGKILL`
+/// and `SIGSTOP`, as a mask.
+pub(crate) const FIXED: u64 = (1 << 8) | (1 << 18);
+
+/// @brief What a program said about its signals. None is ever delivered, so it
+/// is only what the program reads again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Signals {
+    /// @brief The `struct sigaction` of each one: the handler, the flags, the
+    /// function that returns from it, and the mask.
+    actions: [[u64; 4]; COUNT],
+    /// @brief The blocked ones, a bit for each.
+    pub blocked: u64,
+}
+
+impl Default for Signals {
+    /// @brief What a program starts with.
+    ///
+    /// @return The default action for each signal, and none is blocked.
+    fn default() -> Self {
+        Self {
+            actions: [[0; 4]; COUNT],
+            blocked: 0,
+        }
+    }
+}
+
+impl Signals {
+    /// @brief Finds the action of a signal.
+    ///
+    /// @param number The argument of the system call. The kernel takes its
+    /// lower half.
+    ///
+    /// @return The action, or `None` if there is no such signal.
+    pub fn action(&mut self, number: u64) -> Option<&mut [u64; 4]> {
+        let index = usize::try_from(number & 0xffff_ffff).ok()?.checked_sub(1)?;
+        self.actions.get_mut(index)
+    }
+}

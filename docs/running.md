@@ -17,21 +17,24 @@ output
 
 ## What runs today
 
-Static programs that need nothing of Linux but memory, their own file and an output. In practice, small programs without a C library, and the stubs of UPX. The instructions and the system calls are in [a list made from the code](support/x86-64-linux.md), which `tailjump support` also prints.
+Static programs in C and in assembly, plain or packed with UPX, that work with integers and text. The instructions and the system calls are in [a list made from the code](support/x86-64-linux.md), which `tailjump support` also prints.
 
 What `samples/run.sh` finds in each kind of sample:
 
 | Sample | How it ends today | What is missing |
 | --- | --- | --- |
-| Assembly, and C without a C library | Exits with the same code and output as on a real processor | |
-| The same, packed with UPX 3.96, 4.2.4, 5.0.0 or 5.3.1 | It unpacks itself, and exits with the same code and output as on a real processor | |
-| C with musl, static | Killed by `SIGSEGV`: musl executes `hlt` on purpose when it cannot start | `arch_prctl`, the first system call it makes |
-| The same, packed | It unpacks itself and gets to the original program, which ends as the one above. [`tailjump unpack`](unpacking.md) rebuilds it | `arch_prctl` |
+| Assembly, C without a C library, and C with musl, all static | Exits with the same code and output as on a real processor | |
+| The same, packed with UPX 3.96, 4.2.4, 5.0.0 or 5.3.1 | It unpacks itself, and exits with the same code and output as on a real processor. [`tailjump unpack`](unpacking.md) rebuilds it | |
+| C with glibc, static | The same. They ask for `rseq`, which does not exist here, and go on without it. With `--strict-syscalls` they stop there | |
+| A program that works with floating-point numbers, or prints one | Stops at the first instruction that needs them, exit code 6 | The scalar instructions of SSE2, and x87, which 1.0 will not have |
+| The program of UPX, from 4.2.4 on | Stops too: it calculates its progress. The one of 3.96 runs to its end | The scalar instructions of SSE2 |
 | Dynamically linked | Does not start, exit code 6 | The interpreter |
 | The same, packed with UPX | Exits with code 127, which is what the stub does when it cannot open the interpreter | The interpreter |
 | Shared libraries, run as if they were programs | Killed by `SIGSEGV`, or by `SIGTRAP` if they are packed. They are not meant to be started | |
 
-**A program that fails after an unknown system call may only be reacting to the emulator.** A missing call returns `ENOSYS`, and many programs give up or crash then, as the table shows. Look at the list of unknown calls before believing an exit code or a signal. `--strict-syscalls` stops at the first one instead. The same goes for a file that does not exist for the program.
+The programs of glibc are three, compiled by the script with the compiler of the development image. It is less evidence than the one about musl.
+
+**A program that fails after an unknown system call may only be reacting to the emulator.** A missing call returns `ENOSYS`, and many programs give up or crash then. Look at the list of unknown calls before believing an exit code or a signal. `--strict-syscalls` stops at the first one instead. The same goes for a file that does not exist for the program.
 
 ## How the program starts
 
@@ -51,12 +54,22 @@ The auxiliary vector has the entries of a current kernel. These have a value tha
 | Entry | Value |
 | --- | --- |
 | `AT_SYSINFO_EHDR` | 0. There is no vDSO. The addresses where it would be are reserved and cannot be read, so that everything else is where Linux puts it |
-| `AT_HWCAP` | Only the bit of `cmov`, the one extension that the emulator executes. `AT_HWCAP2` is 0 |
+| `AT_HWCAP` | `0x78bfbff`, the features of the processor that the emulator says it is. `AT_HWCAP2` is 0 |
 | `AT_MINSIGSTKSZ` | 2048, the constant. A real processor needs more for its registers |
-| `AT_RANDOM` | Always the same 16 bytes |
+| `AT_RANDOM` | 16 bytes that come from `--seed`, always the same for one seed |
 | `AT_UID`, `AT_EUID`, `AT_GID`, `AT_EGID` | 1000 |
 
 The registers are zero, except RSP, RIP and the flags.
+
+## The processor
+
+`cpuid` answers as an AMD Athlon 64 of the first generation: SSE2 and nothing later ([ADR 0021](adr/0021-cpuid-as-a-contract.md)). A program that executes something that this processor does not have, such as AVX, receives `SIGILL`, as it would there. If the processor has it and the emulator does not, the run stops with exit code 6.
+
+## Time and random bytes
+
+Nothing comes from the host ([ADR 0022](adr/0022-determinism-and-the-virtual-clock.md)). Each instruction takes a nanosecond, and is one unit of `rdtsc`. The machine has been on for three hours when the program starts, since the first of January of 2026. A program that sleeps goes on at once, and all its clocks say that the time has passed.
+
+`getrandom` gives bytes made from `--seed`, which is 0 unless it is given. Another number gives other bytes, also in `AT_RANDOM`.
 
 ## System calls
 
@@ -65,6 +78,9 @@ What each one does, and what it does not, is in [the list](support/x86-64-linux.
 * **Output.** What goes to descriptors 1 and 2 is in the report, in the order in which it was written. A buffer that can be read only in part is written in part, as Linux does for a file.
 * **Memory.** `mmap` chooses the same addresses as Linux without randomization. What Linux would refuse is an error for the program, and a limit of the emulator ends the run ([ADR 0017](adr/0017-errors-of-linux-and-limits-of-the-emulator.md)).
 * **Files.** The program can open itself, by its path or as `/proc/self/exe`, and the files that the analyst gives with `RunOptions::files` of the library. The command has no option for that yet. It cannot write any of them. Any other path gives `ENOENT`, and is in the report. `memfd_create` makes files in the memory of the emulator, which can be written, mapped and executed.
+* **The network.** A program can make a socket, as in a machine that has no network. `connect` and `sendto` fail with `ENETUNREACH`, also for 127.0.0.1. The library keeps where it wanted to go (`Process::network` in `tailjump-linux`); the report does not have it yet.
+* **Signals.** A handler is kept and given back, and never called. A program that handles its own `SIGSEGV` or `SIGTRAP` is reported as killed, and on Linux it would go on.
+* **The process** has the number 4242 and one thread. Its input is empty, and its input and outputs are pipes and not a terminal.
 * **Any other call** returns `ENOSYS`, and is in the report with its number, its name and the six registers that can have arguments.
 
 The first 256 unknown calls and the first 256 missing files are kept, and all are counted.
@@ -102,7 +118,7 @@ What was collected until a limit is in the report. Memory that is reserved and n
 
 ## The report in JSON
 
-`--format json` writes one object with the schema `tailjump.run/1`. Two runs of one file with the same arguments and options give the same bytes, unless the time ended one of them.
+`--format json` writes one object with the schema `tailjump.run/1`. Two runs of one file with the same arguments and options give the same bytes, in any machine, unless the time ended one of them.
 
 | Field | Contents |
 | --- | --- |
@@ -138,27 +154,39 @@ In the text format, each line of the program goes after the name of its stream, 
 
 ## How it is checked
 
-`cargo xtask syscall-diff` runs every packed static sample on the kernel, under `ptrace`, and in the emulator, up to the first instruction of the original program. It fails if anything is different:
+`cargo xtask syscall-diff` runs every static sample on the kernel, under `ptrace`, and in the emulator, to its end. It fails if anything is different:
 
 * the registers and the stack before the first instruction, field by field;
 * every system call: its number, the address it was made from, its six arguments, the strings and the bytes that they point at, its result, and what it left in memory;
-* at the original entry point, the registers, the stack, the map of the memory with its permissions, and every byte of it.
+* how it ends, with which code or signal.
 
-Only these differences are allowed, and only in the first stack: the user, `AT_HWCAP` and `AT_HWCAP2`, `AT_MINSIGSTKSZ`, the two entries about `rseq`, the address of the vDSO, and the random bytes. The emulator then takes the values of the kernel, so nothing is allowed after that.
+A program that needs floating-point numbers has to do the same until it stops. The packed ones run a second time, up to the first instruction of the original program. There the registers, the stack, the map of the memory with its permissions and every byte of it have to be the same.
 
-| UPX | Samples | Reach the original program, on the kernel and here | Without a difference | System calls |
-| --- | --- | --- | --- | --- |
-| 3.96 | 49 | 49, 49 | 49 | 792 |
-| 4.2.4 | 107 | 107, 107 | 107 | 1,837 |
-| 5.0.0 | 107 | 107, 107 | 107 | 2,517 |
-| 5.3.1 | 107 | 107, 107 | 107 | 2,517 |
+Only differences with a name are allowed. The table has all of them:
+
+| What | Where |
+| --- | --- |
+| The user, the random bytes, the two entries about `rseq` | In the first stack |
+| The announced processor: `AT_HWCAP`, `AT_HWCAP2` and `AT_MINSIGSTKSZ` | In the stack, also later. The emulator keeps its own values |
+| The numbers of the process, the user, the names of `uname`, the time, the bytes of `getrandom`, the resource limits | In what a system call answers |
+| The device, the inode, the user and the dates of a file | In what `stat`, `lstat` and `fstat` answer |
+
+Except for the processor, the emulator takes the value of the kernel where one of them appears, so what the program does with it has to be the same. The address of the vDSO is hidden from the program on the kernel, because with it the program would not ask the kernel for the time.
+
+| UPX | Packed samples | Without a difference at the original program | Static programs | Without a difference | Of them, stop at a floating-point number | System calls to the end |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 3.96 | 55 | 55 | 55 | 55 | 2 | 1,397 |
+| 4.2.4 | 113 | 113 | 113 | 113 | 3 | 2,662 |
+| 5.0.0 | 113 | 113 | 113 | 113 | 3 | 3,385 |
+| 5.3.1 | 113 | 113 | 113 | 113 | 3 | 3,391 |
+| Not packed | | | 63 | 63 | 3 | 1,268 |
 
 ```sh
 TAILJUMP_SECCOMP=unconfined ./dev.sh sh -c 'TAILJUMP_KERNEL_DIFF=1 cargo xtask syscall-diff'
 ```
 
-It needs the samples (`./dev.sh samples sh samples/build.sh`) and a process without randomization, which is what the variable is for. The count includes the four programs of UPX, which are distributed packed.
+It needs the samples (`./dev.sh samples sh samples/build.sh`) and a process without randomization, which is what the variable is for. The count includes the programs of UPX, which are distributed packed, and the programs that were written for this comparison.
 
-`samples/run.sh` runs the programs that the emulator supports both on the processor of the machine and in the emulator, and compares the output and the exit code; 153 of them are packed. Four were written for this: string instructions, the errors of `write`, the initial stack, and a table of 131 system calls about memory and files, most of them wrong, whose results have to be the same. It leaves out those that depend on the settings of the kernel or on the levels of its page tables. If an output is another one, the script prints the lines that differ. Then it runs every sample, and fails if one ends with a code that is not in the table above. It prints what stops each kind.
+`samples/run.sh` runs every static sample both on the processor of the machine and in the emulator, and compares the output and the exit code. They are the same for 51 that are not packed and 366 that are; the other 4 are programs of UPX, which stop at a floating-point number. Some programs were written for this: string instructions, the errors of `write`, the initial stack, two tables of system calls, most of them wrong, whose results have to be the same (131 about memory and files, and 236 about the process, the time and the network), and two programs in C that use the memory, the text functions and the clocks of the library, compiled with musl and with glibc. A third one prints floating-point numbers, and has to stop there. Each program that ends is run twice more, and the two reports have to be the same. Then the script runs every sample, also the dynamic ones, and fails if one ends with a code that is not in the table above. It prints what stops each kind, and the lines that differ if an output is another one. The tables leave out the calls that depend on the settings of the kernel or on the levels of its page tables.
 
 `crates/tailjump-cli/tests/suite/run.rs` has a test for each promise of the [threat model](threat-model.md) about running. The fuzz target `syscall` makes any sequence of system calls with any argument, and checks that each one changes what it says and nothing else.

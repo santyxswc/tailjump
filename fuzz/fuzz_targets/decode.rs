@@ -39,7 +39,9 @@ fuzz_target!(|data: &[u8]| {
             assert_eq!(line.bytes, &bytes[..line.bytes.len()]);
             let length = match &decoded {
                 Ok(inst) => inst.length(),
-                Err(DecodeError::Unsupported { length, .. }) => *length,
+                Err(
+                    DecodeError::Unsupported { length, .. } | DecodeError::Absent { length, .. },
+                ) => *length,
                 Err(error) => panic!("{} and {error}", line.text),
             };
             assert_eq!(line.bytes.len(), usize::from(length));

@@ -184,6 +184,14 @@ pub struct EmulationOptions {
         help = "Stop when the program writes more than this"
     )]
     pub max_output: usize,
+    /// @brief Where the random bytes of the program come from.
+    #[arg(
+        long,
+        value_name = "NUMBER",
+        default_value_t = 0,
+        help = "Seed of the random bytes that the program receives"
+    )]
+    pub seed: u64,
     /// @brief Whether an unknown system call ends the run.
     #[arg(
         long,

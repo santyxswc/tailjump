@@ -55,6 +55,8 @@
 mod alu;
 mod error;
 mod operand;
+mod packed;
+mod sse;
 mod undefined;
 
 use alloc::string::ToString;
@@ -62,6 +64,7 @@ use alloc::string::ToString;
 pub use error::{Exception, Protection, StepError};
 pub use undefined::{Undefined, undefined};
 
+use crate::cpu::cpuid::cpuid;
 use crate::cpu::{Cpu, Flags};
 use crate::inst::{DecodeError, Decoder, Gpr, Inst, Mem, Mnemonic, Operand, Reg, Repeat, Width};
 use crate::machine::Write;
@@ -128,7 +131,7 @@ pub fn step<D: Decoder>(
 /// @return The instruction.
 ///
 /// @retval `Err(StepError::Exception)` The bytes cannot be executed, or are not
-/// an instruction.
+/// an instruction that the announced processor has.
 ///
 /// @retval `Err(StepError::Unsupported)` The decoder has no representation for
 /// the instruction.
@@ -152,7 +155,9 @@ pub fn fetch<D: Decoder>(cpu: &Cpu, space: &AddressSpace, decoder: &D) -> Result
             // With all the bytes a decoder never asks for more.
             Err(Exception::InvalidOpcode.into())
         }
-        Err(DecodeError::Invalid) => Err(Exception::InvalidOpcode.into()),
+        Err(DecodeError::Invalid | DecodeError::Absent { .. }) => {
+            Err(Exception::InvalidOpcode.into())
+        }
         Err(DecodeError::Unsupported { length, mnemonic }) => {
             Err(StepError::Unsupported { length, mnemonic })
         }
@@ -228,6 +233,7 @@ pub(crate) fn perform(
         Flow::Kernel => (next, Step::Syscall),
     };
     cpu.set_rip(rip);
+    cpu.set_time_stamp(cpu.time_stamp().wrapping_add(1));
     Ok(Effect { step, jumped })
 }
 
@@ -251,14 +257,19 @@ impl Executor<'_> {
     /// @return Where execution goes.
     ///
     /// @retval `Err(StepError)` It was not executed.
+    // One arm for each operation, and none of them has more than a few lines.
+    #[allow(clippy::too_many_lines)]
     fn run(&mut self) -> Result<Flow, StepError> {
         match self.inst.mnemonic() {
             Mnemonic::Adc => self.combine(alu::adc),
             Mnemonic::Add => self.combine(alu::add),
             Mnemonic::And => self.combine(alu::and),
-            Mnemonic::Bsf => self.bsf(),
+            Mnemonic::Bsf => self.scan(u64::trailing_zeros),
+            Mnemonic::Bsr => self.scan(|value| 63_u32.wrapping_sub(value.leading_zeros())),
             Mnemonic::Bswap => self.bswap(),
-            Mnemonic::Bt => self.bt(),
+            Mnemonic::Bt => self.bt(None),
+            Mnemonic::Btr => self.bt(Some(|value, bit| value & !bit)),
+            Mnemonic::Bts => self.bt(Some(|value, bit| value | bit)),
             Mnemonic::Call => self.call(),
             Mnemonic::Cdqe => self.cdqe(),
             Mnemonic::Cld => {
@@ -267,10 +278,17 @@ impl Executor<'_> {
             }
             Mnemonic::Cmp => self.compare(alu::sub),
             Mnemonic::Cmps => self.repeated(Self::cmps),
+            Mnemonic::Cmpxchg => self.cmpxchg(),
+            Mnemonic::Cpuid => {
+                self.cpuid();
+                Ok(Flow::Next)
+            }
+            Mnemonic::Cqo => self.cqo(),
             Mnemonic::Dec => self.modify(alu::dec),
-            Mnemonic::Div => self.div(),
+            Mnemonic::Div => self.divide(alu::div),
             Mnemonic::Endbr64 | Mnemonic::Nop => Ok(Flow::Next),
             Mnemonic::Hlt => Err(Exception::GeneralProtection(Protection::Privileged).into()),
+            Mnemonic::Idiv => self.divide(alu::idiv),
             Mnemonic::Imul => self.imul(),
             Mnemonic::Inc => self.modify(alu::inc),
             Mnemonic::Int3 => {
@@ -292,6 +310,11 @@ impl Executor<'_> {
             Mnemonic::Lods => self.repeated(Self::lods),
             Mnemonic::Loop => self.count_down(),
             Mnemonic::Mov | Mnemonic::Movzx => self.copy(|value, _| value),
+            Mnemonic::Movd => self.movd(),
+            Mnemonic::Movdqa => self.copy_vector(true),
+            Mnemonic::Movdqu => self.copy_vector(false),
+            Mnemonic::Movhps => self.copy_half(true),
+            Mnemonic::Movlps => self.copy_half(false),
             Mnemonic::Movs => self.repeated(Self::movs),
             Mnemonic::Movsx => {
                 self.copy(|value, width| alu::sign_extend(value, width).cast_unsigned())
@@ -300,9 +323,33 @@ impl Executor<'_> {
             Mnemonic::Neg => self.modify(alu::neg),
             Mnemonic::Not => self.modify(alu::not),
             Mnemonic::Or => self.combine(alu::or),
+            Mnemonic::Paddd => self.packed(packed::paddd),
+            Mnemonic::Pand => self.packed(packed::pand),
+            Mnemonic::Pcmpeqb => self.packed(packed::pcmpeqb),
+            Mnemonic::Pcmpeqd => self.packed(packed::pcmpeqd),
+            Mnemonic::Pmovmskb => self.pmovmskb(),
             Mnemonic::Pop => self.pop(),
+            Mnemonic::Por => self.packed(packed::por),
+            Mnemonic::Pshufd => self.packed_by(packed::pshufd),
+            Mnemonic::Pslldq => self.shift_vector(packed::pslldq),
+            Mnemonic::Psrldq => self.shift_vector(packed::psrldq),
+            Mnemonic::Psubb => self.packed(packed::psubb),
+            Mnemonic::Punpckhbw => self.packed(packed::punpckhbw),
+            Mnemonic::Punpckhdq => self.packed(packed::punpckhdq),
+            Mnemonic::Punpckhwd => self.packed(packed::punpckhwd),
+            Mnemonic::Punpcklbw => self.packed(packed::punpcklbw),
+            Mnemonic::Punpckldq => self.packed(packed::punpckldq),
+            Mnemonic::Punpcklqdq => self.packed(packed::punpcklqdq),
+            Mnemonic::Punpcklwd => self.packed(packed::punpcklwd),
             Mnemonic::Push => self.push(),
+            Mnemonic::Pxor => self.packed(packed::pxor),
+            Mnemonic::Rdtsc => {
+                self.rdtsc();
+                Ok(Flow::Next)
+            }
             Mnemonic::Ret => self.ret(),
+            Mnemonic::Rol => self.shift(alu::rol),
+            Mnemonic::Ror => self.shift(alu::ror),
             Mnemonic::Sar => self.shift(alu::sar),
             Mnemonic::Sbb => self.combine(alu::sbb),
             Mnemonic::Scas => self.repeated(Self::scas),
@@ -310,6 +357,7 @@ impl Executor<'_> {
             Mnemonic::Shld => self.double_shift(alu::shld),
             Mnemonic::Shr => self.shift(alu::shr),
             Mnemonic::Shrd => self.double_shift(alu::shrd),
+            Mnemonic::Shufps => self.packed_by(packed::shufps),
             Mnemonic::Std => {
                 self.cpu.set_flags(self.cpu.flags() | Flags::DF);
                 Ok(Flow::Next)
@@ -323,6 +371,7 @@ impl Executor<'_> {
             }
             Mnemonic::Test => self.compare(alu::and),
             Mnemonic::Ud2 => Err(Exception::InvalidOpcode.into()),
+            Mnemonic::Xadd => self.xadd(),
             Mnemonic::Xchg => self.xchg(),
             Mnemonic::Xor => self.combine(alu::xor),
             Mnemonic::Cmovcc(condition) => self.cmov(self.cpu.flags().holds(condition)),
@@ -404,11 +453,13 @@ impl Executor<'_> {
                 self.cpu.write(*reg, value);
                 Ok(())
             }
-            Operand::Mem(mem) => {
+            Operand::Mem(mem) if mem.width != Width::W128 => {
                 let address = operand::address(self.cpu, mem);
-                self.store(address, value, mem.width, operand::in_stack(mem))
+                let bytes = value.to_le_bytes();
+                let bytes = bytes.get(..mem.width.bytes().into()).unwrap_or_default();
+                self.store(address, bytes, operand::in_stack(mem))
             }
-            Operand::Imm(_) | Operand::Target(_) => Err(self.unsupported()),
+            _ => Err(self.unsupported()),
         }
     }
 
@@ -416,24 +467,14 @@ impl Executor<'_> {
     ///
     /// @param address The address.
     ///
-    /// @param value The value.
-    ///
-    /// @param width How much of it is written.
+    /// @param bytes What is written, 16 bytes at most.
     ///
     /// @param stack Whether the access goes through the stack segment.
     ///
     /// @return Nothing.
     ///
     /// @retval `Err(StepError)` It cannot be written. Nothing changed.
-    fn store(
-        &mut self,
-        address: u64,
-        value: u64,
-        width: Width,
-        stack: bool,
-    ) -> Result<(), StepError> {
-        let bytes = value.to_le_bytes();
-        let bytes = bytes.get(..width.bytes().into()).unwrap_or_default();
+    fn store(&mut self, address: u64, bytes: &[u8], stack: bool) -> Result<(), StepError> {
         let refuse = |error| StepError::write(error, stack);
         let Some(record) = &mut self.write else {
             return self.space.write(address, bytes).map_err(refuse);
@@ -450,7 +491,7 @@ impl Executor<'_> {
         **record = Some(Write {
             instruction: self.cpu.rip(),
             address,
-            length: width.bytes(),
+            length: u8::try_from(bytes.len()).unwrap_or(u8::MAX),
             spans,
         });
         Ok(())
@@ -584,7 +625,7 @@ impl Executor<'_> {
         let width = match from {
             Operand::Reg(reg) => reg.width(),
             Operand::Mem(mem) => mem.width,
-            Operand::Imm(_) | Operand::Target(_) => self.inst.width(),
+            _ => self.inst.width(),
         };
         let value = self.read(from)?;
         self.write(to, extend(value, width))?;
@@ -635,7 +676,7 @@ impl Executor<'_> {
         };
         let swapped = self.cpu.read(*to).swap_bytes();
         let result = match to.width() {
-            Width::W64 => swapped,
+            Width::W64 | Width::W128 => swapped,
             Width::W32 => swapped >> 32,
             Width::W16 | Width::W8 => 0,
         };
@@ -643,30 +684,36 @@ impl Executor<'_> {
         Ok(Flow::Next)
     }
 
-    /// @brief `bsf`. With a source of zero, the whole destination is kept.
+    /// @brief `bsf` and `bsr`. With a source of zero, the whole destination is
+    /// kept.
+    ///
+    /// @param find Gives the number of the bit of a value that is not zero.
     ///
     /// @return Where execution goes.
     ///
     /// @retval `Err(StepError)` It was not executed.
-    fn bsf(&mut self) -> Result<Flow, StepError> {
+    fn scan(&mut self, find: fn(u64) -> u32) -> Result<Flow, StepError> {
         let [Operand::Reg(to), from] = self.inst.operands() else {
             return Err(self.unsupported());
         };
         let value = self.read(from)?;
         let flags = self.cpu.flags().without(Flags::ZF);
         if value != 0 {
-            self.cpu.write(*to, value.trailing_zeros().into());
+            self.cpu.write(*to, find(value).into());
         }
         self.cpu.set_flags(flags | Flags::ZF.when(value == 0));
         Ok(Flow::Next)
     }
 
-    /// @brief `bt`. The flags other than CF are kept.
+    /// @brief `bt`, `btr` and `bts`. The flags other than CF are kept.
+    ///
+    /// @param change Gives the new value from the old one and the bit, if the
+    /// instruction writes one.
     ///
     /// @return Where execution goes.
     ///
     /// @retval `Err(StepError)` It was not executed.
-    fn bt(&mut self) -> Result<Flow, StepError> {
+    fn bt(&mut self, change: Option<fn(u64, u64) -> u64>) -> Result<Flow, StepError> {
         let [base, number] = self.inst.operands() else {
             return Err(self.unsupported());
         };
@@ -685,10 +732,18 @@ impl Executor<'_> {
             _ => *base,
         };
         let inside = bit & u64::from(width.bits().wrapping_sub(1));
-        let value = self.read(&base)?;
-        let selected = value & 1_u64.rotate_left(alu::shift_count(inside, Width::W64));
+        let selected = 1_u64.rotate_left(alu::shift_count(inside, Width::W64));
+        let value = match change {
+            Some(change) => {
+                let value = self.read_to_update(&base)?;
+                self.write(&base, change(value, selected))?;
+                value
+            }
+            None => self.read(&base)?,
+        };
         let flags = self.cpu.flags().without(Flags::CF);
-        self.cpu.set_flags(flags | Flags::CF.when(selected != 0));
+        self.cpu
+            .set_flags(flags | Flags::CF.when(value & selected != 0));
         Ok(Flow::Next)
     }
 
@@ -700,7 +755,7 @@ impl Executor<'_> {
     fn cdqe(&mut self) -> Result<Flow, StepError> {
         let width = self.inst.width();
         let half = match width {
-            Width::W8 => return Err(self.unsupported()),
+            Width::W8 | Width::W128 => return Err(self.unsupported()),
             Width::W16 => Width::W8,
             Width::W32 => Width::W16,
             Width::W64 => Width::W32,
@@ -709,6 +764,93 @@ impl Executor<'_> {
         self.cpu
             .write(Reg::new(Gpr::Rax, width), value.cast_unsigned());
         Ok(Flow::Next)
+    }
+
+    /// @brief `cwd`, `cdq` and `cqo`.
+    ///
+    /// @return Where execution goes.
+    ///
+    /// @retval `Err(StepError)` It was not executed.
+    fn cqo(&mut self) -> Result<Flow, StepError> {
+        let width = self.inst.width();
+        if matches!(width, Width::W8 | Width::W128) {
+            return Err(self.unsupported());
+        }
+        let sign = alu::sign_extend(self.cpu.gpr(Gpr::Rax), width) >> 63;
+        self.cpu
+            .write(Reg::new(Gpr::Rdx, width), sign.cast_unsigned());
+        Ok(Flow::Next)
+    }
+
+    /// @brief `cmpxchg`. Memory is written also when the values are different,
+    /// with what it already had.
+    ///
+    /// @return Where execution goes.
+    ///
+    /// @retval `Err(StepError)` It was not executed.
+    fn cmpxchg(&mut self) -> Result<Flow, StepError> {
+        let [to, Operand::Reg(from)] = self.inst.operands() else {
+            return Err(self.unsupported());
+        };
+        let width = self.inst.width();
+        let accumulator = Reg::new(Gpr::Rax, width);
+        let expected = self.cpu.read(accumulator);
+        let found = self.read_to_update(to)?;
+        let (_, flags) = alu::sub(expected, found, width, self.cpu.flags());
+        if expected == found {
+            self.write(to, self.cpu.read(*from))?;
+        } else {
+            // Memory was asked for permission to write, and a register is left
+            // alone: with 32 bits its upper half stays, unlike in other
+            // instructions.
+            self.cpu.write(accumulator, found);
+        }
+        self.cpu.set_flags(flags);
+        Ok(Flow::Next)
+    }
+
+    /// @brief `xadd`. If both operands are the same register, it gets the sum.
+    ///
+    /// @return Where execution goes.
+    ///
+    /// @retval `Err(StepError)` It was not executed.
+    fn xadd(&mut self) -> Result<Flow, StepError> {
+        let [to, Operand::Reg(from)] = self.inst.operands() else {
+            return Err(self.unsupported());
+        };
+        let width = self.inst.width();
+        let (a, b) = (self.read_to_update(to)?, self.cpu.read(*from));
+        let (sum, flags) = alu::add(a, b, width, self.cpu.flags());
+        if let Operand::Reg(to) = to {
+            self.cpu.write(*from, a);
+            self.cpu.write(*to, sum);
+        } else {
+            self.write(to, sum)?;
+            self.cpu.write(*from, a);
+        }
+        self.cpu.set_flags(flags);
+        Ok(Flow::Next)
+    }
+
+    /// @brief `cpuid`.
+    fn cpuid(&mut self) {
+        // The lower halves are the first four bytes.
+        let half = |gpr| {
+            let [a, b, c, d, ..] = self.cpu.gpr(gpr).to_le_bytes();
+            u32::from_le_bytes([a, b, c, d])
+        };
+        let leaf = cpuid(half(Gpr::Rax), half(Gpr::Rcx));
+        self.cpu.set_gpr(Gpr::Rax, leaf.eax.into());
+        self.cpu.set_gpr(Gpr::Rbx, leaf.ebx.into());
+        self.cpu.set_gpr(Gpr::Rcx, leaf.ecx.into());
+        self.cpu.set_gpr(Gpr::Rdx, leaf.edx.into());
+    }
+
+    /// @brief `rdtsc`.
+    fn rdtsc(&mut self) {
+        let now = self.cpu.time_stamp();
+        self.cpu.set_gpr(Gpr::Rax, now & Width::W32.mask());
+        self.cpu.set_gpr(Gpr::Rdx, now >> 32);
     }
 
     /// @brief Writes a pair of results: to RAX and RDX, or to AL and AH.
@@ -784,12 +926,15 @@ impl Executor<'_> {
         Ok(Flow::Next)
     }
 
-    /// @brief `div`.
+    /// @brief `div` and `idiv`.
+    ///
+    /// @param operation Gives the quotient and the remainder. It receives the two
+    /// halves of the dividend, the upper one first, and the divisor.
     ///
     /// @return Where execution goes.
     ///
     /// @retval `Err(StepError)` It was not executed.
-    fn div(&mut self) -> Result<Flow, StepError> {
+    fn divide(&mut self, operation: alu::Division) -> Result<Flow, StepError> {
         let [from] = self.inst.operands() else {
             return Err(self.unsupported());
         };
@@ -802,7 +947,7 @@ impl Executor<'_> {
             self.cpu.read(Reg::new(Gpr::Rdx, width))
         };
         let (quotient, remainder) =
-            alu::div(high, low, divisor, width).ok_or(Exception::DivideError)?;
+            operation(high, low, divisor, width).ok_or(Exception::DivideError)?;
         self.write_pair(quotient, remainder);
         self.cpu.set_flags(alu::after_division(self.cpu.flags()));
         Ok(Flow::Next)
@@ -818,7 +963,7 @@ impl Executor<'_> {
         match self.inst.width() {
             Width::W16 => Ok(2),
             Width::W64 => Ok(8),
-            Width::W8 | Width::W32 => Err(self.unsupported()),
+            Width::W8 | Width::W32 | Width::W128 => Err(self.unsupported()),
         }
     }
 
@@ -844,7 +989,9 @@ impl Executor<'_> {
     fn push_value(&mut self, value: u64) -> Result<(), StepError> {
         let size = self.stack_element()?;
         let top = self.cpu.gpr(Gpr::Rsp).wrapping_sub(size);
-        self.store(top, value, self.inst.width(), true)?;
+        let bytes = value.to_le_bytes();
+        let bytes = bytes.get(..self.inst.width().bytes().into());
+        self.store(top, bytes.unwrap_or_default(), true)?;
         self.cpu.set_gpr(Gpr::Rsp, top);
         Ok(())
     }

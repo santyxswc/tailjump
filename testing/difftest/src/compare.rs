@@ -31,6 +31,10 @@ pub enum Difference {
     FsBase,
     /// @brief The base of GS.
     GsBase,
+    /// @brief A vector register, by its number.
+    Vector(usize),
+    /// @brief The register MXCSR.
+    Mxcsr,
     /// @brief The byte of memory at this address.
     Memory(u64),
 }
@@ -77,6 +81,14 @@ fn states(a: &MachineState, b: &MachineState, found: &mut Vec<Difference>) {
     }
     if a.cpu.gs_base != b.cpu.gs_base {
         found.push(Difference::GsBase);
+    }
+    for (index, (value, other)) in a.cpu.xmm.iter().zip(b.cpu.xmm).enumerate() {
+        if *value != other {
+            found.push(Difference::Vector(index));
+        }
+    }
+    if a.cpu.mxcsr != b.cpu.mxcsr {
+        found.push(Difference::Mxcsr);
     }
     let bytes = a.memory.differences(&b.memory);
     found.extend(bytes.into_iter().map(Difference::Memory));
@@ -221,6 +233,16 @@ impl fmt::Display for Line<'_> {
                 number(a.cpu.gs_base),
                 number(b.cpu.gs_base),
             ),
+            Difference::Vector(index) => {
+                let vector = |state: &MachineState| format!("{:#x}", state.cpu.xmm[index]);
+                (format!("xmm{index}"), vector(before), vector(a), vector(b))
+            }
+            Difference::Mxcsr => (
+                "mxcsr".to_owned(),
+                number(before.cpu.mxcsr.into()),
+                number(a.cpu.mxcsr.into()),
+                number(b.cpu.mxcsr.into()),
+            ),
             Difference::Memory(address) => (
                 format!("memory {address:#x}"),
                 byte(before, address),
@@ -255,6 +277,8 @@ mod tests {
         b.after.cpu.rflags ^= Flag::Zf.bit();
         b.after.cpu.fs_base = 1;
         b.after.cpu.gs_base = 1;
+        b.after.cpu.xmm[9] = 1 << 100;
+        b.after.cpu.mxcsr = 0x1fa0;
         b.after.memory.write(0x2000_0000, &[1]);
         let found = differences(&a, &b);
         let expected = [
@@ -264,6 +288,8 @@ mod tests {
             Difference::Flags(Flag::Zf.bit()),
             Difference::FsBase,
             Difference::GsBase,
+            Difference::Vector(9),
+            Difference::Mxcsr,
             Difference::Memory(0x2000_0000),
         ];
         assert_eq!(found, expected);
@@ -287,7 +313,12 @@ mod tests {
             lines[3],
             "rflags (ZF): before 0x202 []; 0x202 []; 0x242 [ZF]"
         );
-        assert_eq!(lines[6], "memory 0x20000000: before 0x00; 0x00; 0x01");
+        assert_eq!(
+            lines[6],
+            "xmm9: before 0x0; 0x0; 0x10000000000000000000000000"
+        );
+        assert_eq!(lines[7], "mxcsr: before 0x1f80; 0x1f80; 0x1fa0");
+        assert_eq!(lines[8], "memory 0x20000000: before 0x00; 0x00; 0x01");
     }
 
     #[test]

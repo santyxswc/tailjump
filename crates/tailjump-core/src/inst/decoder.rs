@@ -37,6 +37,9 @@ pub trait Decoder {
     ///
     /// @retval `Err(DecodeError::Invalid)` No instruction starts with them.
     ///
+    /// @retval `Err(DecodeError::Absent)` The announced processor does not have the
+    /// instruction.
+    ///
     /// @retval `Err(DecodeError::Unsupported)` The engine has no representation
     /// for the instruction.
     fn decode(&self, bytes: &[u8], ip: u64) -> Result<Inst, DecodeError>;
@@ -79,7 +82,24 @@ pub enum DecodeError {
     /// @note It also covers an encoding of more than [`Inst::MAX_LENGTH`] bytes.
     /// A processor answers that one with #GP and the rest with #UD.
     Invalid,
-    /// @brief A valid x86-64 instruction that the engine does not execute.
+    /// @brief An instruction of an extension that the processor of
+    /// [`crate::cpu::cpuid`] does not announce, such as `vpxor`.
+    ///
+    /// That processor raises #UD for it, so this is something that the sample did
+    /// and not a limit of the engine. A program that asks `cpuid` first does not
+    /// get here.
+    ///
+    /// Some extensions use encodings that do nothing on a processor without them,
+    /// such as `rdsspq`. Those are never in this case.
+    Absent {
+        /// @brief Size of the encoding in bytes, in 1..=[`Inst::MAX_LENGTH`].
+        length: u8,
+        /// @brief Name of the instruction in Intel syntax, without prefixes and
+        /// operands.
+        mnemonic: String,
+    },
+    /// @brief An instruction that the announced processor has and the engine does
+    /// not execute.
     ///
     /// It says something about the engine and not about the sample, so it must
     /// not be turned into a fault of the emulated processor.
@@ -103,6 +123,10 @@ impl fmt::Display for DecodeError {
         match self {
             Self::NeedMoreBytes => f.write_str("the bytes end in the middle of an instruction"),
             Self::Invalid => f.write_str("the bytes are not a valid instruction"),
+            Self::Absent { length, mnemonic } => write!(
+                f,
+                "the emulated processor does not have `{mnemonic}` ({length} bytes)"
+            ),
             Self::Unsupported { length, mnemonic } => write!(
                 f,
                 "this form of `{mnemonic}` ({length} bytes) is not supported"

@@ -176,7 +176,9 @@ mod tests {
         let document = format!("a\n{BEGIN}\nto be replaced\n{END}\nz\n");
         let updated = update(&document).unwrap();
         assert!(updated.starts_with("a\n") && updated.ends_with("\nz\n"));
-        assert!(!updated.contains("to be replaced") && updated.contains("| `div` | always |"));
+        assert!(
+            !updated.contains("to be replaced") && updated.contains("| `div`, `idiv` | always |")
+        );
         assert_eq!(update(&updated), Ok(updated));
         assert!(update("nothing").is_err());
     }

@@ -56,4 +56,5 @@ pub use error::LoadError;
 pub use image::{Extent, Image, Part};
 pub use layout::Layout;
 pub use loader::load;
+pub(crate) use stack::USER;
 pub use stack::{Launch, StackError, fill_stack, map_stack};

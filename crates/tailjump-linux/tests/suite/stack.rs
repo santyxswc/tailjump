@@ -154,7 +154,7 @@ fn a_program_finds_its_arguments_and_its_auxiliary_vector() {
     let expected = [
         (33, 0),
         (51, 2048),
-        (16, 1 << 15),
+        (16, 0x078b_fbff),
         (6, 4096),
         (17, 100),
         (3, BASE + 64),

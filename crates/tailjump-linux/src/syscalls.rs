@@ -31,8 +31,8 @@
 //! let mut process = Process::new(1024);
 //! let mut cpu = Cpu::new();
 //!
-//! // getpid() is not here yet.
-//! cpu.set_gpr(Gpr::Rax, 39);
+//! // fork() is not here.
+//! cpu.set_gpr(Gpr::Rax, 57);
 //! assert_eq!(dispatch(&mut cpu, &mut space, &mut process), ControlFlow::Continue(()));
 //! assert_eq!(cpu.gpr(Gpr::Rax).cast_signed(), -38);
 //! assert_eq!(process.unknown_calls().total(), 1);
@@ -45,25 +45,40 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+mod arch_prctl;
 mod brk;
+mod clock;
 mod close;
 mod exit;
 mod exit_group;
 mod ftruncate;
+mod getrandom;
+mod identity;
+mod ioctl;
 mod lseek;
 mod memfd_create;
 mod mmap;
 mod mprotect;
+mod mremap;
 mod msync;
 mod munmap;
 mod names;
+mod nanosleep;
 mod open;
 mod openat;
 mod pread64;
+mod prlimit64;
 mod read;
 mod readlink;
+mod readv;
+mod rt_sigaction;
+mod rt_sigprocmask;
+mod socket;
+mod stat;
+mod uname;
 mod user;
 mod write;
+mod writev;
 
 use core::ops::ControlFlow;
 
@@ -189,18 +204,50 @@ pub static TABLE: &[SystemCall] = &[
     write::CALL,
     open::CALL,
     close::CALL,
+    stat::STAT,
+    stat::CALL,
+    stat::LINK,
     lseek::CALL,
     mmap::CALL,
     mprotect::CALL,
     munmap::CALL,
     brk::CALL,
+    rt_sigaction::CALL,
+    rt_sigprocmask::CALL,
+    ioctl::CALL,
     pread64::CALL,
+    readv::CALL,
+    writev::CALL,
+    mremap::CALL,
     msync::CALL,
+    nanosleep::CALL,
+    identity::PROCESS,
+    socket::SOCKET,
+    socket::CONNECT,
+    socket::SEND,
     exit::CALL,
+    uname::CALL,
     ftruncate::CALL,
     readlink::CALL,
+    clock::DAY,
+    prlimit64::OLD,
+    identity::USER_ID,
+    identity::GROUP_ID,
+    identity::EFFECTIVE_USER_ID,
+    identity::EFFECTIVE_GROUP_ID,
+    identity::PARENT,
+    arch_prctl::CALL,
+    identity::THREAD,
+    clock::TIME,
+    identity::ADDRESS,
+    clock::CLOCK,
+    nanosleep::CLOCK,
     exit_group::CALL,
     openat::CALL,
+    readlink::AT,
+    identity::ROBUST,
+    prlimit64::CALL,
+    getrandom::CALL,
     memfd_create::CALL,
 ];
 
@@ -277,7 +324,8 @@ pub fn dispatch_with(
     ControlFlow::Continue(())
 }
 
-/// @brief Records a system call that the simulated kernel does not have.
+/// @brief Records a system call that the simulated kernel does not have, or one
+/// that it only has with other arguments.
 ///
 /// @param context What a system call receives.
 ///

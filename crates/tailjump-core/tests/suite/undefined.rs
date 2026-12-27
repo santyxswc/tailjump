@@ -48,7 +48,7 @@ fn after(
 
 #[test]
 fn shifts_depend_on_the_count() {
-    use Mnemonic::{Sar, Shl, Shld, Shr, Shrd};
+    use Mnemonic::{Rol, Ror, Sar, Shl, Shld, Shr, Shrd};
     let (rax, rbx, cl) = (reg(Gpr::Rax, W64), reg(Gpr::Rbx, W64), reg(Gpr::Rcx, W8));
     for (name, width, count, flags, destination) in [
         (Shl, W8, 0, NONE, false),
@@ -63,6 +63,10 @@ fn shifts_depend_on_the_count() {
         (Shl, W64, 64, NONE, false),
         (Sar, W8, 1, AF, false),
         (Sar, W8, 31, AF | OF, false),
+        (Rol, W8, 0, NONE, false),
+        (Rol, W8, 1, NONE, false),
+        (Ror, W8, 9, OF, false),
+        (Ror, W64, 63, OF, false),
         (Shld, W16, 0, NONE, false),
         (Shld, W16, 1, AF, false),
         (Shrd, W16, 16, AF | OF, false),
@@ -111,6 +115,23 @@ fn the_other_instructions() {
             false,
         ),
         (Mnemonic::Div, W64, vec![rcx], STATUS, false),
+        (Mnemonic::Idiv, W64, vec![rcx], STATUS, false),
+        (
+            Mnemonic::Btr,
+            W64,
+            vec![rax, rcx],
+            sources.without(CF),
+            false,
+        ),
+        (
+            Mnemonic::Bsr,
+            W64,
+            vec![rax, fixed(DATA, W64)],
+            sources,
+            true,
+        ),
+        (Mnemonic::Cmpxchg, W64, vec![rax, rcx], NONE, false),
+        (Mnemonic::Xadd, W64, vec![rax, rcx], NONE, false),
         (
             Mnemonic::Bt,
             W64,

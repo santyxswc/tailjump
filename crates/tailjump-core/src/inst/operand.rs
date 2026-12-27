@@ -9,7 +9,7 @@
 
 //! @brief Operands of an instruction.
 
-use super::{Gpr, Reg, Width};
+use super::{Gpr, Reg, Width, Xmm};
 
 /// @brief A segment whose base is not zero in 64-bit mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -106,14 +106,18 @@ impl Mem {
 pub enum Operand {
     /// @brief A general-purpose register or a part of one.
     Reg(Reg),
+    /// @brief A vector register. How many of its bits are used is up to the
+    /// operation and its width.
+    Xmm(Xmm),
     /// @brief A place in memory.
     Mem(Mem),
     /// @brief A constant.
     ///
     /// It is sign-extended to 64 bits from the operand size, whatever the
     /// encoding stores: `mov eax, 0xffffffff` and `and eax, -1` both hold -1.
-    /// The count of a shift, the number of a bit and the operand of `ret` are not
-    /// signed and are zero-extended. The first two are not masked.
+    /// The count of a shift or of a rotation, the number of a bit, the operand of
+    /// `ret` and the byte that says how `pshufd` and `shufps` choose are not
+    /// signed and are zero-extended. None of them is masked.
     Imm(i64),
     /// @brief Address that a relative branch goes to.
     Target(u64),

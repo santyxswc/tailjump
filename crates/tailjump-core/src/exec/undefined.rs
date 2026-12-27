@@ -66,10 +66,12 @@ impl Undefined {
 /// | `shrd` by more than 1 | OF | The two highest bits of the result are different, as for 1 |
 /// | `shld`, `shrd` of 16 bits by more than 16 | The destination, and every status flag | The second operand shifted by the count minus 16, filled with itself. CF is 0, and so is OF for `shld`. The others are as above |
 /// | `mul`, `imul` | SF, ZF, AF, PF | Unchanged |
-/// | `div` | Every status flag | CF and OF unchanged, AF 1, the others 0 |
-/// | `bt` | OF, SF, AF, PF | Unchanged |
-/// | `bsf` | CF, OF, SF, AF, PF | Unchanged |
-/// | `bsf` of zero | The destination | Unchanged, all the 64 bits |
+/// | `div`, `idiv` | Every status flag | CF and OF unchanged, AF 1, the others 0 |
+/// | `rol` by more than 1 | OF | CF xor the sign of the result, as for 1 |
+/// | `ror` by more than 1 | OF | The two highest bits of the result are different, as for 1 |
+/// | `bt`, `btr`, `bts` | OF, SF, AF, PF | Unchanged |
+/// | `bsf`, `bsr` | CF, OF, SF, AF, PF | Unchanged |
+/// | `bsf`, `bsr` of zero | The destination | Unchanged, all the 64 bits |
 /// | `bswap` of 16 bits | The destination | 0 |
 ///
 /// The prefix F2 on `movs`, `stos` and `lods` is undefined too, and does the
@@ -84,9 +86,11 @@ impl Undefined {
 ///
 /// @return What is undefined. It means nothing if the instruction faults.
 #[must_use]
+// Half of it is the list of the operations that leave nothing undefined.
+#[allow(clippy::too_many_lines)]
 pub fn undefined(inst: &Inst, cpu: &Cpu, space: &AddressSpace) -> Undefined {
     let width = inst.width();
-    // The last operand is the count of a shift and the source of `bsf`.
+    // The last operand is the count of a shift and the source of `bsf` and `bsr`.
     let last = || {
         let value = inst.operands().last();
         value.and_then(|value| operand::read(cpu, space, value).ok())
@@ -97,7 +101,7 @@ pub fn undefined(inst: &Inst, cpu: &Cpu, space: &AddressSpace) -> Undefined {
         Mnemonic::And | Mnemonic::Or | Mnemonic::Test | Mnemonic::Xor => {
             Undefined::flags(Flags::AF)
         }
-        Mnemonic::Bsf => Undefined {
+        Mnemonic::Bsf | Mnemonic::Bsr => Undefined {
             flags: Flags::STATUS.without(Flags::ZF),
             destination: last() == Some(0),
         },
@@ -105,11 +109,15 @@ pub fn undefined(inst: &Inst, cpu: &Cpu, space: &AddressSpace) -> Undefined {
             flags: Flags::NONE,
             destination: width == Width::W16,
         },
-        Mnemonic::Bt => Undefined::flags(Flags::STATUS.without(Flags::CF | Flags::ZF)),
-        Mnemonic::Div => Undefined::flags(Flags::STATUS),
+        Mnemonic::Bt | Mnemonic::Btr | Mnemonic::Bts => {
+            Undefined::flags(Flags::STATUS.without(Flags::CF | Flags::ZF))
+        }
+        Mnemonic::Div | Mnemonic::Idiv => Undefined::flags(Flags::STATUS),
         Mnemonic::Imul | Mnemonic::Mul => {
             Undefined::flags(Flags::STATUS.without(Flags::CF | Flags::OF))
         }
+        // A count that is a multiple of the width still changes the flags.
+        Mnemonic::Rol | Mnemonic::Ror => Undefined::flags(Flags::OF.when(count() > 1)),
         Mnemonic::Sar => match count() {
             0 => Undefined::NOTHING,
             count => Undefined::flags(not_one(count)),
@@ -133,6 +141,9 @@ pub fn undefined(inst: &Inst, cpu: &Cpu, space: &AddressSpace) -> Undefined {
         | Mnemonic::Cld
         | Mnemonic::Cmp
         | Mnemonic::Cmps
+        | Mnemonic::Cmpxchg
+        | Mnemonic::Cpuid
+        | Mnemonic::Cqo
         | Mnemonic::Dec
         | Mnemonic::Endbr64
         | Mnemonic::Hlt
@@ -144,22 +155,48 @@ pub fn undefined(inst: &Inst, cpu: &Cpu, space: &AddressSpace) -> Undefined {
         | Mnemonic::Lods
         | Mnemonic::Loop
         | Mnemonic::Mov
+        | Mnemonic::Movd
+        | Mnemonic::Movdqa
+        | Mnemonic::Movdqu
+        | Mnemonic::Movhps
+        | Mnemonic::Movlps
         | Mnemonic::Movs
         | Mnemonic::Movsx
         | Mnemonic::Movzx
         | Mnemonic::Neg
         | Mnemonic::Nop
         | Mnemonic::Not
+        | Mnemonic::Paddd
+        | Mnemonic::Pand
+        | Mnemonic::Pcmpeqb
+        | Mnemonic::Pcmpeqd
+        | Mnemonic::Pmovmskb
         | Mnemonic::Pop
+        | Mnemonic::Por
+        | Mnemonic::Pshufd
+        | Mnemonic::Pslldq
+        | Mnemonic::Psrldq
+        | Mnemonic::Psubb
+        | Mnemonic::Punpckhbw
+        | Mnemonic::Punpckhdq
+        | Mnemonic::Punpckhwd
+        | Mnemonic::Punpcklbw
+        | Mnemonic::Punpckldq
+        | Mnemonic::Punpcklqdq
+        | Mnemonic::Punpcklwd
         | Mnemonic::Push
+        | Mnemonic::Pxor
+        | Mnemonic::Rdtsc
         | Mnemonic::Ret
         | Mnemonic::Sbb
         | Mnemonic::Scas
+        | Mnemonic::Shufps
         | Mnemonic::Std
         | Mnemonic::Stos
         | Mnemonic::Sub
         | Mnemonic::Syscall
         | Mnemonic::Ud2
+        | Mnemonic::Xadd
         | Mnemonic::Xchg
         | Mnemonic::Cmovcc(_)
         | Mnemonic::Jcc(_)

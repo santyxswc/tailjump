@@ -25,8 +25,10 @@ mod cases;
 fn main() -> ExitCode {
     let supported = cases::supported().into_iter().map(|(bytes, _)| bytes);
     let unsupported = cases::unsupported().into_iter().map(|(bytes, _)| bytes);
+    let absent = cases::absent().into_iter().map(|(bytes, _)| bytes);
     let seeds: Vec<(String, Vec<u8>)> = supported
         .chain(unsupported)
+        .chain(absent)
         .chain(cases::invalid())
         .chain(cases::incomplete())
         .enumerate()

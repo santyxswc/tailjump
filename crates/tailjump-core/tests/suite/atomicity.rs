@@ -26,21 +26,21 @@ const NOWHERE: u64 = 0x66_0000;
 #[test]
 fn a_destination_that_cannot_be_written() {
     use Mnemonic::{
-        Adc, Add, And, Dec, Inc, Mov, Neg, Not, Or, Sar, Sbb, Setcc, Shl, Shld, Shr, Shrd, Sub,
-        Xchg, Xor,
+        Adc, Add, And, Btr, Bts, Cmpxchg, Dec, Inc, Mov, Neg, Not, Or, Rol, Ror, Sar, Sbb, Setcc,
+        Shl, Shld, Shr, Shrd, Sub, Xadd, Xchg, Xor,
     };
     let rcx = |width| reg(Gpr::Rcx, width);
     let one = Operand::Imm(1);
     for width in Width::ALL {
         let from = rcx(width);
         let mut forms: Vec<(Mnemonic, Vec<Operand>)> = Vec::new();
-        for name in [Adc, Add, And, Mov, Or, Sbb, Sub, Xchg, Xor] {
+        for name in [Adc, Add, And, Cmpxchg, Mov, Or, Sbb, Sub, Xadd, Xchg, Xor] {
             forms.push((name, vec![from]));
         }
         for name in [Dec, Inc, Neg, Not] {
             forms.push((name, vec![]));
         }
-        for name in [Sar, Shl, Shr] {
+        for name in [Rol, Ror, Sar, Shl, Shr] {
             forms.push((name, vec![one]));
             // Also when there is nothing to change.
             forms.push((name, vec![Operand::Imm(0)]));
@@ -48,6 +48,8 @@ fn a_destination_that_cannot_be_written() {
         if width == W8 {
             forms.push((Setcc(Condition::Equal), vec![]));
         } else {
+            forms.push((Btr, vec![one]));
+            forms.push((Bts, vec![one]));
             forms.push((Shld, vec![from, one]));
             forms.push((Shrd, vec![from, Operand::Imm(0)]));
         }
@@ -84,6 +86,7 @@ fn a_source_that_cannot_be_read() {
         (Mnemonic::Movzx, W32, vec![rax(W32), mem(W8)]),
         (Mnemonic::Movsx, W64, vec![rax(W64), mem(W16)]),
         (Mnemonic::Bsf, W64, vec![rax(W64), mem(W64)]),
+        (Mnemonic::Bsr, W64, vec![rax(W64), mem(W64)]),
         (Mnemonic::Bt, W64, vec![mem(W64), Operand::Imm(1)]),
         (Mnemonic::Mul, W64, vec![mem(W64)]),
         (Mnemonic::Imul, W64, vec![mem(W64)]),
@@ -94,6 +97,7 @@ fn a_source_that_cannot_be_read() {
             vec![rax(W64), mem(W64), Operand::Imm(3)],
         ),
         (Mnemonic::Div, W64, vec![mem(W64)]),
+        (Mnemonic::Idiv, W64, vec![mem(W64)]),
         (Mnemonic::Push, W64, vec![mem(W64)]),
         (Mnemonic::Jmp, W64, vec![mem(W64)]),
         (Mnemonic::Call, W64, vec![mem(W64)]),
@@ -281,10 +285,12 @@ fn operands_that_no_decoder_gives_are_not_supported() {
     let mem = fixed(DATA, W64);
     let no_operand = [
         Mnemonic::Cld,
+        Mnemonic::Cpuid,
         Mnemonic::Endbr64,
         Mnemonic::Hlt,
         Mnemonic::Int3,
         Mnemonic::Nop,
+        Mnemonic::Rdtsc,
         Mnemonic::Std,
         Mnemonic::Syscall,
         Mnemonic::Ud2,
@@ -292,6 +298,9 @@ fn operands_that_no_decoder_gives_are_not_supported() {
     let mut cases = vec![
         (Mnemonic::Bswap, W8, vec![]),
         (Mnemonic::Cdqe, W8, vec![]),
+        (Mnemonic::Cqo, W8, vec![]),
+        (Mnemonic::Cmpxchg, W64, vec![rax, mem]),
+        (Mnemonic::Xadd, W64, vec![rax, mem]),
         (Mnemonic::Jmp, W16, vec![rax]),
         (Mnemonic::Call, W16, vec![rax]),
         (Mnemonic::Ret, W16, vec![]),
@@ -304,7 +313,10 @@ fn operands_that_no_decoder_gives_are_not_supported() {
         (Mnemonic::Add, W64, vec![Operand::Target(1), rax]),
     ];
     for name in Mnemonic::ALL {
-        let accepts_none = matches!(name, Mnemonic::Leave | Mnemonic::Ret | Mnemonic::Cdqe);
+        let accepts_none = matches!(
+            name,
+            Mnemonic::Leave | Mnemonic::Ret | Mnemonic::Cdqe | Mnemonic::Cqo
+        );
         if !no_operand.contains(name) && !accepts_none {
             cases.push((*name, W64, vec![]));
         }

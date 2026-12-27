@@ -37,7 +37,10 @@ pub fn check<D: Decoder>(decoder: &D, bytes: &[u8], ip: u64) {
             check_length(decoder, bytes, ip, &result, inst.length());
             check_moved(decoder, bytes, ip, inst);
         }
-        Err(DecodeError::Unsupported { length, mnemonic }) => {
+        Err(
+            DecodeError::Unsupported { length, mnemonic }
+            | DecodeError::Absent { length, mnemonic },
+        ) => {
             assert_ne!(mnemonic, "");
             assert!(mnemonic.chars().all(|c| c == ' ' || c.is_ascii_graphic()));
             check_length(decoder, bytes, ip, &result, *length);
@@ -204,6 +207,7 @@ pub fn check_shape(inst: &Inst) {
         }
         Mnemonic::Dec
         | Mnemonic::Div
+        | Mnemonic::Idiv
         | Mnemonic::Inc
         | Mnemonic::Mul
         | Mnemonic::Neg
@@ -226,7 +230,7 @@ pub fn check_shape(inst: &Inst) {
             }
             _ => false,
         },
-        Mnemonic::Sar | Mnemonic::Shl | Mnemonic::Shr => {
+        Mnemonic::Rol | Mnemonic::Ror | Mnemonic::Sar | Mnemonic::Shl | Mnemonic::Shr => {
             matches!(inst.operands(), [to, by] if place(to, width) && count(by))
         }
         Mnemonic::Shld | Mnemonic::Shrd => {
@@ -234,12 +238,12 @@ pub fn check_shape(inst: &Inst) {
                 && matches!(inst.operands(), [to, fill, by]
                     if place(to, width) && register(fill, width) && count(by))
         }
-        Mnemonic::Bt => {
+        Mnemonic::Bt | Mnemonic::Btr | Mnemonic::Bts => {
             width > Width::W8
                 && matches!(inst.operands(), [base, number]
                     if place(base, width) && (byte(number) || register(number, width)))
         }
-        Mnemonic::Xchg => {
+        Mnemonic::Cmpxchg | Mnemonic::Xadd | Mnemonic::Xchg => {
             matches!(inst.operands(), [to, from] if place(to, width) && register(from, width))
         }
         Mnemonic::Movzx | Mnemonic::Movsx => match inst.operands() {
@@ -249,7 +253,7 @@ pub fn check_shape(inst: &Inst) {
             }
             _ => false,
         },
-        Mnemonic::Bsf | Mnemonic::Cmovcc(_) => {
+        Mnemonic::Bsf | Mnemonic::Bsr | Mnemonic::Cmovcc(_) => {
             width > Width::W8
                 && matches!(inst.operands(), [to, from] if register(to, width) && place(from, width))
         }
@@ -280,7 +284,7 @@ pub fn check_shape(inst: &Inst) {
                     _ => false,
                 }
         }
-        _ => fits_without_choice(inst),
+        _ => fits_without_choice(inst) || fits_a_vector(inst),
     };
     assert!(fits, "{inst:?}");
 }
@@ -314,16 +318,80 @@ fn fits_without_choice(inst: &Inst) -> bool {
             matches!(inst.operands(), [left, from]
                 if accumulator(left, width) && element(from, Gpr::Rdi, width))
         }
-        Mnemonic::Cdqe => width > Width::W8 && inst.operands().is_empty(),
+        Mnemonic::Cdqe | Mnemonic::Cqo => width > Width::W8 && inst.operands().is_empty(),
         Mnemonic::Leave => stack(width) && inst.operands().is_empty(),
         Mnemonic::Cld
+        | Mnemonic::Cpuid
         | Mnemonic::Endbr64
         | Mnemonic::Hlt
         | Mnemonic::Int3
         | Mnemonic::Nop
+        | Mnemonic::Rdtsc
         | Mnemonic::Std
         | Mnemonic::Syscall
         | Mnemonic::Ud2 => width == Width::W64 && inst.operands().is_empty(),
+        _ => false,
+    }
+}
+
+/// @brief Tells whether the operands are right for an instruction with vector
+/// registers.
+///
+/// @param inst An instruction.
+///
+/// @return Whether they are. It is `false` for the other instructions.
+fn fits_a_vector(inst: &Inst) -> bool {
+    let width = inst.width();
+    let vector = |operand: &Operand| matches!(operand, Operand::Xmm(_));
+    let memory = |operand: &Operand| matches!(operand, Operand::Mem(mem) if mem.width == width);
+    let source = |operand: &Operand| vector(operand) || memory(operand);
+    let whole = width == Width::W128;
+    match inst.mnemonic() {
+        Mnemonic::Movdqa | Mnemonic::Movdqu => {
+            whole
+                && matches!(inst.operands(), [to, from]
+                    if vector(to) && source(from) || memory(to) && vector(from))
+        }
+        Mnemonic::Movd => {
+            matches!(width, Width::W32 | Width::W64)
+                && matches!(inst.operands(), [to, from]
+                    if vector(to) && (place(from, width) || vector(from))
+                        || place(to, width) && vector(from))
+        }
+        Mnemonic::Movhps | Mnemonic::Movlps => {
+            width == Width::W64
+                && matches!(inst.operands(), [to, from]
+                    if vector(to) && memory(from) || memory(to) && vector(from))
+        }
+        Mnemonic::Pmovmskb => {
+            whole
+                && matches!(inst.operands(), [to, from]
+                    if (register(to, Width::W32) || register(to, Width::W64)) && vector(from))
+        }
+        Mnemonic::Pshufd | Mnemonic::Shufps => {
+            whole
+                && matches!(inst.operands(), [to, from, order]
+                    if vector(to) && source(from) && byte(order))
+        }
+        Mnemonic::Pslldq | Mnemonic::Psrldq => {
+            whole && matches!(inst.operands(), [to, by] if vector(to) && byte(by))
+        }
+        Mnemonic::Paddd
+        | Mnemonic::Pand
+        | Mnemonic::Pcmpeqb
+        | Mnemonic::Pcmpeqd
+        | Mnemonic::Por
+        | Mnemonic::Psubb
+        | Mnemonic::Punpckhbw
+        | Mnemonic::Punpckhdq
+        | Mnemonic::Punpckhwd
+        | Mnemonic::Punpcklbw
+        | Mnemonic::Punpckldq
+        | Mnemonic::Punpcklqdq
+        | Mnemonic::Punpcklwd
+        | Mnemonic::Pxor => {
+            whole && matches!(inst.operands(), [to, from] if vector(to) && source(from))
+        }
         _ => false,
     }
 }

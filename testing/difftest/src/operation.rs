@@ -15,15 +15,21 @@ use std::sync::LazyLock;
 use iced_x86::{Code, Mnemonic as Iced, OpCodeOperandKind as Kind};
 use tailjump_core::inst::{Condition, Mnemonic};
 
+/// @brief The operations of the engine whose answer is another one in each
+/// processor: which one it is, and how long it has been working.
+pub const NOT_COMPARED: [&str; 2] = ["cpuid", "rdtsc"];
+
 /// @brief The operations under test, which are those of the engine.
 ///
 /// A family with a condition is one operation, and so are the widths of a string
 /// instruction.
 ///
-/// @return Their names, sorted, as [`Mnemonic::name`] gives them.
+/// @return Their names, sorted, as [`Mnemonic::name`] gives them. Those of
+/// `NOT_COMPARED` are not here.
 #[must_use]
 pub fn operations() -> Vec<&'static str> {
     let mut names: Vec<&str> = Mnemonic::ALL.iter().map(|m| m.name()).collect();
+    names.retain(|name| !NOT_COMPARED.contains(name));
     names.sort_unstable();
     names.dedup();
     names
@@ -55,8 +61,23 @@ fn names() -> BTreeMap<String, &'static str> {
     for (name, operation) in [
         ("cbw", "cdqe"),
         ("cwde", "cdqe"),
+        ("cwd", "cqo"),
+        ("cdq", "cqo"),
         ("movsxd", "movsx"),
         ("sal", "shl"),
+        ("movq", "movd"),
+        ("movaps", "movdqa"),
+        ("movapd", "movdqa"),
+        ("movups", "movdqu"),
+        ("movupd", "movdqu"),
+        ("movhpd", "movhps"),
+        ("movlpd", "movlps"),
+        ("andps", "pand"),
+        ("andpd", "pand"),
+        ("orps", "por"),
+        ("orpd", "por"),
+        ("xorps", "pxor"),
+        ("xorpd", "pxor"),
     ] {
         names.insert(name.to_owned(), operation);
     }
@@ -118,13 +139,15 @@ pub fn operation_of(code: Code) -> Option<&'static str> {
 /// @param kind The kind.
 ///
 /// @param operation The operation. A memory operand without a size is a far
-/// pointer, except for `lea`.
+/// pointer, except for a few. `movsd` and `cmpsd` are also the names of
+/// instructions with vector registers, which the engine does not have.
 ///
 /// @return Whether it does.
 fn expressible(kind: Kind, operation: &str) -> bool {
     use Kind as K;
     match kind {
-        K::mem => operation == "lea",
+        K::mem => matches!(operation, "lea" | "movhps" | "movlps"),
+        K::xmm_reg | K::xmm_rm | K::xmm_or_mem => !matches!(operation, "cmps" | "movs"),
         K::r8_or_mem
         | K::r16_or_mem
         | K::r32_or_mem
@@ -173,6 +196,7 @@ mod tests {
             assert!(!forms(operation).is_empty(), "{operation}");
         }
         assert_eq!(forms("cpuid"), []);
+        assert_eq!(forms("emms"), []);
     }
 
     #[test]

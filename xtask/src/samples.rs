@@ -1,33 +1,34 @@
 /*
  * @file samples.rs
- * @brief The packed samples that `samples/build.sh` makes.
+ * @brief The samples that `samples/build.sh` makes.
  * @author Santiago Caicedo
  * @date 2026-12-27
  * @since 0.4.0
  * @copyright Apache-2.0
  */
 
-//! @brief The packed samples that `samples/build.sh` makes.
+//! @brief The samples that `samples/build.sh` makes.
 //!
 //! Their names say what they are: the program, the release of UPX, the method of
 //! compression and what was edited afterwards.
 
-/// @brief A packed sample.
+/// @brief A sample.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sample {
     /// @brief Its file name.
     pub name: String,
-    /// @brief `packed`, `tampered` or `evasive`.
+    /// @brief `packed`, `tampered` or `evasive`, or `plain`, `lookalike` or
+    /// `mistaken` if it is not packed.
     pub state: String,
-    /// @brief File name of the program before it was packed. `None` for UPX
-    /// itself, which is distributed packed.
+    /// @brief File name of the program before it was packed. `None` if it is not
+    /// packed, and for UPX itself, which is distributed packed.
     pub original: Option<String>,
-    /// @brief Version of UPX.
+    /// @brief Version of UPX, or `none`.
     pub version: String,
     /// @brief `static`, `static-pie`, `dynamic` or `library`.
     pub kind: &'static str,
     /// @brief The method of compression in the name, or `default`. It is
-    /// `itself` for UPX.
+    /// `itself` for UPX, and the state if it is not packed.
     pub method: String,
     /// @brief What was edited after packing it, or `None`.
     pub edit: Option<String>,
@@ -40,6 +41,49 @@ impl Sample {
     pub fn is_static(&self) -> bool {
         matches!(self.kind, "static" | "static-pie")
     }
+}
+
+/// @brief Tells the kind of a program from its name.
+///
+/// @param name The name before it was packed.
+///
+/// @return See [`Sample::kind`].
+fn kind(name: &str) -> &'static str {
+    if name.starts_with("library") {
+        "library"
+    } else if name.contains("-dynamic") {
+        "dynamic"
+    } else if name.contains("-pie") {
+        "static-pie"
+    } else {
+        "static"
+    }
+}
+
+/// @brief Recognizes a program that starts without an interpreter, packed or
+/// not.
+///
+/// @param line A line of the manifest: name, state and explanation.
+///
+/// @return The sample, or `None` if it needs an interpreter, is a library, or
+/// was not kept.
+pub fn without_interpreter(line: &str) -> Option<Sample> {
+    let mut fields = line.split_whitespace();
+    let (name, state) = (fields.next()?, fields.next()?);
+    let sample = if matches!(state, "plain" | "lookalike" | "mistaken") {
+        Sample {
+            name: name.to_owned(),
+            state: state.to_owned(),
+            original: None,
+            version: "none".to_owned(),
+            kind: kind(name),
+            method: state.to_owned(),
+            edit: None,
+        }
+    } else {
+        packed(line)?
+    };
+    sample.is_static().then_some(sample)
 }
 
 /// @brief Recognizes a packed sample.
@@ -65,15 +109,7 @@ pub fn packed(line: &str) -> Option<Sample> {
         });
     }
     let (original, packer) = name.split_once(".upx-")?;
-    let kind = if original.starts_with("library") {
-        "library"
-    } else if original.contains("-dynamic") {
-        "dynamic"
-    } else if original.contains("-pie") {
-        "static-pie"
-    } else {
-        "static"
-    };
+    let kind = kind(original);
     let version: String = packer
         .chars()
         .take_while(|letter| letter.is_ascii_digit() || *letter == '.')
@@ -151,6 +187,42 @@ mod tests {
             "hello-asm plain nasm",
             "hello-asm.upx-3.96-nrv2b same equal",
             "hello-asm.upx-3.96 refused reason",
+            "",
+        ] {
+            assert_eq!(found(line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn programs_without_an_interpreter_can_be_plain() {
+        let found = |line| {
+            let sample = without_interpreter(line)?;
+            Some((sample.version, sample.kind, sample.method))
+        };
+        for (line, version, kind, method) in [
+            (
+                "bss-static.stripped lookalike strip",
+                "none",
+                "static",
+                "lookalike",
+            ),
+            ("table-static-pie plain musl", "none", "static-pie", "plain"),
+            (
+                "hello-asm.upx-3.96-best packed upx",
+                "3.96",
+                "static",
+                "best",
+            ),
+        ] {
+            let expected = (version.to_owned(), kind, method.to_owned());
+            assert_eq!(found(line), Some(expected), "{line}");
+        }
+        for line in [
+            "hello-dynamic plain musl",
+            "library plain musl",
+            "library.upx-5.3.1 packed upx",
+            "hello-dynamic-pie.upx-5.0.0 packed upx",
+            "hello-asm.upx-3.96-nrv2b same equal",
             "",
         ] {
             assert_eq!(found(line), None, "{line}");

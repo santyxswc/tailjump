@@ -241,7 +241,7 @@ jobs:
   samples:
     name: Describe real programs, plain and packed
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
@@ -291,8 +291,8 @@ jobs:
           ./dev.sh sh -c 'TAILJUMP_KERNEL_DIFF=1
           cargo xtask load-diff --exact --mutants 0 --programs samples/out' |
           tee -a "$GITHUB_STEP_SUMMARY"
-      # The same with what each packed program does until it has unpacked itself.
-      - name: Compare the system calls of each packed sample with the kernel
+      # The same with everything that each static program asks for, to its end.
+      - name: Compare the system calls of each static sample with the kernel
         env:
           TAILJUMP_SECCOMP: unconfined
         run: |

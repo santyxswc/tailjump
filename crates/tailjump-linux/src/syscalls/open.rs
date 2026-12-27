@@ -12,7 +12,7 @@
 use alloc::vec::Vec;
 
 use super::{Answer, Context, SystemCall, user};
-use crate::descriptors::{Mode, OpenFile};
+use crate::descriptors::{Descriptor, Mode, OpenFile};
 use crate::errno::Errno;
 use crate::files::PATH_MAX;
 
@@ -106,11 +106,11 @@ pub(super) fn open(context: &mut Context<'_>, path: &[u8], flags: u64) -> Answer
         };
         return Err(error.into());
     }
-    let number = process.descriptors.open(OpenFile {
+    let number = process.descriptors.open(Descriptor::File(OpenFile {
         object: node.object,
         position: 0,
         mode: if has(PATH) { Mode::Path } else { Mode::Read },
         holds: false,
-    })?;
+    }))?;
     Ok(number)
 }

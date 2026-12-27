@@ -78,6 +78,8 @@ pub const LIMITS: Limits = Limits {
 
 /// @brief A program that has started.
 pub struct Linux {
+    /// @brief Its registers.
+    pub cpu: Cpu,
     /// @brief Its memory.
     pub space: AddressSpace,
     /// @brief The process.
@@ -166,6 +168,7 @@ impl Linux {
             .map(range, access, Backing::Anonymous, Overlap::Refuse)
             .expect("it is free");
         Ok(Self {
+            cpu: started.cpu,
             space,
             process: started.process,
             effects: Told::default(),
@@ -190,21 +193,23 @@ impl Linux {
     ///
     /// @retval `Err(End)` The program ends.
     pub fn try_call(&mut self, number: u64, arguments: &[u64]) -> Result<i64, End> {
-        let mut cpu = Cpu::new();
+        let Self { cpu, .. } = self;
         cpu.set_gpr(Gpr::Rax, number);
         let registers = [Gpr::Rdi, Gpr::Rsi, Gpr::Rdx, Gpr::R10, Gpr::R8, Gpr::R9];
+        let arguments = arguments.iter().chain(std::iter::repeat(&0));
         for (register, value) in registers.into_iter().zip(arguments) {
             cpu.set_gpr(register, *value);
         }
         cpu.set_rip(INSTRUCTION + 2);
         self.effects.0.clear();
         let Self {
+            cpu,
             space,
             process,
             effects,
             ..
         } = self;
-        match dispatch_with(&mut cpu, space, process, effects) {
+        match dispatch_with(cpu, space, process, effects) {
             ControlFlow::Continue(()) => Ok(cpu.gpr(Gpr::Rax).cast_signed()),
             ControlFlow::Break(end) => Err(end),
         }
@@ -254,6 +259,29 @@ impl Linux {
     /// @return The bytes.
     pub fn bytes(&self, address: u64, size: usize) -> Vec<u8> {
         bytes(&self.space, address, size)
+    }
+
+    /// @brief Reads numbers of 64 bits of the program.
+    ///
+    /// @param address Where.
+    ///
+    /// @return The numbers.
+    pub fn words<const N: usize>(&self, address: u64) -> [u64; N] {
+        let bytes = self.bytes(address, 8 * N);
+        std::array::from_fn(|index| {
+            let word = bytes[8 * index..].first_chunk().expect("eight bytes");
+            u64::from_le_bytes(*word)
+        })
+    }
+
+    /// @brief Puts numbers of 64 bits in the memory of the program.
+    ///
+    /// @param words The numbers.
+    ///
+    /// @return Their address.
+    pub fn put(&mut self, words: &[u64]) -> u64 {
+        let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+        self.text(&bytes)
     }
 
     /// @brief The permissions of an address, as in `/proc/PID/maps`.

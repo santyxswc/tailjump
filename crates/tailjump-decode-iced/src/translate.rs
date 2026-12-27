@@ -15,7 +15,7 @@
 
 use iced_x86::{Code, Instruction, MemorySize, Mnemonic as Iced, OpKind, Register};
 use tailjump_core::inst::{
-    Condition, Gpr, Inst, Mem, Mnemonic, Operand, Reg, Repeat, Scale, Segment, Width,
+    Condition, Gpr, Inst, Mem, Mnemonic, Operand, Reg, Repeat, Scale, Segment, Width, Xmm,
 };
 
 /// @brief Translates an instruction.
@@ -24,6 +24,9 @@ use tailjump_core::inst::{
 ///
 /// @return The instruction, or `None` if it is not supported.
 pub fn inst(instruction: &Instruction) -> Option<Inst> {
+    if let Some((mnemonic, width)) = vector(instruction.code()) {
+        return vector_inst(instruction, mnemonic, width);
+    }
     let mnemonic = mnemonic(instruction.mnemonic())?;
     if mnemonic == Mnemonic::Loop && instruction.code() != Code::Loop_rel8_64_RCX {
         // With the prefix 67 it counts in ECX, and no operand would say it.
@@ -47,6 +50,97 @@ pub fn inst(instruction: &Instruction) -> Option<Inst> {
     )
 }
 
+/// @brief Translates an instruction with vector registers.
+///
+/// @param instruction One of those of [`vector`].
+///
+/// @param mnemonic Its operation.
+///
+/// @param width Its operand size.
+///
+/// @return The instruction, or `None` if it is not supported.
+fn vector_inst(instruction: &Instruction, mnemonic: Mnemonic, width: Width) -> Option<Inst> {
+    let mut operands = [Operand::Imm(0); Inst::MAX_OPERANDS];
+    let count = instruction.op_count();
+    for (index, slot) in (0..count).zip(&mut operands) {
+        *slot = match instruction.op_kind(index) {
+            OpKind::Register => {
+                let register = instruction.op_register(index);
+                xmm(register)
+                    .map(Operand::Xmm)
+                    .or_else(|| general(register).map(Operand::Reg))?
+            }
+            _ => operand(instruction, index, mnemonic)?,
+        };
+    }
+    let operands = operands.get(..usize::try_from(count).ok()?)?;
+    Inst::new(mnemonic, width, length(instruction), operands)
+}
+
+/// @brief Translates an operation on vector registers.
+///
+/// It goes by the exact form and not by the name: most names are also MMX
+/// instructions, and `movsd` is a string instruction as well.
+///
+/// @param code The form.
+///
+/// @return The operation and its operand size, or `None` if it is something else
+/// or the engine does not have it.
+fn vector(code: Code) -> Option<(Mnemonic, Width)> {
+    let mnemonic = match code {
+        Code::Movd_xmm_rm32 | Code::Movd_rm32_xmm => return Some((Mnemonic::Movd, Width::W32)),
+        Code::Movq_xmm_rm64
+        | Code::Movq_rm64_xmm
+        | Code::Movq_xmm_xmmm64
+        | Code::Movq_xmmm64_xmm => return Some((Mnemonic::Movd, Width::W64)),
+        Code::Movhps_xmm_m64
+        | Code::Movhps_m64_xmm
+        | Code::Movhpd_xmm_m64
+        | Code::Movhpd_m64_xmm => return Some((Mnemonic::Movhps, Width::W64)),
+        Code::Movlps_xmm_m64
+        | Code::Movlps_m64_xmm
+        | Code::Movlpd_xmm_m64
+        | Code::Movlpd_m64_xmm => return Some((Mnemonic::Movlps, Width::W64)),
+        Code::Movaps_xmm_xmmm128
+        | Code::Movaps_xmmm128_xmm
+        | Code::Movapd_xmm_xmmm128
+        | Code::Movapd_xmmm128_xmm
+        | Code::Movdqa_xmm_xmmm128
+        | Code::Movdqa_xmmm128_xmm => Mnemonic::Movdqa,
+        Code::Movups_xmm_xmmm128
+        | Code::Movups_xmmm128_xmm
+        | Code::Movupd_xmm_xmmm128
+        | Code::Movupd_xmmm128_xmm
+        | Code::Movdqu_xmm_xmmm128
+        | Code::Movdqu_xmmm128_xmm => Mnemonic::Movdqu,
+        Code::Paddd_xmm_xmmm128 => Mnemonic::Paddd,
+        Code::Pand_xmm_xmmm128 | Code::Andps_xmm_xmmm128 | Code::Andpd_xmm_xmmm128 => {
+            Mnemonic::Pand
+        }
+        Code::Pcmpeqb_xmm_xmmm128 => Mnemonic::Pcmpeqb,
+        Code::Pcmpeqd_xmm_xmmm128 => Mnemonic::Pcmpeqd,
+        Code::Pmovmskb_r32_xmm | Code::Pmovmskb_r64_xmm => Mnemonic::Pmovmskb,
+        Code::Por_xmm_xmmm128 | Code::Orps_xmm_xmmm128 | Code::Orpd_xmm_xmmm128 => Mnemonic::Por,
+        Code::Pshufd_xmm_xmmm128_imm8 => Mnemonic::Pshufd,
+        Code::Pslldq_xmm_imm8 => Mnemonic::Pslldq,
+        Code::Psubb_xmm_xmmm128 => Mnemonic::Psubb,
+        Code::Psrldq_xmm_imm8 => Mnemonic::Psrldq,
+        Code::Punpckhbw_xmm_xmmm128 => Mnemonic::Punpckhbw,
+        Code::Punpckhdq_xmm_xmmm128 => Mnemonic::Punpckhdq,
+        Code::Punpckhwd_xmm_xmmm128 => Mnemonic::Punpckhwd,
+        Code::Punpcklbw_xmm_xmmm128 => Mnemonic::Punpcklbw,
+        Code::Punpckldq_xmm_xmmm128 => Mnemonic::Punpckldq,
+        Code::Punpcklqdq_xmm_xmmm128 => Mnemonic::Punpcklqdq,
+        Code::Punpcklwd_xmm_xmmm128 => Mnemonic::Punpcklwd,
+        Code::Pxor_xmm_xmmm128 | Code::Xorps_xmm_xmmm128 | Code::Xorpd_xmm_xmmm128 => {
+            Mnemonic::Pxor
+        }
+        Code::Shufps_xmm_xmmm128_imm8 => Mnemonic::Shufps,
+        _ => return None,
+    };
+    Some((mnemonic, Width::W128))
+}
+
 /// @brief Size of an instruction.
 ///
 /// @param instruction A valid instruction.
@@ -60,7 +154,11 @@ pub fn length(instruction: &Instruction) -> u8 {
 ///
 /// Three names of iced-x86 are not enough to tell the operation: `Movsd` and
 /// `Cmpsd` are also SSE2 instructions, and `Mov` also reaches segment, control and debug
-/// registers. Those forms have an operand that [`register`] refuses.
+/// registers. Those forms have an operand that [`general`] refuses.
+///
+/// The emulated processor has neither `tzcnt` nor `lzcnt`. It ignores the prefix
+/// that makes them different from `bsf` and `bsr`, and `rdsspd` and `rdsspq` are
+/// hints that do nothing.
 ///
 /// @param mnemonic The name that iced-x86 gives.
 ///
@@ -70,18 +168,25 @@ fn mnemonic(mnemonic: Iced) -> Option<Mnemonic> {
         Iced::Adc => Mnemonic::Adc,
         Iced::Add => Mnemonic::Add,
         Iced::And => Mnemonic::And,
-        Iced::Bsf => Mnemonic::Bsf,
+        Iced::Bsf | Iced::Tzcnt => Mnemonic::Bsf,
+        Iced::Bsr | Iced::Lzcnt => Mnemonic::Bsr,
         Iced::Bswap => Mnemonic::Bswap,
         Iced::Bt => Mnemonic::Bt,
+        Iced::Btr => Mnemonic::Btr,
+        Iced::Bts => Mnemonic::Bts,
         Iced::Call => Mnemonic::Call,
         Iced::Cbw | Iced::Cwde | Iced::Cdqe => Mnemonic::Cdqe,
         Iced::Cld => Mnemonic::Cld,
         Iced::Cmp => Mnemonic::Cmp,
         Iced::Cmpsb | Iced::Cmpsw | Iced::Cmpsd | Iced::Cmpsq => Mnemonic::Cmps,
+        Iced::Cmpxchg => Mnemonic::Cmpxchg,
+        Iced::Cpuid => Mnemonic::Cpuid,
+        Iced::Cwd | Iced::Cdq | Iced::Cqo => Mnemonic::Cqo,
         Iced::Dec => Mnemonic::Dec,
         Iced::Div => Mnemonic::Div,
         Iced::Endbr64 => Mnemonic::Endbr64,
         Iced::Hlt => Mnemonic::Hlt,
+        Iced::Idiv => Mnemonic::Idiv,
         Iced::Imul => Mnemonic::Imul,
         Iced::Inc => Mnemonic::Inc,
         Iced::Int3 => Mnemonic::Int3,
@@ -96,12 +201,15 @@ fn mnemonic(mnemonic: Iced) -> Option<Mnemonic> {
         Iced::Movzx => Mnemonic::Movzx,
         Iced::Mul => Mnemonic::Mul,
         Iced::Neg => Mnemonic::Neg,
-        Iced::Nop => Mnemonic::Nop,
+        Iced::Nop | Iced::Rdsspd | Iced::Rdsspq => Mnemonic::Nop,
         Iced::Not => Mnemonic::Not,
         Iced::Or => Mnemonic::Or,
         Iced::Pop => Mnemonic::Pop,
         Iced::Push => Mnemonic::Push,
+        Iced::Rdtsc => Mnemonic::Rdtsc,
         Iced::Ret => Mnemonic::Ret,
+        Iced::Rol => Mnemonic::Rol,
+        Iced::Ror => Mnemonic::Ror,
         Iced::Sar => Mnemonic::Sar,
         Iced::Sbb => Mnemonic::Sbb,
         Iced::Scasb | Iced::Scasw | Iced::Scasd | Iced::Scasq => Mnemonic::Scas,
@@ -115,6 +223,7 @@ fn mnemonic(mnemonic: Iced) -> Option<Mnemonic> {
         Iced::Syscall => Mnemonic::Syscall,
         Iced::Test => Mnemonic::Test,
         Iced::Ud2 => Mnemonic::Ud2,
+        Iced::Xadd => Mnemonic::Xadd,
         Iced::Xchg => Mnemonic::Xchg,
         Iced::Xor => Mnemonic::Xor,
         _ => return conditional(mnemonic),
@@ -209,8 +318,10 @@ fn conditional(mnemonic: Iced) -> Option<Mnemonic> {
 /// are 64 bits wide unless the form says something else.
 fn width(code: Code, first: Option<&Operand>) -> Width {
     match (code, first) {
-        (Code::Cbw | Code::Pushw_imm8 | Code::Push_imm16 | Code::Leavew, _) => Width::W16,
-        (Code::Cwde, _) => Width::W32,
+        (Code::Cbw | Code::Cwd | Code::Pushw_imm8 | Code::Push_imm16 | Code::Leavew, _) => {
+            Width::W16
+        }
+        (Code::Cwde | Code::Cdq, _) => Width::W32,
         (_, Some(Operand::Reg(reg))) => reg.width(),
         (_, Some(Operand::Mem(mem))) => mem.width,
         _ => Width::W64,
@@ -260,7 +371,7 @@ fn operand(instruction: &Instruction, index: u32, mnemonic: Mnemonic) -> Option<
     };
     let kind = instruction.op_kind(index);
     match kind {
-        OpKind::Register => register(instruction.op_register(index)).map(Operand::Reg),
+        OpKind::Register => general(instruction.op_register(index)).map(Operand::Reg),
         OpKind::Memory => memory(instruction).map(Operand::Mem),
         // The destination is always in ES, whatever the prefix says.
         OpKind::MemoryESRDI => string(Gpr::Rdi, Width::W64, None),
@@ -286,12 +397,20 @@ fn immediate(instruction: &Instruction, index: u32, mnemonic: Mnemonic) -> Optio
     let unsigned = matches!(
         mnemonic,
         Mnemonic::Bt
+            | Mnemonic::Btr
+            | Mnemonic::Bts
+            | Mnemonic::Pshufd
+            | Mnemonic::Pslldq
+            | Mnemonic::Psrldq
             | Mnemonic::Ret
+            | Mnemonic::Rol
+            | Mnemonic::Ror
             | Mnemonic::Sar
             | Mnemonic::Shl
             | Mnemonic::Shld
             | Mnemonic::Shr
             | Mnemonic::Shrd
+            | Mnemonic::Shufps
     );
     Some(match instruction.op_kind(index) {
         OpKind::Immediate8 if unsigned => i64::from(instruction.immediate8()),
@@ -319,12 +438,12 @@ fn memory(instruction: &Instruction) -> Option<Mem> {
     let index = instruction.memory_index();
     // iced-x86 already gives the address and not the distance for these two.
     let relative = matches!(base, Register::RIP | Register::EIP);
-    let general = |name| match name {
+    let optional = |name| match name {
         Register::None => Some(None),
-        name => register(name).map(Some),
+        name => general(name).map(Some),
     };
-    let base_register = if relative { None } else { general(base)? };
-    let index_register = general(index)?;
+    let base_register = if relative { None } else { optional(base)? };
+    let index_register = optional(index)?;
 
     let address_width = match (base_register.or(index_register), base) {
         (Some(reg), _) => reg.width(),
@@ -372,8 +491,8 @@ fn segment(instruction: &Instruction) -> Option<Segment> {
 ///
 /// @param instruction An instruction with a memory operand.
 ///
-/// @return The size, or `None` if no general-purpose register is that wide or
-/// the bytes are not a plain integer, such as a far pointer.
+/// @return The size, or `None` if no register is that wide or the bytes are not
+/// something that a register holds, such as a far pointer.
 fn access_width(instruction: &Instruction) -> Option<Width> {
     Some(match instruction.memory_size() {
         MemorySize::UInt8 | MemorySize::Int8 => Width::W8,
@@ -382,19 +501,38 @@ fn access_width(instruction: &Instruction) -> Option<Width> {
         MemorySize::UInt64 | MemorySize::Int64 | MemorySize::QwordOffset => Width::W64,
         // `lea` accesses nothing, and its operand takes the size of the result.
         MemorySize::Unknown if instruction.mnemonic() == Iced::Lea => {
-            register(instruction.op0_register())?.width()
+            general(instruction.op0_register())?.width()
         }
+        // The elements of a vector are up to the operation.
+        size if vector(instruction.code()).is_some() => match size.size() {
+            4 => Width::W32,
+            8 => Width::W64,
+            16 => Width::W128,
+            _ => return None,
+        },
         _ => return None,
     })
 }
 
-/// @brief Translates a register.
+/// @brief Translates a vector register.
+///
+/// @param register The register.
+///
+/// @return The register, or `None` if it is not one of the 16 of SSE.
+fn xmm(register: Register) -> Option<Xmm> {
+    if !register.is_xmm() {
+        return None;
+    }
+    Xmm::new(u8::try_from(register.number()).ok()?)
+}
+
+/// @brief Translates a general-purpose register.
 ///
 /// @param register The register.
 ///
 /// @return The register and the part of it, or `None` if it is not a
 /// general-purpose one.
-fn register(register: Register) -> Option<Reg> {
+fn general(register: Register) -> Option<Reg> {
     use Register as R;
     let gpr = match register {
         R::AH => return Reg::high_byte(Gpr::Rax),
