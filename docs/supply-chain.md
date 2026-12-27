@@ -78,7 +78,7 @@ The binary carries the list of the crates it was compiled from, so tools such as
 | Pinned actions | Every third-party action is named by its full commit SHA. The repository refuses to run one that is not | `.github/workflows/` |
 | Pinned tools and images | The compiler has a fixed version, base images a digest, and each downloaded tool a SHA-256 that is checked before it is installed | `rust-toolchain.toml`, `builder/` |
 | Waiting period | A new version of a dependency or an action is not proposed or resolved until a week after it was published | `.cargo/config.toml`, `.github/dependabot.yml` |
-| Admission of dependencies | Allowed licenses, one registry, no C code, no open advisories, and an audit or a recorded exemption for each crate | `deny.toml`, `supply-chain/` |
+| Admission of dependencies | Allowed licenses, one registry, no C code in what ships, no open advisories, and an audit or a recorded exemption for each crate | `deny.toml`, `supply-chain/` |
 | Builds without network | On a developer's machine, build scripts and macros of dependencies run in a container with no network and no access to the user's files | `dev.sh`, [ADR 0009](adr/0009-development-tools-in-containers-without-network.md) |
 | Signed commits | `main` only accepts signed commits, through a pull request with its checks green | Branch protection |
 | Workflow permissions | Tokens start with read access or none. Only the job that publishes can write to the repository, and it runs no code from it. Workflows are linted by actionlint and zizmor | `.github/workflows/` |
@@ -91,15 +91,15 @@ The binary carries the list of the crates it was compiled from, so tools such as
 
 ### The dependencies in numbers
 
-`Cargo.lock` names 20 third-party crates. `cargo vet` compares them with the audits published by six organizations: Bytecode Alliance, Embark Studios, Google, ISRG, Mozilla and Zcash.
+`Cargo.lock` names 49 third-party crates. Of them, 20 take part in building what ships or in the project's own tasks, and 29 are there only for the differential tests: Unicorn, what compiles it and binds it, and `libc`. `cargo vet` compares them with the audits published by six organizations: Bytecode Alliance, Embark Studios, Google, ISRG, Mozilla and Zcash.
 
-| State | Crates |
-| --- | --- |
-| Fully audited | 2 (`heck` and `quote`) |
-| Audited from an exempted version onward | 2 (`serde_json` and `spin`) |
-| Exempted | 16 |
+| State | The 20 | Only for the differential tests |
+| --- | --- | --- |
+| Fully audited | 2 (`heck` and `quote`) | 8 |
+| Audited from an exempted version onward | 2 (`serde_json` and `spin`) | 0 |
+| Exempted | 16 | 21 |
 
-That makes 18 exemptions in `supply-chain/config.toml`. **An exemption is not an audit:** it records that the crate was accepted without one. The two audited crates only run during the build. In version 0.1, ten of the 20 end up in the binary. From the next one there are 13, because `tailjump disasm` brings the instruction decoder, `iced-x86`, and the two crates it needs, `lazy_static` and `spin`. None of the 13 is fully audited.
+That makes 39 exemptions in `supply-chain/config.toml`. What is only for the differential tests has to meet a lower bar, `safe-to-run` and not `safe-to-deploy`, because it runs in a container without network and never on the machine of a user. **An exemption is not an audit:** it records that the crate was accepted without one. The two audited crates only run during the build. In version 0.1, ten of the 20 end up in the binary. From the next one there are 13, because `tailjump disasm` brings the instruction decoder, `iced-x86`, and the two crates it needs, `lazy_static` and `spin`. None of the 13 is fully audited.
 
 ## Against known frameworks
 
@@ -142,6 +142,14 @@ The [published result](https://scorecard.dev/viewer/?uri=github.com/santyxswc/ta
 | Code-Review, Contributors | Low, and accurate: one person maintains the project, and nobody else approves the changes |
 | Maintained | Low until the repository is 90 days old |
 | CII-Best-Practices, Packaging | Not addressed: there is no badge and no package in a registry |
+
+### Unicorn
+
+One of the two references of the [differential tests](fidelity.md) is C code under GPL-2.0, and both things are refused everywhere else. It is kept apart by checks and not by care:
+
+- `deny.toml` admits its license for its two crates by name, admits a C compiler only as a dependency of them, and admits them only as a dependency of `oracle-unicorn`.
+- `cargo xtask layers` fails if a crate that ships depends on a test crate, also if it is only for its own tests.
+- It is behind a feature that is off by default.
 
 ## What is not covered
 

@@ -1,0 +1,8 @@
+# and ebp, fs:[rcx] with the prefix 2E after 64.
+code 26 64 2e 23 69 00
+rip 0x1000064c
+rflags 0x202
+rcx 0x20000100
+rbp 0x47
+fs_base 0x40
+memory 0x20000140 01 00 00 00

@@ -92,13 +92,9 @@ fn a_workspace_that_follows_the_rule_has_no_violations() {
         ),
         package(
             "cli",
-            &[
-                member("elf", &Value::Null),
-                member("task", &json!("dev")),
-                registry("cc", &json!("build")),
-            ],
+            &[member("elf", &Value::Null), registry("cc", &json!("build"))],
         ),
-        package("task", &[]),
+        package("task", &[member("cli", &json!("dev"))]),
     ];
     let layers = json!({
         "core": entry("guest", &[], &["bits"]),
@@ -216,6 +212,31 @@ fn a_guest_crate_only_depends_on_guest_crates() {
             "elf: is a guest crate and has a dev-dependency on task, which is not",
         ]
     );
+}
+
+#[test]
+fn what_is_shipped_does_not_depend_on_tools() {
+    for (kind, name) in [
+        (Value::Null, "dependency"),
+        (json!("build"), "dependency"),
+        (json!("dev"), "dev-dependency"),
+    ] {
+        let packages = [
+            package("cli", &[member("task", &kind)]),
+            package("task", &[]),
+        ];
+        let layers = json!({
+            // That it is listed does not allow it.
+            "cli": entry("host", &["task"], &[]),
+            "task": entry("tool", &[], &[]),
+        });
+        assert_eq!(
+            check(&packages, &layers),
+            [format!(
+                "cli: is shipped and has a {name} on task, which is a tool"
+            )]
+        );
+    }
 }
 
 #[test]

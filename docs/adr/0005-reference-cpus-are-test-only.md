@@ -45,7 +45,7 @@ The project is licensed under Apache-2.0. The licenses of its dependencies are r
 * Good, because an error has to be present in the emulator and in two unrelated implementations to pass unnoticed.
 * Good, because the published artifacts contain no code from Unicorn, so its license does not extend to them.
 * Good, because either reference can be missing: on an arm64 machine Unicorn still works, and if Unicorn does not build the real CPU still works.
-* Bad, because building the full test suite needs a C toolchain and takes longer.
+* Bad, because building the full test suite needs a C toolchain and takes longer. Unicorn is behind a feature that is off by default, so everything else still builds without one.
 * Bad, because the native reference needs `unsafe` code. It is confined to its test crate, with the reason written next to each use.
 * Bad, because the native reference only knows the instructions of the machine it runs on, and Unicorn has errors of its own. Each difference has to be investigated before it can be explained.
 

@@ -250,7 +250,7 @@ build() {
     copy=$work/a-copy-in-another-directory
     mkdir "$copy" "$work/first" "$work/second" "$work/cargo"
     # LICENSE is what the links named LICENSE in the crates point to.
-    cp -R .cargo Cargo.toml Cargo.lock LICENSE rust-toolchain.toml crates xtask "$copy/"
+    cp -R .cargo Cargo.toml Cargo.lock LICENSE rust-toolchain.toml crates testing xtask "$copy/"
 
     echo "release: building $target, SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH"
     cargo_home=${CARGO_HOME:-$HOME/.cargo}

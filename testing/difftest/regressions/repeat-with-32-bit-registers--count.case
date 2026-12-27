@@ -1,0 +1,5 @@
+# repne scasd with ECX = 0. Only the counter changes.
+code 67 f2 af
+rip 0x10000dbb
+rflags 0x202
+rcx 0x100000000

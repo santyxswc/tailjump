@@ -9,6 +9,7 @@
 
 //! @brief Development tasks of the workspace, run as `cargo xtask <subcommand>`.
 
+mod difftest;
 mod doc_style;
 mod kernel_diff;
 mod layers;
@@ -31,7 +32,11 @@ const USAGE: &str = "usage: cargo xtask <subcommand> [arguments]
       compare the memory that tailjump-linux makes with that of the running
       kernel; --exact fails if address randomization could not be disabled
   support [--check]
-      write docs/support from the code; --check only compares";
+      write docs/support from the code; --check only compares
+  difftest [--cases N] [--sequences N] [--seed S] [--only NAME] [--index I] [--jobs N]
+           [--reference native|unicorn|both] [--save DIR] [--write-doc]
+      compare the processor of this machine with Unicorn, one instruction at a
+      time";
 
 /// @brief A subcommand: takes the arguments after its name.
 type Subcommand = fn(&[String]) -> Result<(), String>;
@@ -48,6 +53,7 @@ fn subcommand(name: &str) -> Option<Subcommand> {
         "kernel-diff" => Some(kernel_diff::run),
         "load-diff" => Some(load_diff::run),
         "support" => Some(support::run),
+        "difftest" => Some(difftest::run),
         _ => None,
     }
 }

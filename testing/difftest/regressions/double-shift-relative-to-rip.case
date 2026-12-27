@@ -1,0 +1,5 @@
+# shrd [rip+0x80ffff8], edx, 0.
+code 0f ac 15 f8 ff ff 0f 08
+rip 0x10000c5f
+rflags 0x202
+rdx 0x1

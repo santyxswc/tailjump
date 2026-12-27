@@ -1,0 +1,4 @@
+# test dword [0x20002ffc], 1 as F7 /1.
+code 67 f7 0c 25 fc 2f 00 20 01 00 00 00
+rip 0x10000302
+rflags 0x202

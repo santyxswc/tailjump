@@ -1,0 +1,7 @@
+# repe scasd with F2 before F3, equal: repe continues and repne ends.
+code f2 f3 af
+rip 0x10000000
+rflags 0x202
+rcx 0x2
+rdi 0x20000100
+rax 0x0

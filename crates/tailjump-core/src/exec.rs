@@ -921,7 +921,8 @@ impl Executor<'_> {
         self.check_target(self.read(to)?)
     }
 
-    /// @brief `call`.
+    /// @brief `call`. An exception of the stack comes before one of the
+    /// destination.
     ///
     /// @return Where execution goes.
     ///
@@ -930,7 +931,15 @@ impl Executor<'_> {
         let [to] = self.inst.operands() else {
             return Err(self.unsupported());
         };
-        let target = self.target(to)?;
+        if self.inst.width() != Width::W64 {
+            return Err(self.unsupported());
+        }
+        let target = self.read(to)?;
+        let top = self.cpu.gpr(Gpr::Rsp).wrapping_sub(8);
+        self.space
+            .check(top, 8, Access::Write)
+            .map_err(|fault| Exception::access(fault, true))?;
+        let target = self.check_target(target)?;
         self.push_value(self.next)?;
         Ok(Flow::Jump(target))
     }

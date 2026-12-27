@@ -33,6 +33,11 @@ exceptions = [
     # libFuzzer, a part of LLVM, is under the NCSA license. It is linked into
     # the fuzz targets of fuzz/ and into nothing that is shipped.
     { crate = "libfuzzer-sys", allow = ["NCSA"] },
+    # Unicorn is one of the two reference processors of the differential tests
+    # (docs/adr/0005). Only oracle-unicorn may depend on it, see `bans` below,
+    # and `cargo xtask layers` fails if something that ships depends on that.
+    { crate = "unicorn-engine", allow = ["GPL-2.0"] },
+    { crate = "unicorn-engine-sys", allow = ["GPL-2.0"] },
 ]
 
 [bans]
@@ -40,12 +45,22 @@ multiple-versions = "deny"
 wildcards = "deny"
 allow-wildcard-paths = true
 # Two versions of one crate are allowed only when listed here with the reason.
-skip = []
+skip = [
+    # Unicorn generates its bindings with bindgen, which is behind the versions
+    # that the rest of the build uses. None of these ends up in a binary.
+    { crate = "syn@2", reason = "bindgen, for oracle-unicorn, has not moved to 3" },
+    { crate = "shlex@1", reason = "bindgen, for oracle-unicorn, has not moved to 2" },
+]
 deny = [
     # Published binaries are static and contain no C code.
     { crate = "openssl-sys", reason = "no C libraries in the dependency tree" },
     { crate = "libz-sys", reason = "no C libraries in the dependency tree" },
-    { crate = "cc", reason = "nothing in the workspace compiles C" },
+    # The exception is Unicorn, which only the differential tests use. The three
+    # entries together leave one way to a C compiler: through oracle-unicorn.
+    { crate = "cc", wrappers = ["cmake", "unicorn-engine", "unicorn-engine-sys"], reason = "nothing that ships compiles C" },
+    { crate = "cmake", wrappers = ["unicorn-engine", "unicorn-engine-sys"], reason = "nothing that ships compiles C" },
+    { crate = "unicorn-engine-sys", wrappers = ["unicorn-engine"], reason = "GPL-2.0, for the tests only" },
+    { crate = "unicorn-engine", wrappers = ["oracle-unicorn"], reason = "GPL-2.0, for the tests only" },
 ]
 
 [sources]

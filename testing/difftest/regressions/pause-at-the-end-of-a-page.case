@@ -1,0 +1,4 @@
+# nop with F3 before F2, which Unicorn executes as pause, and nothing after it.
+code f3 f2 90
+rip 0x10000ffd
+rflags 0x202

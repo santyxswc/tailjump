@@ -1,0 +1,5 @@
+# bsf r11, [rdi] with F3 before F2, and a source that is 0.
+code f3 f2 4c 0f bc 1f
+rip 0x10000000
+rflags 0x202
+rdi 0x20000100
