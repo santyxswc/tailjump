@@ -8,7 +8,7 @@ An x86-64 user-mode emulator and a generic ELF unpacker, written in Rust. A pack
 
 The name is the reverse-engineering term for the last jump of a packer's stub: the one that hands control to the program it was hiding.
 
-> **Status: early.** Version 0.3 inspects ELF files, says whether they look packed, disassembles them and runs small static programs in the emulator. The code here, which will be 0.4, also unpacks static programs packed with UPX. What exists is [`tailjump-elf`](crates/tailjump-elf), a parser that accepts what the Linux kernel loads ([how it follows the loader](docs/elf-loading.md)), and the [`tailjump`](crates/tailjump-cli) command: `info` describes an ELF file and `disasm` lists its instructions, without executing it, `run` executes it inside the emulator, and `unpack` rebuilds the program that it hides. The decisions the project starts from are recorded in [`docs/adr`](docs/adr/README.md) and the threats it has to withstand in [`docs/threat-model.md`](docs/threat-model.md).
+> **Status: early.** Version 0.4 inspects ELF files, says whether they look packed, disassembles them, runs small static programs in the emulator and unpacks static programs packed with UPX. What exists is [`tailjump-elf`](crates/tailjump-elf), a parser that accepts what the Linux kernel loads ([how it follows the loader](docs/elf-loading.md)), and the [`tailjump`](crates/tailjump-cli) command: `info` describes an ELF file and `disasm` lists its instructions, without executing it, `run` executes it inside the emulator, and `unpack` rebuilds the program that it hides. The decisions the project starts from are recorded in [`docs/adr`](docs/adr/README.md) and the threats it has to withstand in [`docs/threat-model.md`](docs/threat-model.md).
 
 ## Try it
 
@@ -96,8 +96,8 @@ That is part of the output. The sample was edited so that `upx -d` refuses it. T
 Each [release](https://github.com/santyxswc/tailjump/releases) has a static binary for Linux on x86-64 and on arm64. It needs no installation and no libraries. With the [GitHub CLI](https://cli.github.com), logged in:
 
 ```sh
-archive=tailjump-0.3.0-x86_64-unknown-linux-musl.tar.gz   # or aarch64
-gh release download v0.3.0 --repo santyxswc/tailjump --pattern "$archive" --pattern SHA256SUMS
+archive=tailjump-0.4.0-x86_64-unknown-linux-musl.tar.gz   # or aarch64
+gh release download v0.4.0 --repo santyxswc/tailjump --pattern "$archive" --pattern SHA256SUMS
 sha256sum --check --ignore-missing SHA256SUMS
 gh attestation verify "$archive" --repo santyxswc/tailjump \
   --signer-workflow santyxswc/tailjump/.github/workflows/build-release.yml
