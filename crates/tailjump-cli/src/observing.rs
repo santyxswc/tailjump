@@ -20,10 +20,12 @@ use clap::{Args, ValueEnum};
 use tailjump::{
     CoverageSummary, Detail, Observation, RawCode, TraceOptions, TraceSummary, escape_data,
 };
+use tailjump_sandbox::UnnamedFile;
 
 use crate::args::address;
 use crate::exit::Exit;
 use crate::output;
+use crate::sandbox::Sandbox;
 
 /// @brief Default of `--max-trace`: 64 MiB.
 const DEFAULT_MAX_TRACE: u64 = 64 << 20;
@@ -145,27 +147,47 @@ impl From<TraceDetail> for Detail {
 pub struct Files<'a> {
     /// @brief The options.
     options: &'a ObservationOptions,
-    /// @brief The trace and its path.
-    trace: Option<(&'a Path, BufWriter<File>)>,
+    /// @brief The trace.
+    trace: Option<(&'a Path, BufWriter<NewFile>)>,
+    /// @brief The coverage.
+    coverage: Option<Reserved<'a>>,
 }
 
 impl<'a> Files<'a> {
-    /// @brief Creates the file of the trace, if there is one.
+    /// @brief Makes the file of the trace and reserves that of the coverage, if
+    /// they were asked for.
     ///
     /// @param options The options.
     ///
+    /// @param sandbox Whether the process will be confined.
+    ///
     /// @return The files.
     ///
-    /// @retval `Err(Exit)` It was not created. The reason is already written.
-    pub fn open(options: &'a ObservationOptions) -> Result<Self, Exit> {
+    /// @retval `Err(Exit)` One was not made. The reason is already written.
+    pub fn open(options: &'a ObservationOptions, sandbox: Sandbox) -> Result<Self, Exit> {
         let trace = options.trace.as_deref().map(|path| {
-            let file = create_new(path).map_err(|error| refuse(path, &error))?;
+            let file = Reserved::new(path, sandbox)?.create();
+            let file = file.map_err(|error| refuse(path, &error))?;
             Ok((path, BufWriter::new(file)))
         });
+        let trace = trace.transpose()?;
+        let coverage = options.coverage.as_deref();
+        let coverage = coverage.map(|path| Reserved::new(path, sandbox));
         Ok(Self {
             options,
-            trace: trace.transpose()?,
+            trace,
+            coverage: coverage.transpose()?,
         })
+    }
+
+    /// @brief Gives the files that a confined process can still write.
+    ///
+    /// @return The files.
+    pub fn unnamed(&self) -> impl Iterator<Item = &UnnamedFile> {
+        let trace = self.trace.as_ref();
+        let trace = trace.and_then(|(_, file)| file.get_ref().unnamed());
+        let coverage = self.coverage.as_ref().and_then(Reserved::unnamed);
+        trace.into_iter().chain(coverage)
     }
 
     /// @brief Says what the library has to write down.
@@ -191,10 +213,10 @@ impl<'a> Files<'a> {
 
     /// @brief Removes the trace of a program that did not start.
     pub fn discard(self) {
-        if let Some((path, file)) = self.trace {
-            drop(file);
+        if let Some((_, file)) = self.trace {
             // It is empty, and there is a more important error to report.
-            let _ = fs::remove_file(path);
+            let (file, _) = file.into_parts();
+            file.discard();
         }
     }
 
@@ -213,23 +235,188 @@ impl<'a> Files<'a> {
         trace_error: Option<&str>,
         coverage: Option<&CoverageSummary>,
     ) -> Result<(), Exit> {
-        if let Some((path, file)) = self.trace {
+        if let Some((path, mut file)) = self.trace {
             let written = match trace_error {
                 Some(error) => Err(io::Error::other(error.to_owned())),
-                None => file
-                    .into_inner()
-                    .map_err(io::IntoInnerError::into_error)
-                    .and_then(|file| file.sync_all()),
+                None => file.flush(),
             };
-            if let Err(error) = written {
-                let _ = fs::remove_file(path);
-                return Err(refuse(path, &error));
-            }
+            let (file, _) = file.into_parts();
+            file.keep(written).map_err(|error| refuse(path, &error))?;
         }
-        if let (Some(path), Some(coverage)) = (&self.options.coverage, coverage) {
-            create(path, &coverage.contents).map_err(|error| refuse(path, &error))?;
+        if let (Some(file), Some(coverage)) = (self.coverage, coverage) {
+            file.write(&coverage.contents)?;
         }
         Ok(())
+    }
+}
+
+/// @brief A new file that only its owner can read and that nobody can execute.
+#[derive(Debug)]
+enum NewFile {
+    /// @brief One that gets its name when it is complete.
+    Unnamed(UnnamedFile),
+    /// @brief One that has it from the start, for a process that is not
+    /// confined.
+    Named(File, PathBuf),
+}
+
+impl NewFile {
+    /// @brief Gives the file if it has no name.
+    ///
+    /// @return The file.
+    const fn unnamed(&self) -> Option<&UnnamedFile> {
+        match self {
+            Self::Unnamed(file) => Some(file),
+            Self::Named(..) => None,
+        }
+    }
+
+    /// @brief Finishes the file.
+    ///
+    /// @param written Whether everything was written.
+    ///
+    /// @return Nothing.
+    ///
+    /// @retval `Err(io::Error)` It was not, or there is something in its place.
+    /// Nothing is left of the file.
+    fn keep(self, written: io::Result<()>) -> io::Result<()> {
+        match self {
+            Self::Unnamed(file) => written.and_then(|()| file.publish()),
+            Self::Named(file, path) => {
+                let written = written.and_then(|()| file.sync_all());
+                if written.is_err() {
+                    // The first error is the one that matters.
+                    let _ = fs::remove_file(path);
+                }
+                written
+            }
+        }
+    }
+
+    /// @brief Leaves nothing of the file.
+    fn discard(self) {
+        if let Self::Named(file, path) = self {
+            drop(file);
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+impl Write for NewFile {
+    /// @brief Writes some bytes.
+    ///
+    /// @param buf The bytes.
+    ///
+    /// @return How many were written.
+    ///
+    /// @retval `Err(io::Error)` The disk failed or is full.
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self {
+            Self::Unnamed(file) => file.write(buf),
+            Self::Named(file, _) => file.write(buf),
+        }
+    }
+
+    /// @brief Does nothing, because there is no buffer.
+    ///
+    /// @return Nothing.
+    ///
+    /// @retval `Err(io::Error)` Never.
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Self::Unnamed(file) => file.flush(),
+            Self::Named(file, _) => file.flush(),
+        }
+    }
+}
+
+/// @brief The place of a file that is written only if there is a result.
+///
+/// A confined process cannot open anything, so its files are made before, and
+/// without a name: nobody sees one until it is complete. The others are created
+/// when they are written.
+#[derive(Debug)]
+pub struct Reserved<'a> {
+    /// @brief Where the file goes.
+    path: &'a Path,
+    /// @brief The file, if it was made already.
+    file: Option<UnnamedFile>,
+}
+
+impl<'a> Reserved<'a> {
+    /// @brief Reserves the place.
+    ///
+    /// @param path Where the file goes.
+    ///
+    /// @param sandbox Whether the process will be confined.
+    ///
+    /// @return The place.
+    ///
+    /// @retval `Err(Exit)` The file cannot be made there. The reason is already
+    /// written.
+    pub fn new(path: &'a Path, sandbox: Sandbox) -> Result<Self, Exit> {
+        let make = || match UnnamedFile::create(path) {
+            // This system has no confinement, and saying that comes next.
+            Err(error)
+                if error.kind() == io::ErrorKind::Unsupported && !cfg!(target_os = "linux") =>
+            {
+                Ok(None)
+            }
+            file => file.map(Some),
+        };
+        let file = if sandbox.is_wanted() {
+            make()
+        } else {
+            Ok(None)
+        };
+        let file = file.map_err(|error| {
+            if error.kind() == io::ErrorKind::Unsupported {
+                let name = escape_data(path.as_os_str().as_encoded_bytes());
+                output::complain(&format!(
+                    "cannot write {name} from a confined process, because its file system has no \
+                     files without a name. Write to another one, such as /tmp, or see --no-sandbox"
+                ));
+                return Exit::Failure;
+            }
+            refuse(path, &error)
+        })?;
+        Ok(Self { path, file })
+    }
+
+    /// @brief Gives the file, if a confined process can still write it.
+    ///
+    /// @return The file.
+    pub const fn unnamed(&self) -> Option<&UnnamedFile> {
+        self.file.as_ref()
+    }
+
+    /// @brief Gives the file to write to it.
+    ///
+    /// @return The file, empty.
+    ///
+    /// @retval `Err(io::Error)` It exists or cannot be created.
+    fn create(self) -> io::Result<NewFile> {
+        match self.file {
+            Some(file) => Ok(NewFile::Unnamed(file)),
+            None => Ok(NewFile::Named(create_new(self.path)?, self.path.to_owned())),
+        }
+    }
+
+    /// @brief Writes the whole file.
+    ///
+    /// @param contents Its contents.
+    ///
+    /// @return Nothing.
+    ///
+    /// @retval `Err(Exit)` It exists or cannot be written, and nothing is left
+    /// of it. The reason is already written.
+    pub fn write(self, contents: &[u8]) -> Result<(), Exit> {
+        let path = self.path;
+        let written = self.create().and_then(|mut file| {
+            let written = file.write_all(contents);
+            file.keep(written)
+        });
+        written.map_err(|error| refuse(path, &error))
     }
 }
 
@@ -259,7 +446,7 @@ pub fn check_free<'a>(paths: impl IntoIterator<Item = &'a PathBuf>) -> Result<()
 /// @param error Why.
 ///
 /// @return The exit code.
-pub fn refuse(path: &Path, error: &io::Error) -> Exit {
+fn refuse(path: &Path, error: &io::Error) -> Exit {
     let name = escape_data(path.as_os_str().as_encoded_bytes());
     if error.kind() == io::ErrorKind::AlreadyExists {
         output::complain(&format!("{name} exists already, and it is not overwritten"));
@@ -287,26 +474,6 @@ fn create_new(path: &Path) -> io::Result<File> {
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     options.open(path)
-}
-
-/// @brief Creates a file as `create_new` does, with its contents.
-///
-/// @param path Where.
-///
-/// @param contents Its contents.
-///
-/// @return Nothing.
-///
-/// @retval `Err(io::Error)` It exists or cannot be written. Nothing is left of
-/// a file that was not written to the end.
-pub fn create(path: &Path, contents: &[u8]) -> io::Result<()> {
-    let mut file = create_new(path)?;
-    let written = file.write_all(contents).and_then(|()| file.sync_all());
-    if written.is_err() {
-        // The first error is the one that matters.
-        let _ = fs::remove_file(path);
-    }
-    written
 }
 
 /// @brief Writes what the files have.

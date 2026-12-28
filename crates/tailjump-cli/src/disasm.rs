@@ -34,6 +34,9 @@ pub fn run(options: &DisasmOptions) -> Exit {
         Ok(input) => input,
         Err(exit) => return exit,
     };
+    if let Err(exit) = options.sandbox.enter([]) {
+        return exit;
+    }
     let base = options.base.unwrap_or(RawCode::default().base);
     let loaded = if options.raw {
         Program::load_raw(&file, base)

@@ -8,6 +8,7 @@
 
 ```text
 file         samples/out/hello-asm
+confinement  Landlock and seccomp
 outcome      exited with code 0
 instructions 8
 
@@ -55,6 +56,7 @@ The report has the system calls with what their arguments mean, also those that 
 
 ```text
 file         samples/out/raw/connect.bin
+confinement  Landlock and seccomp
 outcome      asked to run another program, /bin/sh, which the emulator does not run
 instructions 42
 output       none
@@ -89,6 +91,7 @@ Shellcode that decrypts itself is a packed program, and `unpack --raw` finds wha
 
 ```text
 file         samples/out/raw/encoded.bin
+confinement  Landlock and seccomp
 verdict      confirmed, the program starts at 0x40001f
 packer type  I
 outcome      exited with code 0
@@ -176,6 +179,7 @@ What was collected until a limit is in the report. Memory that is reserved and n
 | 5 | A limit was reached: instructions, time, output, memory or mappings |
 | 6 | The program needs something that the emulator does not have: an instruction, a system call with `--strict-syscalls`, or an interpreter |
 | 7 | Linux would have killed the program with a signal |
+| 9 | This machine cannot confine tailjump, so it did not look at the file ([ADR 0033](adr/0033-confine-the-process-before-the-analysis.md)) |
 
 8 is only for `unpack`, which uses the others in a slightly different way ([ADR 0020](adr/0020-only-an-accepted-entry-point-gives-a-file.md)). The reasons are in [ADR 0015](adr/0015-exit-codes-and-escaped-output.md).
 
@@ -194,6 +198,7 @@ What was collected until a limit is in the report. Memory that is reserved and n
 | `missing_files` | `total`, and `first`: a list of the paths that the program asked for and do not exist for it, with the escapes of `data` |
 | `system_calls` | `total`, and `calls`: a list of objects with `index`, the place among all of them, `address`, `number`, `name`, `arguments`, `result` and `error`. An argument has `name`, `value` and `text`, which is `null` if the value says it all, `truncated` if the text has only the start, and `socket` with `family`, `address`, `port` and `path` |
 | `trace`, `coverage` | What was written with `--trace` and `--cov`, or `null` |
+| `confinement` | Which confinement the process of tailjump had: `landlock`, `seccomp` and `no_new_privs`. All of them are `true`, or `false` with `--no-sandbox` |
 
 | `kind` | Fields |
 | --- | --- |

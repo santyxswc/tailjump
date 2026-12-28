@@ -23,6 +23,7 @@ use crate::exit::Exit;
 use crate::input;
 use crate::observing::{Files, ObservationOptions, check_free, write_text as write_files};
 use crate::output;
+use crate::sandbox::{Confined, Confinement};
 
 /// @brief The most system calls that the text shows. The JSON has more.
 const SHOWN: usize = 50;
@@ -49,9 +50,16 @@ pub fn run(options: &EmulationOptions) -> Exit {
         Ok(run_options) => run_options,
         Err(exit) => return exit,
     };
-    let mut files = match Files::open(observation) {
+    let mut files = match Files::open(observation, options.sandbox) {
         Ok(files) => files,
         Err(exit) => return exit,
+    };
+    let confinement = match options.sandbox.enter(files.unnamed()) {
+        Ok(confinement) => confinement,
+        Err(exit) => {
+            files.discard();
+            return exit;
+        }
     };
     let result = match run_with(&file, &run_options, files.observation(None)) {
         Ok(result) => result,
@@ -64,8 +72,13 @@ pub fn run(options: &EmulationOptions) -> Exit {
         return exit;
     }
     let written = match options.format {
-        Format::Text => output::stream(|out| write_text(out, &name, &result, observation)),
-        Format::Json => output::print_json(&result),
+        Format::Text => {
+            output::stream(|out| write_text(out, &name, &result, confinement, observation))
+        }
+        Format::Json => output::print_json(&Confined {
+            report: &result,
+            confinement,
+        }),
     };
     let exit = exit_of(&result.outcome);
     if written.is_ok() && exit != Exit::Described {
@@ -237,6 +250,8 @@ fn called(call: &SystemCallRecord) -> String {
 ///
 /// @param result The result.
 ///
+/// @param confinement The confinement of this process.
+///
 /// @param observation The options for the other files.
 ///
 /// @return Nothing.
@@ -246,9 +261,11 @@ fn write_text(
     out: &mut dyn Write,
     name: &str,
     result: &Run,
+    confinement: Confinement,
     observation: &ObservationOptions,
 ) -> io::Result<()> {
     writeln!(out, "file         {name}")?;
+    writeln!(out, "confinement  {}", confinement.describe())?;
     writeln!(out, "outcome      {}", describe(&result.outcome))?;
     if let Some(instructions) = result.instructions {
         writeln!(out, "instructions {instructions}")?;

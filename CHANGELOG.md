@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- The command confines its own process before it looks at a file, with Landlock and seccomp. From there it cannot open a file, use the network or start a program, and a system call that it does not need ends it. `info`, `disasm`, `run` and `unpack` do it, on x86-64 and arm64. `docs/adr/0033-confine-the-process-before-the-analysis.md` has the reasons and the measurements.
+- `tailjump doctor` says whether this machine can confine the command, and what is missing. `--json` writes it with the schema `tailjump.doctor/1`, which is in `docs/schema/`.
+- `--no-sandbox`, in the same four commands, looks at the file without any confinement.
+- `confinement` in the reports of `run` and `unpack`, in JSON and in the text, says which one there was.
+- `tailjump-sandbox`, a crate with the confinement and with files that have no name until they are complete.
+- `testing/confined`, a program that confines itself and then tries what is forbidden. The tests see the kernel refuse it, with each of the two layers alone.
+
+### Changed
+
+- **Without Landlock or seccomp there is no analysis.** The exit code is 9, which is new. That includes every system that is not Linux, and Linux before 5.13. `--no-sandbox` is the way to go on.
+- The files of `-o`, `--report`, `--trace` and `--cov` get their name when they are complete. A trace cannot be read while the program runs, and nothing is left if tailjump is killed. They need a file system with `O_TMPFILE`; NFS does not have it, and the command says so. With `--no-sandbox` they are created as before.
+
 ## [0.6.0] - 2026-12-28
 
 tailjump now unpacks dynamically linked programs up to the hand-off to their dynamic linker, and static programs of Go, Rust and glibc. It is measured against a packer of its own that lies about the entry point, against UPX with a changed stub, and against 35 techniques that find an emulator.

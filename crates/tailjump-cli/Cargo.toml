@@ -20,12 +20,18 @@ doc = false
 
 [dependencies]
 tailjump.workspace = true
+tailjump-sandbox.workspace = true
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
 tailjump-elf.workspace = true
+
+# Take Landlock and seccomp away from the program, to see what it does then.
+[target.'cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))'.dev-dependencies]
+libc.workspace = true
+seccompiler.workspace = true
 
 [lints]
 workspace = true

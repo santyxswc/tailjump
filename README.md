@@ -53,6 +53,7 @@ A `!` marks what the emulator does not execute yet. The listing is compared with
 
 ```text
 file         samples/out/hello-asm
+confinement  Landlock and seccomp
 outcome      exited with code 0
 instructions 8
 
@@ -74,6 +75,7 @@ It has limits of instructions, time, memory and output, and everything the progr
 
 ```text
 file         samples/out/hello-asm.upx-5.3.1.all-edits
+confinement  Landlock and seccomp
 verdict      confirmed, the program starts at 0x401000
 packer type  III
 outcome      exited with code 0
@@ -131,7 +133,7 @@ tar -xzf "$archive"
 
 Emulating x86-64 is not new: Unicorn, Qiling, blink and mwemu do it. Repairing a UPX file whose header was tampered with is not new either: static tools do it as long as the stub and the compressed blocks are intact. This project sets out to do three things differently.
 
-- **The analyzer is treated as software that processes hostile input.** No `unsafe` of its own, deterministic runs, a limit on every resource, and no path by which the code that handles the sample can open a file or a socket on the host.
+- **The analyzer is treated as software that processes hostile input.** No `unsafe` of its own, deterministic runs, a limit on every resource, and no path by which the code that handles the sample can open a file or a socket on the host. The process also confines itself with Landlock and seccomp before it looks at the file, and does not look if it cannot ([ADR 0033](docs/adr/0033-confine-the-process-before-the-analysis.md)). `tailjump doctor` says whether a machine can.
 - **Fidelity is measured.** Every supported instruction is compared with the real CPU and with a second emulator, on random states, and the differences that remain are published.
 - **Two tables say where it fails.** One lists what it unpacks and what it does not, across UPX versions, compression methods, tampered headers and a packer written for the purpose. The other lists the techniques by which a sample can tell it is being emulated, and which of them work. Both exist: [what is unpacked and how it fails](docs/unpacking.md), and [what finds the emulator](docs/anti-emulation.md).
 

@@ -19,7 +19,7 @@ coverage     upx.drcov
   3019 blocks in 4 modules
 ```
 
-That is the end of the output. Neither one changes what the program does or what the report says about it. Both files come from a hostile program, so they are created as the rebuilt program is: new, only for their owner, and never in the place of something that exists. A program that does not start leaves none.
+That is the end of the output. Neither one changes what the program does or what the report says about it. Both files come from a hostile program, so they are created as the rebuilt program is: new, only for their owner, and never in the place of something that exists. A program that does not start leaves none. A file gets its name when it is complete, so there is none while the program runs, or if tailjump is killed ([ADR 0033](adr/0033-confine-the-process-before-the-analysis.md)).
 
 ## How much a trace has
 

@@ -44,6 +44,9 @@ pub enum Exit {
     /// @brief No original entry point was confirmed, or the one that the analyst
     /// gave was not reached, so no file was rebuilt. The report was written.
     NotFound = 8,
+    /// @brief The kernel of this machine cannot confine the process, so the
+    /// input was not analyzed. `--no-sandbox` analyzes it anyway.
+    Unconfined = 9,
 }
 
 impl From<Exit> for ExitCode {

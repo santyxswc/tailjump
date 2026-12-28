@@ -89,6 +89,12 @@ jobs:
         run: cargo llvm-cov nextest --workspace --locked --profile ci --no-report
       - name: Run the examples of the documentation
         run: cargo test --workspace --locked --doc
+      # A program that measures its coverage writes a file when it ends, so its
+      # confinement is weaker. These are the real ones.
+      - name: Test the confinement without coverage
+        run: cargo nextest run --locked --profile ci -p tailjump-sandbox -p confined -p tailjump-cli
+      - name: Say what confines the command in this machine
+        run: cargo run --locked -p tailjump-cli -- doctor | tee -a "$GITHUB_STEP_SUMMARY"
       # The threshold is for the crates that ship. The development tasks in
       # xtask are tested, and are left out of the figure because much of what
       # they do is running other programs. The crates in testing are tests.
@@ -99,6 +105,28 @@ jobs:
             cargo llvm-cov report --fail-under-lines 95 --ignore-filename-regex '(^|/)(testing|xtask)/'
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  confinement-arm64:
+    name: Test the confinement on arm64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      # The releases have a program for arm64, whose system calls have other
+      # numbers. The rest of the tests do not depend on the machine.
+      - name: Test the confinement
+        run: |
+          cargo test --locked -p tailjump-sandbox -p confined
+          cargo test --locked -p tailjump-cli --test suite sandbox::
+      - name: Say what confines the command in this machine
+        run: cargo run --locked -p tailjump-cli -- doctor | tee -a "$GITHUB_STEP_SUMMARY"
 
   docs:
     name: Documentation

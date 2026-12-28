@@ -9,8 +9,8 @@
 
 //! @brief Command line of tailjump.
 //!
-//! It parses the arguments, reads the input, writes the output and sets the exit
-//! code. Everything said about the file comes from the `tailjump` library.
+//! It parses the arguments, reads the input, confines itself, writes the output
+//! and sets the exit code. Everything said about the file comes from the `tailjump` library.
 
 #![deny(
     clippy::unwrap_used,
@@ -29,12 +29,14 @@
 
 mod args;
 mod disasm;
+mod doctor;
 mod exit;
 mod info;
 mod input;
 mod observing;
 mod output;
 mod run;
+mod sandbox;
 mod support;
 mod text;
 mod unpack;
@@ -58,6 +60,7 @@ fn main() -> ExitCode {
             Command::Run(options) => run::run(&options),
             Command::Unpack(options) => unpack::run(&options),
             Command::Support(options) => support::run(&options),
+            Command::Doctor(options) => doctor::run(&options),
         },
         Err(error) => explain(&error),
     };

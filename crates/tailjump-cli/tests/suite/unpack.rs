@@ -37,7 +37,7 @@ fn the_program_is_written_with_its_report() {
     assert_eq!(output.stderr, b"");
     let shown = stdout(output, 0);
     let expected = format!(
-        "file         {}\nverdict      confirmed, the program starts at 0x400180\npacker type  I\noutcome      exited with code 7\ninstructions 8\n\nrebuilt      {}\n",
+        "file         {}\nconfinement  Landlock and seccomp\nverdict      confirmed, the program starts at 0x400180\npacker type  I\noutcome      exited with code 7\ninstructions 8\n\nrebuilt      {}\n",
         path.display(),
         out.display()
     );

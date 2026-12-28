@@ -538,6 +538,29 @@
           "$ref": "#/$defs/coverage"
         }
       ]
+    },
+    "confinement": {
+      "type": "object",
+      "description": "Which confinement the process of tailjump had while it analyzed the file. It is not there in reports of before 0.7.0, which had none.",
+      "properties": {
+        "landlock": {
+          "type": "boolean",
+          "description": "Whether Landlock restricted its files, sockets and signals."
+        },
+        "seccomp": {
+          "type": "boolean",
+          "description": "Whether seccomp restricted its system calls."
+        },
+        "no_new_privs": {
+          "type": "boolean",
+          "description": "Whether it could not gain privileges."
+        }
+      },
+      "required": [
+        "landlock",
+        "seccomp",
+        "no_new_privs"
+      ]
     }
   },
   "required": [

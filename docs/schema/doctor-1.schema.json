@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/santyxswc/tailjump/blob/main/docs/schema/doctor-1.schema.json",
+  "title": "tailjump.doctor/1",
+  "description": "What `tailjump doctor --json` says about this machine. A new version of the program can add properties, so a reader has to ignore those that it does not know. Any other change has a new number.",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "const": "tailjump.doctor/1"
+    },
+    "kernel": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The release of the kernel, or null outside of Linux."
+    },
+    "landlock": {
+      "type": "object",
+      "description": "Landlock, which restricts files, sockets and signals.",
+      "properties": {
+        "active": {
+          "type": "boolean",
+          "description": "Whether it works."
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why not, or null."
+        },
+        "abi": {
+          "description": "The version of its interface in the kernel, or null.",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "integer",
+              "description": "The version.",
+              "minimum": 1
+            }
+          ]
+        },
+        "applied_abi": {
+          "description": "The newest version whose rules are used, or null.",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "integer",
+              "description": "The version.",
+              "minimum": 1
+            }
+          ]
+        },
+        "covers": {
+          "type": "array",
+          "description": "What it controls.",
+          "items": {
+            "type": "string",
+            "description": "One thing."
+          }
+        }
+      },
+      "required": [
+        "active",
+        "reason",
+        "abi",
+        "applied_abi",
+        "covers"
+      ]
+    },
+    "seccomp": {
+      "type": "object",
+      "description": "Seccomp, which restricts the system calls.",
+      "properties": {
+        "active": {
+          "type": "boolean",
+          "description": "Whether it works."
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why not, or null."
+        }
+      },
+      "required": [
+        "active",
+        "reason"
+      ]
+    },
+    "no_new_privs": {
+      "type": "object",
+      "description": "The flag that keeps a process from gaining privileges.",
+      "properties": {
+        "active": {
+          "type": "boolean",
+          "description": "Whether it works."
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why not, or null."
+        }
+      },
+      "required": [
+        "active",
+        "reason"
+      ]
+    },
+    "commands": {
+      "type": "array",
+      "description": "What each command does in this machine.",
+      "items": {
+        "type": "object",
+        "description": "A command.",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Its name."
+          },
+          "confinement": {
+            "enum": [
+              "confined",
+              "refused",
+              "not_needed"
+            ],
+            "description": "Whether it confines itself, refuses to look at a file, or looks at none."
+          }
+        },
+        "required": [
+          "name",
+          "confinement"
+        ]
+      }
+    }
+  },
+  "required": [
+    "schema",
+    "kernel",
+    "landlock",
+    "seccomp",
+    "no_new_privs",
+    "commands"
+  ]
+}

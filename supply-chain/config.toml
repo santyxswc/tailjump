@@ -22,6 +22,9 @@ url = "https://raw.githubusercontent.com/mozilla/supply-chain/main/audits.toml"
 [imports.zcash]
 url = "https://raw.githubusercontent.com/zcash/rust-ecosystem/main/supply-chain/audits.toml"
 
+[policy.confined]
+criteria = "safe-to-run"
+
 [policy.difftest]
 criteria = "safe-to-run"
 
@@ -51,7 +54,7 @@ criteria = "safe-to-run"
 
 [[exemptions.bitflags]]
 version = "2.13.2"
-criteria = "safe-to-run"
+criteria = "safe-to-deploy"
 
 [[exemptions.cc]]
 version = "1.15.0"
@@ -89,6 +92,14 @@ criteria = "safe-to-run"
 version = "1.19.0"
 criteria = "safe-to-run"
 
+[[exemptions.enumflags2]]
+version = "0.7.12"
+criteria = "safe-to-deploy"
+
+[[exemptions.enumflags2_derive]]
+version = "0.7.12"
+criteria = "safe-to-deploy"
+
 [[exemptions.find-msvc-tools]]
 version = "0.1.18"
 criteria = "safe-to-run"
@@ -105,17 +116,25 @@ criteria = "safe-to-deploy"
 version = "1.0.19"
 criteria = "safe-to-deploy"
 
+[[exemptions.landlock]]
+version = "0.4.8"
+criteria = "safe-to-deploy"
+
 [[exemptions.lazy_static]]
 version = "1.5.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.libc]]
 version = "0.2.192"
-criteria = "safe-to-run"
+criteria = "safe-to-deploy"
 
 [[exemptions.libloading]]
 version = "0.8.9"
 criteria = "safe-to-run"
+
+[[exemptions.linux-raw-sys]]
+version = "0.12.1"
+criteria = "safe-to-deploy"
 
 [[exemptions.log]]
 version = "0.4.35"
@@ -149,6 +168,14 @@ criteria = "safe-to-run"
 version = "2.1.5"
 criteria = "safe-to-run"
 
+[[exemptions.rustix]]
+version = "1.1.6"
+criteria = "safe-to-deploy"
+
+[[exemptions.seccompiler]]
+version = "0.5.0"
+criteria = "safe-to-deploy"
+
 [[exemptions.serde]]
 version = "1.0.230"
 criteria = "safe-to-deploy"
@@ -171,10 +198,18 @@ criteria = "safe-to-deploy"
 
 [[exemptions.syn]]
 version = "2.0.119"
-criteria = "safe-to-run"
+criteria = "safe-to-deploy"
 
 [[exemptions.syn]]
 version = "3.0.10"
+criteria = "safe-to-deploy"
+
+[[exemptions.thiserror]]
+version = "2.0.21"
+criteria = "safe-to-deploy"
+
+[[exemptions.thiserror-impl]]
+version = "2.0.21"
 criteria = "safe-to-deploy"
 
 [[exemptions.unicode-ident]]
@@ -188,6 +223,10 @@ criteria = "safe-to-run"
 [[exemptions.unicorn-engine-sys]]
 version = "2.1.5"
 criteria = "safe-to-run"
+
+[[exemptions.windows-sys]]
+version = "0.61.2"
+criteria = "safe-to-deploy"
 
 [[exemptions.zmij]]
 version = "1.0.23"

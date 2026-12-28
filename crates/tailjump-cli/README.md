@@ -17,7 +17,10 @@ tailjump run <FILE> [--format text|json] [--max-size BYTES]
 tailjump unpack <FILE> [-o OUT] [--report REPORT] [--oep ADDR]
                 [--lookahead COUNT] [the options of run] [-- ARGS...]
 tailjump support [--format md|json]
+tailjump doctor [--json]
 ```
+
+`info`, `disasm`, `run` and `unpack` also have `--no-sandbox`, which is explained [below](#confinement).
 
 `info` shows the headers, what the kernel would do with the file, the malformed fields that the kernel ignores, and whether the file looks packed, with the evidence. The verdict `runs` means that the kernel would load the file and start it. It does not mean that the program works, and nothing in the report says that a file is harmless.
 
@@ -48,9 +51,20 @@ The line `packing` says `packed`, `inconclusive` or `not packed`. It is a heuris
 
 `support` lists the instructions and the system calls that the emulator has.
 
+`doctor` says whether this machine can confine the program: the version of the kernel, that of Landlock and what it controls, seccomp, and what each command would do. It only reports, and its exit code is always 0. `--json` writes an object with the schema `tailjump.doctor/1`.
+
+## Confinement
+
+The four commands that look at a hostile file confine themselves first, with Landlock and seccomp. They read the file and those of `--file`, make the new files without a name, and give up the rest: from there the process cannot open a file, connect to something or start a program, and a system call that it does not need ends it with `SIGSYS`, which a shell shows as 159. That is for a sample that finds an error in the emulator. One that does not find any has no way out in the first place.
+
+* **Without confinement there is no analysis.** If the kernel cannot do it, the exit code is 9 and nothing is looked at. Landlock is in Linux since 5.13, and can be disabled there. Some containers forbid it.
+* `--no-sandbox` goes on without any confinement. Use it only in a machine that can be lost. It is the only way outside of Linux. The report says which confinement there was.
+* A new file appears with its name when it is complete. If the program is killed, there is none, and that includes the trace. With `--no-sandbox` the trace has its name from the start.
+* The new files need a file system with `O_TMPFILE`, as ext4, XFS, Btrfs and tmpfs are. If it does not have it, as NFS, the command says so before the analysis.
+
 ## Output
 
-`--format json` writes one object with the schema `tailjump.info/1`, described in the [library](https://github.com/santyxswc/tailjump/tree/main/crates/tailjump). `disasm` writes one object in each line, with the schema `tailjump.disasm/1` in the first one. `run` writes one object with the schema `tailjump.run/1`, `unpack` one with `tailjump.unpack/1`, and `support` one with `tailjump.support/1`. The [schemas](https://github.com/santyxswc/tailjump/tree/main/docs/schema) of `run`, `unpack` and the trace are in the repository. If there is no result, the object has the schema `tailjump.error/1`:
+`--format json` writes one object with the schema `tailjump.info/1`, described in the [library](https://github.com/santyxswc/tailjump/tree/main/crates/tailjump). `disasm` writes one object in each line, with the schema `tailjump.disasm/1` in the first one. `run` writes one object with the schema `tailjump.run/1`, `unpack` one with `tailjump.unpack/1`, and `support` one with `tailjump.support/1`. The [schemas](https://github.com/santyxswc/tailjump/tree/main/docs/schema) of `run`, `unpack`, `doctor` and the trace are in the repository. If there is no result, the object has the schema `tailjump.error/1`:
 
 ```json
 {
@@ -78,6 +92,7 @@ Every other error is one line on the standard error that starts with `tailjump: 
 | 6 | `run` needs something that the emulator does not have: an instruction, a system call with `--strict-syscalls`, or the interpreter of a dynamically linked program. `unpack` ends with it only for the interpreter |
 | 7 | In `run`, the program did something for which Linux would kill it |
 | 8 | In `unpack`, no original entry point was confirmed, or execution did not arrive at the one of `--oep`. There is a report and no file |
+| 9 | This machine cannot confine the program, so it did not look at the file. `tailjump doctor` says what is missing |
 
 `info` and `disasm` differ on a file that the kernel kills while loading. `info` describes the file, and that it would be killed is part of the description. `disasm` shows the memory of the process, and there is none.
 

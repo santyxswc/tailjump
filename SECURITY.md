@@ -19,6 +19,7 @@ tailjump reads files written by an adversary and emulates the code inside them. 
 In scope:
 
 - An input that makes tailjump read, write or execute anything on the host, or open a network connection, on behalf of the sample.
+- A way for the process to do something on the host after it confined itself, or to look at a file without saying that it is not confined.
 - An input that makes tailjump use more memory, time or disk than the limits it was given.
 - A panic, a crash or a hang caused by an input.
 - Escape-sequence or control-character injection into the terminal or into reports, through anything the sample controls.
