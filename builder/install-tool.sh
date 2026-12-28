@@ -38,8 +38,9 @@ $line
 LINE
     case $name in
         # These are not one program, and all of the archive is kept.
-        upx-source | upx-stubtools) binary= ;;
+        upx-source | upx-stubtools | upx-recovery-tool | upx-unpacker | qiling | blink) binary= ;;
         upx-*) binary=upx ;;
+        yara-x) binary=yr ;;
         *) binary=$name ;;
     esac
 
@@ -52,6 +53,14 @@ LINE
     echo "$sha256  $file" | sha256sum -c - >/dev/null ||
         die "sha256 mismatch for $name ($url)"
 
+    # The package has every processor, and only one program is used.
+    if [ "$name" = qemu-x86_64 ]; then
+        dpkg-deb --fsys-tarfile "$file" | tar -x -C "$dir/unpacked" ./usr/bin/qemu-x86_64
+        mv "$dir/unpacked/usr/bin/qemu-x86_64" "$dest/qemu-x86_64"
+        rm -rf "$dir"
+        return
+    fi
+
     # Its own installer wants the archive.
     if [ "$name" = kani-bundle ]; then
         mv "$file" "$dest/kani-bundle.tar.gz"
@@ -60,7 +69,8 @@ LINE
     fi
 
     case $url in
-        *.tar.gz | *.tar.xz)
+        # What GitHub makes from a commit has no extension in its address.
+        *.tar.gz | *.tar.xz | https://codeload.github.com/*)
             tar -xf "$file" -C "$dir/unpacked"
             if [ -z "$binary" ]; then
                 mv "$dir/unpacked"/* "$dest/$name"

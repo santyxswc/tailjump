@@ -8,6 +8,8 @@ tailjump unpack packed-program -o original
 
 **In short:** 576 packed programs, static and dynamic, are unpacked with the right entry point and the same segments as the original, and the new files run. They were packed by UPX 3.96, 4.2.4, 5.0.0 and 5.3.1, and by five versions of UPX with a stub that was changed for this. 238 of them were edited after packing. `upx -d` unpacks 339 of the 576, and 50 of those 238. The 13 libraries are not unpacked, and none gets a wrong answer that is confirmed. The [packer of this repository](toypack.md), which is not like UPX, is unpacked too, in its 132 combinations. When it lies about where the program starts, 60 of 640 files get a wrong answer that is confirmed, and [this page says which](#who-can-forge-each-signal). All of this is two packers, one of them our own, and programs that were written or chosen for these tests. It says nothing about other packers.
 
+[Another document](evaluation.md) has the same samples with other tools, and what a scanner finds before and after.
+
 One limit was changed after seeing the samples: with the one of 0.5.0, [23 were not unpacked](#programs-in-go-in-rust-and-with-glibc).
 
 ## The method

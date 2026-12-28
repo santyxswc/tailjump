@@ -9,7 +9,7 @@
 
 //! @brief The decoded instruction of a case, as the comparison needs it.
 
-use iced_x86::{Decoder, DecoderOptions, Instruction, OpKind, Register};
+use iced_x86::{Code, Decoder, DecoderOptions, Instruction, OpKind, Register};
 
 use crate::operation::operation_of;
 use crate::{CpuState, MachineState};
@@ -89,6 +89,13 @@ impl<'a> Subject<'a> {
             before,
             too_long: excess > 0,
         })
+    }
+
+    /// @brief The encoding in the opcode table.
+    ///
+    /// @return It, or `None` if the instruction is too long for a processor.
+    pub(crate) fn code(&self) -> Option<Code> {
+        (!self.too_long).then(|| self.instruction.code())
     }
 
     /// @brief The encoding, as the manuals write it.

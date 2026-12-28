@@ -76,6 +76,17 @@ pub fn record(
             text += &row(&first, &report.total(*pair));
         }
     }
+    text += "\n";
+    for pair in cases.counts.keys() {
+        if let Some((codes, least, name)) = cases.fewest(*pair) {
+            let _ = writeln!(
+                text,
+                "- `{}` and `{}`: {codes} encodings, and the one with the fewest cases that both \
+                 answered has {least}: `{name}`.",
+                pair.0, pair.1
+            );
+        }
+    }
     let _ = write!(
         text,
         "\nThere were {} sequences with {} steps, and {} were executed to the end.\n",

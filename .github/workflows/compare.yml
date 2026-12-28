@@ -1,0 +1,79 @@
+# @file compare.yml
+# @brief Runs tailjump and the tools that do something similar over the same
+#        samples, and fails if tailjump does worse than what is recorded.
+# @author Santiago Caicedo
+# @date 2026-12-28
+# @since 1.0.0
+# @copyright Apache-2.0
+
+name: Comparison
+
+on:
+  # Not on every change: `cargo xtask matrix` already checks tailjump there, and
+  # the other tools only change when their versions do.
+  pull_request:
+    paths:
+      - "samples/**"
+      - "builder/compare.Dockerfile"
+      - "builder/compare/**"
+      - "builder/tools.lock"
+      - "xtask/src/matrix/**"
+      - "xtask/src/processes.rs"
+      - ".github/workflows/compare.yml"
+  schedule:
+    - cron: "23 4 * * 6" # Saturdays
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compare-${{ github.ref }}
+  cancel-in-progress: true
+
+# Named explicitly, GitHub runs bash with `-o pipefail`.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  compare:
+    name: Compare with other tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build images
+        run: ./dev.sh images stable samples compare
+      - name: Download dependencies
+        run: ./dev.sh fetch
+      # A sample less for tailjump fails the job. Another number that changes is a
+      # warning with the two values: the tools are pinned, so it is the samples
+      # that changed, and the document has to be written again.
+      - name: Unpack the samples with every tool, and scan them
+        env:
+          JOBS: 4
+        run: sh samples/compare/run.sh | tee "$RUNNER_TEMP/compare.txt"
+      - name: Write the summary
+        if: ${{ !cancelled() }}
+        run: grep -v '^::' "$RUNNER_TEMP/compare.txt" >> "$GITHUB_STEP_SUMMARY"
+      # The time says little on a shared computer. What this checks is that the
+      # command works, and that every emulator does what the processor does.
+      - name: Measure the processes of the other emulators
+        run: |
+          ./dev.sh compare sh -c 'mkdir -p samples/out/rivals && cp /opt/tools/bin/qemu-x86_64 /opt/tools/bin/blink samples/out/rivals/'
+          ./dev.sh cargo xtask bench --rivals --cpu 1 | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: comparison
+          path: |
+            samples/out/compare/RESULTS
+            samples/out/compare/RULES
+          if-no-files-found: warn
+          retention-days: 30

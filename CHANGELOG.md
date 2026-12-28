@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `docs/evaluation.md`: tailjump next to `upx -d`, upx-recovery-tool, upx-unpacker and Qiling, on the same samples and with the same judge, with the reason of each kind of failure and what the others do better. `sh samples/compare/run.sh` repeats it, in an image apart that has the tools pinned, and a workflow does it once a week.
+- Rules of YARA over the programs of the samples, `samples/compare/rules.yar`, and a table of what they find before and after unpacking.
+- `cargo xtask bench --rivals`, which measures whole processes of tailjump, QEMU and blink. The table in `docs/performance.md` was made by hand before.
+- `cargo xtask difftest --least N` fails if an encoding has fewer than N cases that both sides answered. The CI asks for 10,000. Before, it made 10,000 cases of each instruction, and those of its encodings were not counted.
+- A ledger of the fuzzing: the processor time, the executions and the last failure of each target, added up over the campaigns. A campaign can be started by hand with a length, and has a job for each target with several processes.
+
 ## [0.7.0] - 2026-12-28
 
 tailjump now confines its own process with Landlock and seccomp before it looks at a file, and `tailjump doctor` says what a machine can do. It is two to three times as fast. There is a container image, the tests run on arm64, and the checks are deeper: mutation testing, bounded proofs and a weekly fuzzing campaign.

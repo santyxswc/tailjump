@@ -19,6 +19,7 @@ mod evidence;
 mod kinds;
 mod native;
 mod own;
+pub mod rivals;
 mod table;
 
 use std::collections::BTreeMap;

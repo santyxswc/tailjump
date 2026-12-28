@@ -35,6 +35,8 @@ const SOURCES: [Source; 3] = [
 const USAGE: &str = "usage: cargo xtask difftest [options]
 
   --cases N           cases of each instruction, 300 without it
+  --least N           go on until each encoding has N cases that both processors
+                      answer, and fail if one does not get there
   --seed S            the same seed gives the same cases
   --sequences N       sequences of up to 16 instructions, 1000 without it
   --only NAME         one instruction, such as add or jcc, or sequence for only
@@ -87,6 +89,7 @@ fn options(args: &[String]) -> Result<Options, String> {
             operations: operations(),
             first: 0,
             cases: DEFAULT_CASES,
+            least: 0,
             seed: DEFAULT_SEED,
             jobs: std::thread::available_parallelism().map_or(1, usize::from),
         },
@@ -102,12 +105,14 @@ fn options(args: &[String]) -> Result<Options, String> {
         let wrong = |error| format!("{name}: {error}");
         match name.as_str() {
             "--cases" => options.plan.cases = value()?.parse().map_err(wrong)?,
+            "--least" => options.plan.least = value()?.parse().map_err(wrong)?,
             "--seed" => options.plan.seed = value()?.parse().map_err(wrong)?,
             "--jobs" => options.plan.jobs = value()?.parse().map_err(wrong)?,
             "--sequences" => options.sequences = value()?.parse().map_err(wrong)?,
             "--index" => {
                 options.plan.first = value()?.parse().map_err(wrong)?;
                 options.plan.cases = 1;
+                options.plan.least = 0;
                 options.sequences = options.sequences.min(1);
             }
             "--only" => {
@@ -243,6 +248,15 @@ fn main_with(args: &[String]) -> Result<(), String> {
         };
         let start = std::time::Instant::now();
         finish(start, sequence::run(&plan, &create)?)?;
+    }
+    if let Some(report) = reports.first().filter(|_| !plan.operations.is_empty()) {
+        let lacking = report.short_of(plan);
+        for encoding in &lacking {
+            println!("TOO FEW {encoding}");
+        }
+        if !lacking.is_empty() {
+            return Err(format!("not every encoding has {} cases", plan.least));
+        }
     }
     if !reports.iter().all(Report::passed) {
         return Err("there are differences that nothing explains, see above".to_owned());

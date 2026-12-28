@@ -19,6 +19,10 @@ use tailjump_core::inst::{Condition, Mnemonic};
 /// processor: which one it is, and how long it has been working.
 pub const NOT_COMPARED: [&str; 2] = ["cpuid", "rdtsc"];
 
+/// @brief The encodings under test that the emulator refuses: `loop` with the
+/// prefix 67, which counts in ECX. It has no representation for it.
+pub const REFUSED: [Code; 1] = [Code::Loop_rel8_64_ECX];
+
 /// @brief The operations under test, which are those of the engine.
 ///
 /// A family with a condition is one operation, and so are the widths of a string

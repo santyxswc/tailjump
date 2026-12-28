@@ -17,6 +17,7 @@ mod layers;
 mod load_diff;
 mod matrix;
 mod mutants;
+mod processes;
 mod redpills;
 mod samples;
 mod support;
@@ -50,6 +51,12 @@ const USAGE: &str = "usage: cargo xtask <subcommand> [arguments]
       unpack every packed sample of DIR, samples/out by default, and compare the
       result with the original; do the same with what the packer of
       testing/toypack makes. Fails if it is worse than what is recorded
+  compare [--prepare] [--samples DIR] [--write-doc]
+      judge what samples/compare/tools.py left, the files that tailjump and
+      other tools made from every packed sample, with the same rules for all of
+      them. Fails if tailjump is worse than in samples/compare/recorded.tsv, and
+      warns if another tool is different. --prepare writes what that script
+      needs. samples/compare/run.sh does everything
   redpills [--write-doc]
       run the programs of samples/redpills on this processor and in the emulator,
       and fail if one of them finds out something else than what is recorded
@@ -59,6 +66,10 @@ const USAGE: &str = "usage: cargo xtask <subcommand> [arguments]
       the same four programs; --cpu stays on one processor, --unicorn measures
       Unicorn too, --compare tells what is slower than in the FILE of another
       run, and --check fails if a program costs more work than what is recorded
+  bench --rivals [--cpu N] [--write-doc]
+      measure whole processes instead: tailjump, QEMU and blink with the same
+      programs. The other two are in the image compare, and have to be copied to
+      samples/out/rivals before (docs/performance.md)
   mutants OUTPUTS DIR
       judge what xtask/mutants/run.sh left in DIR, in so many outputs, and fail
       if a change survived that is not in xtask/mutants/survivors.txt";
@@ -81,6 +92,7 @@ fn subcommand(name: &str) -> Option<Subcommand> {
         "difftest" => Some(difftest::run),
         "syscall-diff" => Some(syscall_diff::run),
         "matrix" => Some(matrix::run),
+        "compare" => Some(matrix::rivals::run),
         "redpills" => Some(redpills::run),
         "bench" => Some(bench::run),
         "mutants" => Some(mutants::run),
