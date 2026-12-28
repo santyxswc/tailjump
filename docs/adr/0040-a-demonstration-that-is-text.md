@@ -40,7 +40,7 @@ Chosen option: "A shell script and its output".
 
 ### Confirmation
 
-The step "Repeat the demonstration" of the job `samples-run` in `.github/workflows/ci.yml`.
+The step "Repeat the demonstration" of the job `samples-run` in `.github/workflows/ci.yml`. The second session, with a YARA rule, needs the image of [ADR 0037](0037-compare-with-other-tools-in-an-image-apart.md), so `.github/workflows/compare.yml` repeats it.
 
 ## Pros and Cons of the Options
 

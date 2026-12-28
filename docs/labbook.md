@@ -175,6 +175,7 @@ Of the 71 groups of packed programs, 64 are solved, 7 are not, and 0 are out of 
 ### What is in no group
 
 * The combinations of program, release and method that UPX refused, those that gave a file equal to another one, and the libraries that did not work after they were packed. [The first lines of the results](unpacking.md#the-results-on-upx) count them. There is nothing to unpack in them.
+* What other tools do with the same samples. [The comparison](evaluation.md) has it. The libraries, which are not solved here, are unpacked by `upx -d` and by upx-unpacker.
 * Packers that are not UPX or toypack, and real malware. Nothing was measured.
 * Programs that are unpacked in pieces while they run, which are types IV to VI of the taxonomy. ADR 0001 leaves them out.
 

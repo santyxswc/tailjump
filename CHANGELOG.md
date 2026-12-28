@@ -16,7 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `docs/architecture.md`: the parts of tailjump, which one can know which, and where another system would fit.
 - `docs/writeup`: why "write, then execute" does not find the entry point of UPX, and what does, in English and in Spanish.
 - `docs/labbook.md`: every group of the results as solved, not solved with its cause, or out of scope. `cargo xtask labbook` makes it from the tables, and fails if a gap has no cause.
-- `demo/demo.sh`, a demonstration that prints its commands. The CI repeats it and compares what it prints.
+- `demo/demo.sh`, two demonstrations that print their commands: a file that `upx -d` refuses, and a YARA rule before and after. The CI repeats them and compares what they print.
 - `cargo xtask links` checks the links between the documents, without network.
 
 ### Changed

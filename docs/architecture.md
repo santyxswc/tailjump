@@ -40,7 +40,7 @@ The other eight are tools, and are never published:
 
 | Crate | What it is for |
 | --- | --- |
-| `xtask` | The checks and the measurements of this repository |
+| `xtask` | The checks and the measurements of this repository, also [next to other tools](evaluation.md) |
 | `difftest`, `emulated`, `oracle-native`, `oracle-unicorn` | The comparison of each instruction with a real processor and with Unicorn ([`fidelity.md`](fidelity.md)) |
 | `toypack` | The packer that lies ([`toypack.md`](toypack.md)) |
 | `confined` | A program that confines itself and tries what is forbidden |

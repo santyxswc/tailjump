@@ -6,7 +6,10 @@
 #          `unpack` shows that a packed program that `upx -d` refuses gets back
 #          the bytes that it had. Its output is demo/unpack.txt, and the CI fails
 #          if it changes. `yara` shows a rule that only matches the unpacked
-#          program. It needs YARA, which the development image does not have.
+#          program. Its output is demo/yara.txt. It needs YARA, which only the
+#          image `compare` has.
+#          TAILJUMP is the absolute path of the program, for an image that does
+#          not see target/.
 #          demo/README.md says how to run them.
 # @author Santiago Caicedo
 # @date 2026-12-28
@@ -118,7 +121,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir "$work/bin"
 PATH=$work/bin:$PATH
 cd "$work"
-tool tailjump "$root/target/release/tailjump"
+tool tailjump "${TAILJUMP:-$root/target/release/tailjump}"
 
 case ${1:-} in
     unpack) unpack ;;

@@ -144,9 +144,9 @@ When the headers are intact `upx -d` is the better tool: it gives back the whole
 | **Find it** | 13 |
 | **End the run** before the program can say anything | 6 |
 
-**Fidelity.** Each instruction is compared with a real processor and with Unicorn, on random states: 950,000 cases of one instruction and 750,467 steps in sequences, without a difference that is not explained. The known differences are published. [Fidelity](docs/fidelity.md)
+**Fidelity.** Each instruction is compared with a real processor and with Unicorn, on random states: 6,932,480 cases of one instruction, at least 10,000 for each of 626 encodings, and 750,467 steps in sequences, without a difference that is not explained. The known differences are published. [Fidelity](docs/fidelity.md)
 
-**Speed.** Millions of instructions per second, on one processor of a desktop. It is an interpreter, and others that compile are faster. [The method, and the comparison with Unicorn, QEMU and blink](docs/performance.md)
+**Speed.** Millions of instructions per second, on one processor of a desktop. It is an interpreter. QEMU, which compiles, takes up to twenty-one times less, and blink without its compiler, the other interpreter that was measured, is a little faster too. [The method, and the comparison with Unicorn, QEMU and blink](docs/performance.md)
 
 | Program | `run` | `unpack` |
 | --- | ---: | ---: |
@@ -155,7 +155,18 @@ When the headers are intact `upx -d` is the better tool: it gives back the whole
 | The same, with LZMA | 47.5 | 35.3 |
 | A static C program | 46.6 | 34.7 |
 
-**Other tools.** <!-- EVALUATION: the summary of docs/evaluation.md goes here. No numbers until it is integrated. --> The comparison with other tools on the same files is in [`docs/evaluation.md`](docs/evaluation.md).
+**Other tools.** The same 721 files, with one judge for every tool: the 589 of the first table and the 132 of `toypack` without lies. [The method, the versions and why each one fails](docs/evaluation.md)
+
+| Packed programs | Samples | tailjump | [upx-unpacker](https://github.com/y637F9QQ2x/upx-unpacker) | `upx -d` | [upx-recovery-tool](https://github.com/NozomiNetworks/upx-recovery-tool) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Programs packed by UPX | 576 | 576 | 529 | 339 | 314 |
+| Libraries packed by UPX | 13 | **0** | 13 | 13 | 0 |
+| Programs packed by `toypack` | 132 | 132 | 0 | 0 | 0 |
+| **All** | **721** | **708** | **542** | **352** | **314** |
+
+The samples are of this repository. tailjump was corrected with them and the others never saw them, so its column says more about the samples than about the world. upx-unpacker and `upx -d` give back the original file byte by byte, and all the libraries. tailjump never gives an identical file, and unpacks no library. So **use `upx -d` first, and upx-unpacker if it refuses a file of UPX**. tailjump is for another packer, or for a change in UPX that nobody foresaw. Qiling is in the document and not here: it is a framework and not an unpacker, and its script is told where the program starts.
+
+**Before and after, for a scanner.** Four YARA rules about the original programs match 29 times in 17 samples. They match 29 times in the unpacked files, and 5 in the packed ones. [The rules and the table](docs/evaluation.md#unpack-then-scan)
 
 The [lab book](docs/labbook.md) has every group of these results as solved, not solved with its cause, or out of scope.
 

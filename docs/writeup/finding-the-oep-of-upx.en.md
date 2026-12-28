@@ -176,6 +176,15 @@ And this is still open:
 * **Programs that are unpacked in pieces while they run.** There is no moment at which all of it is in memory, so there is no snapshot to go back to. This method cannot do them.
 * **Everything else.** Two packers, and one of them is mine. I have not tried real malware, nor the changes that its authors make to UPX. The ones that I made, in the stub, are what I would do. That is not the same.
 
+## What others do better
+
+`upx -d` is not the only alternative. I gave the same samples to other tools, with one judge for all of them, and [the comparison](../evaluation.md) is less flattering than the table above:
+
+* **upx-unpacker**, which reads the format of UPX without running anything, is right in 529 of the 576 programs. Of the 196 static ones that were edited it gets 184, where `upx -d` gets 41. It gives back the original file byte by byte, which I never do, and it unpacks the 13 libraries, where I get none.
+* **Emulating is not what makes the difference either.** A script of mine on top of Qiling, with three things of Linux that it lacked, ends with the right memory in 572 of the 576. But I tell it where the program starts, which is the question of this text.
+
+So for a file of UPX, try `upx -d` first and then upx-unpacker. What I add starts where the format ends: another packer, where the tools that read UPX have nothing to read, or a stub that was changed, where upx-unpacker gets 35 of 70. And the samples are mine. I corrected tailjump with them, and the other tools never saw them.
+
 ## What I take from it
 
 "Write, then execute" is not false. It is the first half: it gives the list of candidates. What it does not do is choose, and the mistake is to believe that it does because it works with the first example.
@@ -202,6 +211,7 @@ All of it runs in containers. First:
 | The example with three jumps, and that its segments are equal | `./dev.sh sh demo/demo.sh unpack`. The output is in [`demo/unpack.txt`](../../demo/unpack.txt) |
 | The addresses in the assembly program; the 145 and the 384 arrivals | `./dev.sh sh -c 'target/release/tailjump unpack samples/out/NAME -o /tmp/out'`, with `hello-asm.upx-5.3.1.all-edits`, `table-static.upx-3.96` and `hello-go-static.upx-4.2.4` |
 | 576 and 339, the 780, 468 and 6,918, the evidence taken away in the estimate, the libraries, and the 132 and 640 files of toypack with today's results | `./dev.sh sh -c 'TAILJUMP_KERNEL_DIFF=1 cargo run --release --locked -p xtask -- matrix'`. The tables are in [`unpacking.md`](../unpacking.md#the-results-on-upx) |
+| 529, 184, 35 and 572, and the libraries, in other tools | `sh samples/compare/run.sh`, with the image `compare` too. The tables are in [`evaluation.md`](../evaluation.md#the-results) |
 | The sample `trampoline` | `./dev.sh cargo test --locked -p tailjump-unpack-elf --test suite samples -- --ignored` |
 | A program of Go that is inconclusive with the old limit | `./dev.sh sh -c 'target/release/tailjump unpack --lookahead 50000000 samples/out/hello-go-static.upx-5.3.1-lzma -o /tmp/out'` |
 

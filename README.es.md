@@ -146,9 +146,9 @@ Con las cabeceras intactas, `upx -d` es mejor herramienta: devuelve el archivo e
 | **Lo descubren** | 13 |
 | **Terminan la corrida** antes de que el programa pueda decir algo | 6 |
 
-**Fidelidad.** Cada instrucción se compara con un procesador real y con Unicorn, sobre estados aleatorios: 950 000 casos de una instrucción y 750 467 pasos en secuencias, sin una diferencia que no esté explicada. Las diferencias conocidas están publicadas. [Fidelidad](docs/fidelity.md)
+**Fidelidad.** Cada instrucción se compara con un procesador real y con Unicorn, sobre estados aleatorios: 6 932 480 casos de una instrucción, al menos 10 000 por cada una de 626 codificaciones, y 750 467 pasos en secuencias, sin una diferencia que no esté explicada. Las diferencias conocidas están publicadas. [Fidelidad](docs/fidelity.md)
 
-**Velocidad.** Millones de instrucciones por segundo, en un procesador de un equipo de escritorio. Es un intérprete, y los que compilan son más rápidos. [El método y la comparación con Unicorn, QEMU y blink](docs/performance.md)
+**Velocidad.** Millones de instrucciones por segundo, en un procesador de un equipo de escritorio. Es un intérprete. QEMU, que compila, tarda hasta veintiuna veces menos, y blink sin su compilador, el otro intérprete que se midió, también es un poco más rápido. [El método y la comparación con Unicorn, QEMU y blink](docs/performance.md)
 
 | Programa | `run` | `unpack` |
 | --- | ---: | ---: |
@@ -157,7 +157,18 @@ Con las cabeceras intactas, `upx -d` es mejor herramienta: devuelve el archivo e
 | El mismo, con LZMA | 47,5 | 35,3 |
 | Un programa estático en C | 46,6 | 34,7 |
 
-**Otras herramientas.** <!-- EVALUATION: el resumen de docs/evaluation.md va aquí. Sin números hasta que se integre. --> La comparación con otras herramientas sobre los mismos archivos está en [`docs/evaluation.md`](docs/evaluation.md).
+**Otras herramientas.** Los mismos 721 archivos, con un solo juez para todas: los 589 de la primera tabla y los 132 de `toypack` sin mentiras. [El método, las versiones y por qué falla cada una](docs/evaluation.md)
+
+| Programas empaquetados | Muestras | tailjump | [upx-unpacker](https://github.com/y637F9QQ2x/upx-unpacker) | `upx -d` | [upx-recovery-tool](https://github.com/NozomiNetworks/upx-recovery-tool) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Programas empaquetados por UPX | 576 | 576 | 529 | 339 | 314 |
+| Bibliotecas empaquetadas por UPX | 13 | **0** | 13 | 13 | 0 |
+| Programas empaquetados por `toypack` | 132 | 132 | 0 | 0 | 0 |
+| **Total** | **721** | **708** | **542** | **352** | **314** |
+
+Las muestras son de este repositorio. tailjump se corrigió con ellas y las demás nunca las vieron, así que su columna dice más de las muestras que del mundo. upx-unpacker y `upx -d` devuelven el archivo original byte por byte, y todas las bibliotecas. tailjump nunca da un archivo idéntico, y no desempaqueta ninguna biblioteca. Por eso, **usa primero `upx -d`, y upx-unpacker si este rechaza un archivo de UPX**. tailjump es para otro packer, o para un cambio en UPX que nadie previó. Qiling está en el documento y no aquí: es un framework y no un desempaquetador, y a su script se le dice dónde empieza el programa.
+
+**Antes y después, para un escáner.** Cuatro reglas de YARA sobre los programas originales coinciden 29 veces en 17 muestras. En los archivos desempaquetados coinciden 29 veces, y en los empaquetados, 5. [Las reglas y la tabla](docs/evaluation.md#unpack-then-scan)
 
 El [cuaderno de laboratorio](docs/labbook.md) tiene cada grupo de estos resultados como resuelto, no resuelto y por qué, o fuera de alcance.
 
