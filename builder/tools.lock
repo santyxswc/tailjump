@@ -24,3 +24,9 @@ upx-5.3.1 5.3.1 a559745c9de96101f77cab4a71c396556181b748fcade73e51cc5a6268dcecad
 upx-source 5.3.1 ece4a0cbbe9b6584de2e39d0d887b3ecdfd1648d5ad8e20266485a76de09c28a https://github.com/upx/upx/releases/download/v5.3.1/upx-5.3.1-src.tar.xz
 upx-stubtools 20221212 509e06639118a79d8e79489a400e134c6d3ca36bad2c6ec29648d7c1e5b81afa https://github.com/upx/upx-stubtools/releases/download/v20221212/bin-upx-20221212.tar.xz
 kani-bundle 0.69.0 1e1085ea784c153027bc0160b37fc530efbebad31751158f2a8063684de23e35 https://github.com/model-checking/kani/releases/download/kani-0.69.0/kani-0.69.0-x86_64-unknown-linux-gnu.tar.gz
+upx-recovery-tool 61d85db 0cabb14855c26b03c4c1c1838014fb4c98ce65a1b60fb624075a458500ca6db5 https://codeload.github.com/NozomiNetworks/upx-recovery-tool/tar.gz/61d85db2756d5eacb75a49f0c8f485467ed4993c
+upx-unpacker 756486f 2899b559786676a0e87fb10e72169451f71115b23cbabd1f3c56a2e3ef5ad4cf https://codeload.github.com/y637F9QQ2x/upx-unpacker/tar.gz/756486fdc733c2c125691ff8d47667833fd1d5b6
+qiling 1.4.11 2fe017b036310fbabd5155eb8839c5d50bf67d767ed684639f2407b350fb57df https://codeload.github.com/qilingframework/qiling/tar.gz/86c927cb329993b14e2586e04d1dd7a90deee5fb
+yara-x 1.25.0 d41f47bf8f22fd68c70ca4d72c1d26276a81b247b23afb48acc19944ac2a3cd8 https://github.com/VirusTotal/yara-x/releases/download/v1.25.0/yara-x-v1.25.0-x86_64-unknown-linux-gnu.tar.gz
+qemu-x86_64 10.0.13 ca6ede739327a20ae5a3498230c8a3a9a072c586e131bc6bcc1201eb1725e336 https://snapshot.debian.org/archive/debian/20261220T000000Z/pool/main/q/qemu/qemu-user_10.0.13+ds-0+deb13u1_amd64.deb
+blink 1.1.0 2649793e1ebf12027f5e240a773f452434cefd9494744a858cd8bff8792dba68 https://github.com/jart/blink/releases/download/1.1.0/blink-1.1.0.tar.gz

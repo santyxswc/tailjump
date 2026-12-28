@@ -168,6 +168,44 @@ fn honest() -> Vec<Options> {
     all
 }
 
+/// @brief A name for a packed file, the name of the original, and the file.
+pub type Packed = (String, &'static str, Vec<u8>);
+
+/// @brief Packs the programs without telling lies.
+///
+/// @param directory Where the samples are.
+///
+/// @return The packed files.
+///
+/// @retval `Err(String)` A file is missing, or it cannot be packed.
+pub fn packed(directory: &Path) -> Result<Vec<Packed>, String> {
+    let read = |name: &str| {
+        let path = directory.join(name);
+        fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))
+    };
+    let stubs = Stubs {
+        layer: read("toypack/layer.bin")?,
+        loader: read("toypack/loader.bin")?,
+    };
+    let mut files = Vec::new();
+    for program in PROGRAMS {
+        let original = read(program)?;
+        for options in honest() {
+            let file = pack(&stubs, &original, &options)
+                .map_err(|error| format!("{program} {options:?}: {error}"))?;
+            let name = format!(
+                "{}.toypack-{}{}{}",
+                program.replace('/', "-"),
+                options.layers,
+                if options.decoy { "-decoy" } else { "" },
+                if options.separate { "-separate" } else { "" }
+            );
+            files.push((name, program, file));
+        }
+    }
+    Ok(files)
+}
+
 /// @brief Lists every combination of lies, with what can be done to the signs of
 /// the real start.
 ///

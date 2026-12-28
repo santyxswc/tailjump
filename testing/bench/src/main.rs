@@ -19,7 +19,7 @@ mod report;
 mod rival;
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use loads::Load;
@@ -41,6 +41,8 @@ struct Options {
     compare: Option<PathBuf>,
     /// @brief Whether the counts have to be the recorded ones.
     check: bool,
+    /// @brief Directory for the programs, if they are only written.
+    save: Option<PathBuf>,
 }
 
 /// @brief Reads the arguments.
@@ -58,6 +60,7 @@ fn options(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
         json: None,
         compare: None,
         check: false,
+        save: None,
     };
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
@@ -72,6 +75,7 @@ fn options(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
             "--json" => options.json = Some(value()?.into()),
             "--compare" => options.compare = Some(value()?.into()),
             "--check" => options.check = true,
+            "--save" => options.save = Some(value()?.into()),
             _ => return Err(format!("bench does not take {arg}")),
         }
     }
@@ -213,6 +217,23 @@ fn measure_all(loads: &[Load], rounds: usize) -> Result<Report, String> {
     })
 }
 
+/// @brief Writes the programs as files, for whoever measures processes.
+///
+/// @param loads The programs.
+///
+/// @param directory Where they go. Each file has the name of its program.
+///
+/// @return Nothing.
+///
+/// @retval `Err(_)` One cannot be written.
+fn save(loads: &[Load], directory: &Path) -> Result<(), String> {
+    for load in loads {
+        let path = directory.join(load.name);
+        fs::write(&path, &load.file).map_err(|error| format!("{}: {error}", path.display()))?;
+    }
+    Ok(())
+}
+
 /// @brief Does what the arguments ask for.
 ///
 /// @return Nothing.
@@ -227,6 +248,9 @@ fn work() -> Result<(), String> {
         if loads.is_empty() {
             return Err(format!("there is no program {only}"));
         }
+    }
+    if let Some(directory) = &options.save {
+        return save(&loads, directory);
     }
     let report = measure_all(&loads, options.rounds)?;
     println!("{}", report.text());
@@ -264,7 +288,7 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::{measure_all, options};
+    use super::{measure_all, options, save};
     use crate::loads::{Load, program};
 
     #[test]
@@ -292,6 +316,8 @@ mod tests {
         let row = &report.rows[0];
         assert_eq!((report.rounds, row.counts.instructions), (3, 3));
         assert_eq!(row.speeds.len(), 2);
+        let missing = std::path::Path::new("/nowhere/at/all");
+        assert!(save(&[load(&[0xf4])], missing).is_err());
         // ud2 is not an end of its own.
         assert!(measure_all(&[load(&[0x0f, 0x0b])], 1).is_err());
     }

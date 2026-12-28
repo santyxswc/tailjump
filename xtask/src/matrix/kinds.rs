@@ -17,6 +17,7 @@ use tailjump::UnpackVerdict;
 
 use super::table::grouped;
 use super::{Cell, Upx};
+use crate::samples::Sample;
 
 /// @brief A kind of packed program. Each sample is of one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -55,25 +56,43 @@ impl Cell {
     ///
     /// @return The kind.
     pub fn kind(&self) -> Kind {
-        let sample = &self.sample;
+        Kind::of(&self.sample)
+    }
+}
+
+impl Kind {
+    /// @brief Tells the kind of a sample.
+    ///
+    /// @param sample The sample.
+    ///
+    /// @return The kind.
+    pub fn of(sample: &Sample) -> Self {
         let edited = sample.edit.is_some();
         if sample.kind == "library" {
-            Kind::Library
+            Self::Library
         } else if sample.stub.is_some() {
-            Kind::Stub
+            Self::Stub
         } else if !sample.is_static() {
             if edited {
-                Kind::DynamicEdited
+                Self::DynamicEdited
             } else {
-                Kind::Dynamic
+                Self::Dynamic
             }
         } else if sample.toolchain() != "C, musl" {
-            Kind::Toolchain
+            Self::Toolchain
         } else if edited {
-            Kind::Edited
+            Self::Edited
         } else {
-            Kind::Untouched
+            Self::Untouched
         }
+    }
+
+    /// @brief Describes it for the tables.
+    ///
+    /// @return A few words.
+    pub fn name(self) -> &'static str {
+        let known = RECORDED.iter().find(|(kind, ..)| *kind == self);
+        known.map_or("libraries", |(_, name, ..)| name)
     }
 }
 

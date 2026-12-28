@@ -15,8 +15,11 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use iced_x86::Code;
+
 use crate::compare::{Difference, Line, changed_by_fault, differences, without_undefined};
 use crate::explain::{Disagreement, Explanation, explain};
+use crate::operation::{REFUSED, forms};
 use crate::{Case, End, Generator, MachineState, Outcome, Processor, Subject, Vendor, reduce};
 
 /// @brief The processors of one thread.
@@ -31,6 +34,10 @@ pub struct Plan {
     pub first: u32,
     /// @brief How many cases of each one.
     pub cases: u32,
+    /// @brief How many cases every encoding needs in which both processors gave
+    /// an answer. An operation goes on after its cases until all of its encodings
+    /// have them. With 0 it stops there.
+    pub least: u32,
     /// @brief The seed.
     pub seed: u64,
     /// @brief How many threads. Each one has its own processors.
@@ -87,6 +94,9 @@ pub struct Verdict {
     pub unsupported: Option<String>,
     /// @brief What is not explained.
     pub problems: Vec<Problem>,
+    /// @brief The encoding, unless it is not under test or is too long for a
+    /// processor, which says nothing about it.
+    code: Option<Code>,
     /// @brief The vendor of the processor of the machine, if it takes part.
     vendor: Option<Vendor>,
 }
@@ -117,9 +127,11 @@ pub fn judge(
         comparisons: Vec::new(),
         unsupported: None,
         problems: Vec::new(),
+        code: None,
         vendor,
     };
     let subject = Subject::new(code, before);
+    verdict.code = subject.as_ref().and_then(Subject::code);
     if subject.is_none() {
         // Without knowing the instruction, nothing can be masked.
         verdict.problems.push(Problem {
@@ -374,6 +386,9 @@ pub struct Report {
     pub explanations: BTreeMap<(Pair, &'static str), u64>,
     /// @brief How many cases of each encoding were not supported.
     pub unsupported: BTreeMap<String, u64>,
+    /// @brief How many cases of each encoding both processors answered, for every
+    /// two of them. One that a processor never answers has a zero.
+    pub answered: BTreeMap<Pair, BTreeMap<Code, u64>>,
     /// @brief The first failures of each operation.
     pub failures: Vec<Failure>,
     /// @brief How many cases were executed. In a sequence each step is one.
@@ -471,7 +486,16 @@ fn one_operation(plan: &Plan, operation: &'static str, processors: &mut Processo
     let generator = Generator::new(plan.seed);
     let mut report = Report::default();
     let mut shapes: Vec<Vec<String>> = Vec::new();
-    for index in plan.first..plan.first.saturating_add(plan.cases) {
+    let of_each = u64::from(plan.least);
+    let codes = forms(operation);
+    for index in plan.first..plan.first.saturating_add(most(plan, codes.len())) {
+        let done = index - plan.first;
+        if done >= plan.cases
+            && done.is_multiple_of(ROUND)
+            && report.lacking(codes, of_each).is_empty()
+        {
+            break;
+        }
         let Some(case) = generator.case(operation, index) else {
             break;
         };
@@ -499,6 +523,56 @@ fn one_operation(plan: &Plan, operation: &'static str, processors: &mut Processo
         }
     }
     report
+}
+
+/// @brief After how many cases an operation looks again at what its encodings lack.
+const ROUND: u32 = 256;
+
+/// @brief The most cases that an operation can have.
+///
+/// @param plan What to run.
+///
+/// @param codes How many encodings it has.
+///
+/// @return The cases of the plan, or four times what its encodings need. They
+/// take turns, but the bytes of a case can turn out to be another one.
+fn most(plan: &Plan, codes: usize) -> u32 {
+    let needed = u32::try_from(codes).unwrap_or(u32::MAX);
+    let needed = needed.saturating_mul(plan.least).saturating_mul(4);
+    plan.cases.max(needed)
+}
+
+/// @brief An encoding that has too few cases with an answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lacking {
+    /// @brief The two processors.
+    pub between: Pair,
+    /// @brief The encoding.
+    pub code: Code,
+    /// @brief The cases that it has.
+    pub cases: u64,
+}
+
+impl fmt::Display for Lacking {
+    /// @brief Writes it as the manuals do.
+    ///
+    /// @param f Destination.
+    ///
+    /// @return The result of writing.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (one, other) = self.between;
+        write!(f, "{one} / {other}: {}: {}", name(self.code), self.cases)
+    }
+}
+
+/// @brief Writes an encoding as the manuals do.
+///
+/// @param code The encoding.
+///
+/// @return The instruction and its bytes.
+fn name(code: Code) -> String {
+    let info = code.op_code();
+    format!("{} ({})", info.instruction_string(), info.op_code_string())
 }
 
 /// @brief The vendor of the processor of the machine.
@@ -585,6 +659,12 @@ impl Report {
         for (form, count) in other.unsupported {
             *self.unsupported.entry(form).or_default() += count;
         }
+        for (pair, codes) in other.answered {
+            let answered = self.answered.entry(pair).or_default();
+            for (code, count) in codes {
+                *answered.entry(code).or_default() += count;
+            }
+        }
         self.executed += other.executed;
         self.sequences += other.sequences;
         self.whole += other.whole;
@@ -615,6 +695,11 @@ impl Report {
         for comparison in &verdict.comparisons {
             let pair = comparison.between;
             self.of(pair, operation).count(comparison.status);
+            if let Some(code) = verdict.code {
+                let answered = self.answered.entry(pair).or_default();
+                let answers = comparison.status != Status::Unsupported;
+                *answered.entry(code).or_default() += u64::from(answers);
+            }
             for entry in &comparison.explanations {
                 *self.explanations.entry((pair, entry.id)).or_default() += 1;
             }
@@ -674,6 +759,62 @@ impl Report {
             total.add(counts);
         }
         total
+    }
+
+    /// @brief Lists the encodings that have too few cases with an answer.
+    ///
+    /// @param codes The encodings.
+    ///
+    /// @param least How many each one needs.
+    ///
+    /// @return Those that have fewer with some two processors, without what is
+    /// known to be refused.
+    fn lacking(&self, codes: &[Code], least: u64) -> Vec<Lacking> {
+        let mut lacking = Vec::new();
+        for (pair, answered) in &self.answered {
+            for code in codes {
+                let cases = answered.get(code).copied().unwrap_or_default();
+                if cases < least && !REFUSED.contains(code) {
+                    lacking.push(Lacking {
+                        between: *pair,
+                        code: *code,
+                        cases,
+                    });
+                }
+            }
+        }
+        lacking
+    }
+
+    /// @brief Lists the encodings of a plan that have too few cases.
+    ///
+    /// @param plan What was run.
+    ///
+    /// @return The encodings, for every two processors. It is empty if all of
+    /// them have what the plan asks for.
+    #[must_use]
+    pub fn short_of(&self, plan: &Plan) -> Vec<Lacking> {
+        let operations = plan.operations.iter();
+        let codes: Vec<Code> = operations.flat_map(|name| forms(name)).copied().collect();
+        self.lacking(&codes, u64::from(plan.least))
+    }
+
+    /// @brief Finds the encoding with the fewest cases for two processors.
+    ///
+    /// @param pair The two processors.
+    ///
+    /// @return How many encodings there are, and the fewest cases, with the name
+    /// of the encoding that has them. What is known to be refused is not in them.
+    /// `None` if there is none.
+    #[must_use]
+    pub fn fewest(&self, pair: Pair) -> Option<(usize, u64, String)> {
+        let answered = self.answered.get(&pair)?.iter();
+        let mut known: Vec<_> = answered
+            .filter(|(code, _)| !REFUSED.contains(code))
+            .collect();
+        known.sort_by_key(|(_, count)| **count);
+        let (code, least) = known.first()?;
+        Some((known.len(), **least, name(**code)))
     }
 
     /// @brief Tells whether every case was executed and none failed.
@@ -738,6 +879,12 @@ impl fmt::Display for Report {
                 if of == pair {
                     writeln!(f, "explained by {id}: {count}")?;
                 }
+            }
+            if let Some((codes, least, name)) = self.fewest(*pair) {
+                writeln!(
+                    f,
+                    "{codes} encodings; the one with the fewest answers has {least}: {name}"
+                )?;
             }
             writeln!(f)?;
         }
@@ -814,9 +961,51 @@ mod tests {
             operations: vec!["add", "nop"],
             first: 0,
             cases: 200,
+            least: 0,
             seed: 1,
             jobs,
         }
+    }
+
+    #[test]
+    fn an_operation_goes_on_until_each_encoding_has_enough() {
+        let pair = ("a", "b");
+        let plan = Plan {
+            cases: 10,
+            least: 30,
+            ..plan(2)
+        };
+        let report = run(&plan, &|| two(0)).unwrap();
+        assert_eq!(report.short_of(&plan), []);
+        let (codes, least, _) = report.fewest(pair).unwrap();
+        assert_eq!(codes, forms("add").len() + forms("nop").len());
+        assert!(least >= 30, "{least}");
+        // Without it there are only the cases of the plan.
+        let few = run(
+            &Plan {
+                least: 0,
+                ..plan.clone()
+            },
+            &|| two(0),
+        )
+        .unwrap();
+        assert_eq!(few.total(pair).cases, 20);
+        let lacking = few.short_of(&plan);
+        let text = lacking[0].to_string();
+        assert!(text.starts_with("a / b: ") && text.contains(" ("), "{text}");
+    }
+
+    #[test]
+    fn an_encoding_that_is_known_to_be_refused_is_not_lacking() {
+        let mut report = Report::default();
+        assert_eq!(report.fewest(("a", "b")), None);
+        let codes = forms("loop");
+        assert!(REFUSED.iter().all(|code| codes.contains(code)));
+        let answered = report.answered.entry(("a", "b")).or_default();
+        answered.extend(codes.iter().map(|code| (*code, 0)));
+        assert_eq!(report.lacking(codes, 5).len(), codes.len() - REFUSED.len());
+        let (known, least, _) = report.fewest(("a", "b")).unwrap();
+        assert_eq!((known, least), (codes.len() - REFUSED.len(), 0));
     }
 
     #[test]

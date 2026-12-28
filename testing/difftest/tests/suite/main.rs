@@ -350,6 +350,7 @@ fn a_short_campaign_passes() {
         operations: difftest::operations(),
         first: 0,
         cases: cases(),
+        least: 0,
         seed: 1,
         jobs: 1,
     };

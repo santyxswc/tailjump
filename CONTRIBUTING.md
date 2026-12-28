@@ -63,7 +63,7 @@ What an instruction does is not checked only against what its author understood 
 
 ```sh
 ./dev.sh cargo xtask difftest                           # a minute the first time, to compile Unicorn
-./dev.sh cargo xtask difftest --cases 10000 --sequences 100000   # what CI runs, a minute more
+./dev.sh cargo xtask difftest --cases 10000 --least 10000 --sequences 100000   # what CI runs, minutes more
 ./dev.sh cargo xtask difftest --only adc --seed 7 --save target/failures
 ./dev.sh cargo xtask difftest --only sequence --index 5  # one sequence again
 ./dev.sh cargo xtask difftest --reference native        # without compiling Unicorn

@@ -37,5 +37,8 @@ Decisions that shape tailjump, written in the [MADR](https://adr.github.io/madr/
 | [0033](0033-confine-the-process-before-the-analysis.md) | Confine the process with Landlock and seccomp before it looks at the file, or do not look at it |
 | [0034](0034-an-image-made-from-the-released-archives.md) | Make the container image from the released archives, with nothing else in it |
 | [0036](0036-recent-pages-and-a-speed-guard-of-counts.md) | Remember where the recent pages are, and guard the speed with counts and not with time |
+| [0037](0037-compare-with-other-tools-in-an-image-apart.md) | Compare with other tools on the same samples, in an image apart, with one judge |
+| [0038](0038-count-the-fuzzing-that-was-done.md) | Count the processor time of the fuzzing that was done, and do not promise it |
+| [0039](0039-the-least-number-of-cases-is-for-each-encoding.md) | Ask for a least number of cases for each encoding, and not for each instruction |
 
 A record is not edited once accepted, except to fix errors. A decision that changes gets a new record that supersedes the old one.

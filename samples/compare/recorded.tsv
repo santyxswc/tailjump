@@ -1,0 +1,63 @@
+# tool	group	samples	file	entry	segments	runs	right
+qiling	dynamic, as UPX made them	46	2	2	2	2	2
+qiling	dynamic, edited afterwards	42	0	0	0	0	0
+qiling	libraries	13	0	0	0	0	0
+qiling	packed by toypack	132	132	132	132	132	132
+qiling	packed with another stub	70	0	0	0	0	0
+qiling	static, as UPX made them	174	72	72	72	72	72
+qiling	static, edited afterwards	196	80	80	80	80	80
+qiling	static, other compilers	48	24	24	24	24	24
+qiling-complete	dynamic, as UPX made them	46	46	46	46	46	46
+qiling-complete	dynamic, edited afterwards	42	42	42	42	42	42
+qiling-complete	libraries	13	0	0	0	0	0
+qiling-complete	packed by toypack	132	132	132	132	132	132
+qiling-complete	packed with another stub	70	70	70	70	70	70
+qiling-complete	static, as UPX made them	174	174	174	174	174	174
+qiling-complete	static, edited afterwards	196	192	192	192	192	192
+qiling-complete	static, other compilers	48	48	48	48	48	48
+qiling-complete-run	dynamic, as UPX made them	46	0	0	0	0	36
+qiling-complete-run	dynamic, edited afterwards	42	0	0	0	0	42
+qiling-complete-run	packed by toypack	132	0	0	0	0	132
+qiling-complete-run	packed with another stub	70	0	0	0	0	60
+qiling-complete-run	static, as UPX made them	174	0	0	0	0	174
+qiling-complete-run	static, edited afterwards	196	0	0	0	0	192
+qiling-complete-run	static, other compilers	48	0	0	0	0	24
+qiling-run	dynamic, as UPX made them	46	0	0	0	0	0
+qiling-run	dynamic, edited afterwards	42	0	0	0	0	0
+qiling-run	packed by toypack	132	0	0	0	0	132
+qiling-run	packed with another stub	70	0	0	0	0	0
+qiling-run	static, as UPX made them	174	0	0	0	0	72
+qiling-run	static, edited afterwards	196	0	0	0	0	80
+qiling-run	static, other compilers	48	0	0	0	0	12
+tailjump	dynamic, as UPX made them	46	46	46	46	46	46
+tailjump	dynamic, edited afterwards	42	42	42	42	42	42
+tailjump	libraries	13	0	0	0	0	0
+tailjump	packed by toypack	132	132	132	132	132	132
+tailjump	packed with another stub	70	70	70	70	70	70
+tailjump	static, as UPX made them	174	174	174	174	174	174
+tailjump	static, edited afterwards	196	196	196	196	196	196
+tailjump	static, other compilers	48	48	48	48	48	48
+upx	dynamic, as UPX made them	46	46	46	46	46	46
+upx	dynamic, edited afterwards	42	9	9	9	9	9
+upx	libraries	13	13	13	13	13	13
+upx	packed by toypack	132	0	0	0	0	0
+upx	packed with another stub	70	21	21	21	21	21
+upx	static, as UPX made them	174	174	174	174	174	174
+upx	static, edited afterwards	196	41	41	41	41	41
+upx	static, other compilers	48	48	48	48	48	48
+upx-recovery-tool	dynamic, as UPX made them	46	38	38	38	38	38
+upx-recovery-tool	dynamic, edited afterwards	42	9	9	9	9	9
+upx-recovery-tool	libraries	13	0	0	0	0	0
+upx-recovery-tool	packed by toypack	132	0	0	0	0	0
+upx-recovery-tool	packed with another stub	70	21	21	21	21	21
+upx-recovery-tool	static, as UPX made them	174	164	164	164	164	164
+upx-recovery-tool	static, edited afterwards	196	54	54	54	54	54
+upx-recovery-tool	static, other compilers	48	28	28	28	28	28
+upx-unpacker	dynamic, as UPX made them	46	46	46	46	46	46
+upx-unpacker	dynamic, edited afterwards	42	42	42	42	42	42
+upx-unpacker	libraries	13	13	13	13	13	13
+upx-unpacker	packed by toypack	132	0	0	0	0	0
+upx-unpacker	packed with another stub	70	35	35	35	35	35
+upx-unpacker	static, as UPX made them	174	174	174	174	174	174
+upx-unpacker	static, edited afterwards	196	184	184	184	184	184
+upx-unpacker	static, other compilers	48	48	48	48	48	48

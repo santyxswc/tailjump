@@ -2,7 +2,9 @@
 # @brief Fuzzes the parser, the loader, the decoder, the disassembly, the
 #        execution of instructions, the system calls and the traces on hostile
 #        input: a minute for each target on every change to them, and half an
-#        hour for each one once a week, from what the other weeks found.
+#        hour in four processes for each one once a week, from what the other
+#        campaigns found. A campaign can be started by hand for longer, and the
+#        ledger adds up the processor time of all of them.
 # @author Santiago Caicedo
 # @date 2026-12-24
 # @since 0.1.0
@@ -41,16 +43,21 @@ on:
   workflow_dispatch:
     inputs:
       seconds:
-        description: Seconds of fuzzing for each target
+        description: Seconds of fuzzing for each target, 19800 at most
         type: number
         default: 1800
+      workers:
+        description: Processes for each target at the same time
+        type: number
+        default: 4
 
 permissions:
   contents: read
 
 concurrency:
   group: fuzz-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A campaign that was started is not thrown away by the next one, which waits.
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
 
 # Named explicitly, GitHub runs bash with `-o pipefail`.
 defaults:
@@ -102,27 +109,31 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # Four jobs at the same time. What a target found the other weeks is where it
+  # A job for each target. What it found in the other campaigns is where it
   # starts: the cache keeps it, and it is not in the repository. A failure of the
   # cache only makes the campaign start from the seeds.
   campaign:
-    name: Long campaign (${{ matrix.part }})
+    name: Long campaign (${{ matrix.target }})
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    # Three targets of half an hour, and the builds.
-    timeout-minutes: 180
+    # The most that GitHub gives to a job. Five and a half hours are for fuzzing.
+    timeout-minutes: 360
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - part: files
-            targets: parse headers truncate
-          - part: programs
-            targets: load write trace
-          - part: code
-            targets: decode disassemble step
-          - part: execution
-            targets: run syscall unpack
+        target:
+          - parse
+          - headers
+          - truncate
+          - decode
+          - load
+          - disassemble
+          - step
+          - run
+          - syscall
+          - write
+          - unpack
+          - trace
     steps:
       - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
@@ -140,34 +151,111 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: fuzz/corpus
-          key: fuzz-corpus-${{ matrix.part }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: fuzz-corpus-${{ matrix.part }}-
-      - name: Run the fuzz targets
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
+      - name: Run the fuzz target
         env:
           REQUESTED_SECONDS: ${{ inputs.seconds }}
-          TARGETS: ${{ matrix.targets }}
+          REQUESTED_WORKERS: ${{ inputs.workers }}
+          TARGET: ${{ matrix.target }}
+          TAILJUMP_MEMORY: 12g
         run: |
           seconds=${REQUESTED_SECONDS:-1800}
-          case $seconds in
+          workers=${REQUESTED_WORKERS:-4}
+          case $seconds$workers in
             *[!0-9]*)
-              echo "::error::seconds must be a whole number"
+              echo "::error::seconds and workers must be whole numbers"
               exit 1
               ;;
           esac
-          read -ra targets <<< "$TARGETS"
-          ./dev.sh nightly sh fuzz/run.sh "$seconds" "${targets[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
-      # Also after a failure: the inputs of the other targets are good.
+          if [ "$seconds" -gt 19800 ]; then
+            echo "::error::a job ends after six hours, so 19800 seconds is the most"
+            exit 1
+          fi
+          mkdir -p ledger
+          ./dev.sh nightly env LEDGER="/work/ledger/$TARGET.tsv" WORKERS="$workers" \
+            REVISION="$GITHUB_SHA" sh fuzz/run.sh "$seconds" "$TARGET" | tee -a "$GITHUB_STEP_SUMMARY"
+      # Also after a failure: what was found is good.
       - name: Keep the corpus for the next campaign
         if: ${{ !cancelled() }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: fuzz/corpus
-          key: fuzz-corpus-${{ matrix.part }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Keep the line of the ledger
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-line-${{ matrix.target }}
+          path: ledger/
+          if-no-files-found: warn
+          retention-days: 90
       - name: Keep the reproducers
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: fuzz-reproducers-${{ matrix.part }}
+          name: fuzz-reproducers-${{ matrix.target }}
           path: fuzz/artifacts/
           if-no-files-found: ignore
+          retention-days: 90
+
+  # Adds the campaign to the ledger of the ones before. The ledger is an artifact
+  # of each campaign with all the lines, so the last one has everything. It is
+  # kept for 90 days and there is a campaign each week. The line of each job has
+  # its run and its attempt, so that nothing is counted twice.
+  ledger:
+    name: Add up the campaigns
+    needs: campaign
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read # to download the ledger of the campaign before
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the lines of this campaign
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: fuzz-line-*
+          path: lines
+          merge-multiple: true
+      # Not finding one is only right the first time, so it is said.
+      - name: Download the ledger of the campaign before
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p before
+          runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow fuzz.yml --branch main --limit 100 \
+            --json databaseId,event \
+            --jq '.[] | select(.event == "schedule" or .event == "workflow_dispatch") | .databaseId')
+          for run in $runs; do
+            if gh run download "$run" --repo "$GITHUB_REPOSITORY" --name fuzz-ledger --dir before; then
+              echo "The campaigns until run $run are in the ledger."
+              exit 0
+            fi
+          done
+          echo "::warning::There is no ledger of another campaign, so this one is the first"
+      - name: Add the lines and write the table
+        run: |
+          mkdir -p ledger
+          touch before/ledger.tsv
+          for file in lines/*.tsv; do
+            sed "s/\$/\t$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/" "$file"
+          done | sort -u before/ledger.tsv - > ledger/ledger.tsv
+          {
+            echo '## Processor time of all the campaigns'
+            echo
+            sh fuzz/ledger.sh ledger/ledger.tsv
+          } | tee ledger/ledger.md | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-ledger
+          path: ledger/
+          if-no-files-found: error
           retention-days: 90

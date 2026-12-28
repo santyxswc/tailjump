@@ -14,6 +14,7 @@ label=project=tailjump
 stable_image=tailjump-dev:stable
 nightly_image=tailjump-dev:nightly
 samples_image=tailjump-samples:latest
+compare_image=tailjump-compare:latest
 # Each checkout builds into its own volume. Every checkout is mounted at the
 # same path inside the container, and cargo decides what is up to date by path
 # and time: two checkouts sharing one build directory could each run what the
@@ -28,8 +29,8 @@ usage() {
     cat <<'USAGE'
 usage: ./dev.sh <command> [arguments]
 
-  images [NAME...]       build the images; all of them, or only those named
-                         (stable, nightly, samples)
+  images [NAME...]       build the images named: stable, nightly, samples and
+                         compare; without names, all but compare
   fetch [--unlocked] [DIR | --manifest-path FILE]
                          download dependencies and, for the workspace itself,
                          the advisory database (the only command with network);
@@ -43,6 +44,8 @@ usage: ./dev.sh <command> [arguments]
   CMD...                 same as run
   nightly CMD...         run a command in the nightly image, without network
   samples CMD...         run a command in the samples image, without network
+  compare CMD...         run a command in the image with the tools that tailjump
+                         is compared with, without network
   disk                   show the disk used by images and volumes
   clean [--all]          remove the build volume of this checkout; with --all
                          the build volumes of every checkout, the registry
@@ -63,7 +66,10 @@ die() {
 
 # Stops with a hint when an image has not been built yet.
 require_image() {
-    docker image inspect "$1" >/dev/null 2>&1 || die "$1 is missing, run ./dev.sh images"
+    docker image inspect "$1" >/dev/null 2>&1 && return 0
+    name=${1#tailjump-}
+    name=${name#dev:}
+    die "$1 is missing, run ./dev.sh images ${name%:latest}"
 }
 
 # Creates a labelled volume on first use and hands it to the calling user.
@@ -135,7 +141,7 @@ offline() {
     cargo_sandbox "$image" --network=none --env CARGO_NET_OFFLINE=true "$image" "$@"
 }
 
-# Builds one image; the argument is stable, nightly or samples.
+# Builds one image; the argument is stable, nightly, samples or compare.
 build_image() {
     case $1 in
         stable)
@@ -150,11 +156,15 @@ build_image() {
             docker build --label "$label" --tag "$samples_image" \
                 --file "$root/builder/samples.Dockerfile" "$root"
             ;;
-        *) die "unknown image $1 (stable, nightly or samples)" ;;
+        compare)
+            docker build --label "$label" --tag "$compare_image" \
+                --file "$root/builder/compare.Dockerfile" "$root/builder"
+            ;;
+        *) die "unknown image $1 (stable, nightly, samples or compare)" ;;
     esac
 }
 
-# Builds the images named, or the three of them.
+# Builds the images named, or the three that the development needs.
 build_images() {
     [ $# -gt 0 ] || set -- stable nightly samples
     for name in "$@"; do
@@ -257,7 +267,7 @@ clean() {
             esac
         done
     remove_volume "$cargo_volume"
-    for image in "$nightly_image" "$stable_image" "$samples_image"; do
+    for image in "$nightly_image" "$stable_image" "$samples_image" "$compare_image"; do
         if docker image inspect "$image" >/dev/null 2>&1; then
             docker image rm "$image"
         fi
@@ -273,7 +283,7 @@ remove_volume() {
 
 command=${1:-help}
 case $command in
-    images | fetch | run | nightly | samples | disk | clean | help) [ $# -eq 0 ] || shift ;;
+    images | fetch | run | nightly | samples | compare | disk | clean | help) [ $# -eq 0 ] || shift ;;
     -h | --help) command=help ;;
     -*) die "unknown option $command" ;;
     *) command=run ;;
@@ -288,6 +298,11 @@ case $command in
         [ $# -gt 0 ] || die "no command given"
         require_image "$samples_image"
         sandbox --network=none "$samples_image" "$@"
+        ;;
+    compare)
+        [ $# -gt 0 ] || die "no command given"
+        require_image "$compare_image"
+        sandbox --network=none "$compare_image" "$@"
         ;;
     disk) disk ;;
     clean) clean "$@" ;;

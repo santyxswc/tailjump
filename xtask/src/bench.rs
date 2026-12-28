@@ -15,10 +15,10 @@
 use std::fs;
 use std::process::Command;
 
-use crate::{matrix, workspace};
+use crate::{matrix, processes, workspace};
 
 /// @brief The document with the results.
-const DOCUMENT: &str = "docs/performance.md";
+pub const DOCUMENT: &str = "docs/performance.md";
 
 /// @brief What the arguments ask for.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -27,6 +27,8 @@ struct Options {
     cpu: Option<u32>,
     /// @brief Whether to measure Unicorn.
     unicorn: bool,
+    /// @brief Whether to measure whole processes, with other emulators.
+    rivals: bool,
     /// @brief Whether to put the tables in the document.
     write: bool,
     /// @brief The other arguments.
@@ -46,6 +48,7 @@ fn options(args: &[String]) -> Result<Options, String> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--unicorn" => options.unicorn = true,
+            "--rivals" => options.rivals = true,
             "--write-doc" => options.write = true,
             "--cpu" => {
                 let number = args.next().and_then(|number| number.parse().ok());
@@ -67,6 +70,12 @@ fn options(args: &[String]) -> Result<Options, String> {
 pub fn run(args: &[String]) -> Result<(), String> {
     let options = options(args)?;
     let root = workspace::root()?;
+    if options.rivals {
+        if options.unicorn || !options.rest.is_empty() {
+            return Err("--rivals only goes with --cpu and --write-doc".to_owned());
+        }
+        return processes::run(&root, options.cpu, options.write);
+    }
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let mut build = Command::new(cargo);
     build.current_dir(&root);
@@ -123,6 +132,7 @@ mod tests {
         let expected = Options {
             cpu: Some(3),
             unicorn: true,
+            rivals: false,
             write: true,
             rest: vec!["--rounds".to_owned(), "5".to_owned()],
         };
@@ -130,5 +140,6 @@ mod tests {
         assert_eq!(read(&args), Ok(expected));
         assert_eq!(read(&[]), Ok(Options::default()));
         assert!(read(&["--cpu", "x"]).is_err());
+        assert!(read(&["--rivals"]).is_ok_and(|options| options.rivals));
     }
 }

@@ -224,7 +224,7 @@ jobs:
   difftest:
     name: Compare the reference processors
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
@@ -249,7 +249,8 @@ jobs:
           --locked --features bench/unicorn,difftest/unicorn --no-fail-fast
       # The same cases are executed by the processor of this runner, by Unicorn and
       # by the emulator, inside the container: no network, no capabilities and an
-      # unprivileged user. A difference without an explanation fails the step.
+      # unprivileged user. A difference without an explanation fails the step, and
+      # so does an encoding with fewer than 10,000 cases.
       # What the processor of the runner is, is in the report (docs/fidelity.md).
       # Runners have processors of both vendors and nobody chooses which, so this
       # step also runs if the tests failed: the report shows every kind of
@@ -259,7 +260,7 @@ jobs:
         run: |
           {
             echo '```text'
-            ./dev.sh cargo xtask difftest --cases 10000 --sequences 100000 2>&1 || { echo '```'; exit 1; }
+            ./dev.sh cargo xtask difftest --cases 10000 --least 10000 --sequences 100000 2>&1 || { echo '```'; exit 1; }
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/difftest.txt"
           if grep '^NOTICE:' "$RUNNER_TEMP/difftest.txt"; then
