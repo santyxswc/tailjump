@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `docs/labbook.md`: every group of the results as solved, not solved with its cause, or out of scope. `cargo xtask labbook` makes it from the tables, and fails if a gap has no cause.
 - `demo/demo.sh`, two demonstrations that print their commands: a file that `upx -d` refuses, and a YARA rule before and after. The CI repeats them and compares what they print.
 - `cargo xtask links` checks the links between the documents, without network.
+- The ten crates are on crates.io, from 0.7.0 on: `cargo install tailjump-cli --locked`. The registry accepts new versions only from the publishing workflow.
 
 ### Changed
 

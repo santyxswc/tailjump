@@ -91,6 +91,8 @@ tar -xzf "$archive"
 
 `gh attestation verify` fails unless the archive was built by the release workflow of this repository.
 
+The crates are on [crates.io](https://crates.io/crates/tailjump-cli) too. With a Rust toolchain, `cargo install tailjump-cli --locked` builds the same program from source, and `tailjump` is the library.
+
 There is also a container image for both, with the same programs, their licenses and nothing else: no shell, no libraries, and a user that is not root. This verifies it, and unpacks a file. `mkdir results` first:
 
 ```sh

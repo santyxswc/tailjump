@@ -194,7 +194,7 @@ One of the two references of the [differential tests](fidelity.md) is C code und
 - **Most dependencies are unaudited.** See the numbers above.
 - **The fuzz targets are outside part of the admission rules.** They are a workspace of their own, `fuzz/`. Its lock file is checked for advisories, licenses and sources, but `cargo vet` does not read it, and the ban on C code does not apply there, because libFuzzer is C++. Nothing in it reaches a release.
 - **Outgoing connections of the CI are recorded and not blocked.** harden-runner is in audit mode: it would show a strange connection afterwards.
-- **Nothing is on crates.io yet.** The workflow that publishes there exists and has not run. Until it does, the archives on the GitHub releases page and the container image are the only published forms.
+- **A crate from crates.io has no attestation.** The ten crates are there since 0.7.0, and the registry accepts new versions only from the publishing workflow, not from a token. What `cargo install` builds is checked against the lock file and the checksums of the registry, and nothing ties the result to the release workflow as `gh attestation verify` does for the archives and the image.
 - **GitHub is trusted.** It hosts the source, runs the build and signs the result. The reproducible build is the only check that does not depend on it.
 - **Two builds on one machine share its flaws.** They find differences caused by paths and by chance, and not a compiler that is itself compromised.
 - **One person can change anything.** No second person has to approve a change to the code or to this pipeline.
