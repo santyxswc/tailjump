@@ -65,8 +65,8 @@ fn every_mnemonic_is_listed_once() {
     let mut names: Vec<&str> = Mnemonic::ALL.iter().map(|m| m.name()).collect();
     // Entries with the same name are together, so this leaves one of each.
     names.dedup();
-    assert_eq!(names.len(), 53);
-    assert_eq!(written.len(), 50 + 3 * Condition::ALL.len());
+    assert_eq!(names.len(), 88);
+    assert_eq!(written.len(), 85 + 3 * Condition::ALL.len());
 }
 
 #[test]
@@ -105,6 +105,8 @@ fn sizes_and_factors_are_powers_of_two() {
         assert_eq!(width.mask().trailing_ones(), width.bits());
         assert_eq!(width.mask().count_ones(), width.bits());
     }
+    assert_eq!((Width::W128.bytes(), Width::W128.bits()), (16, 128));
+    assert_eq!(Width::W128.mask(), u64::MAX);
     let scales = [Scale::One, Scale::Two, Scale::Four, Scale::Eight];
     assert_eq!(scales.map(Scale::factor), [1, 2, 4, 8]);
 }
@@ -115,10 +117,10 @@ fn an_error_says_what_happened() {
     assert!(DecodeError::Invalid.to_string().contains("not a valid"));
     let unsupported = DecodeError::Unsupported {
         length: 2,
-        mnemonic: String::from("cpuid"),
+        mnemonic: String::from("emms"),
     };
     assert_eq!(
         unsupported.to_string(),
-        "this form of `cpuid` (2 bytes) is not supported"
+        "this form of `emms` (2 bytes) is not supported"
     );
 }

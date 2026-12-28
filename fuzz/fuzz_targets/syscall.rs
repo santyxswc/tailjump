@@ -51,7 +51,7 @@ fuzz_target!(|data: &[u8]| {
     let mut session = calls::Session::new(strict);
     while bytes.peek().is_some() {
         let index = usize::from(bytes.next().unwrap_or_default());
-        let call = match calls::NUMBERS.get(index % 32) {
+        let call = match calls::NUMBERS.get(index % 64) {
             Some(call) => *call,
             None => number(&mut bytes),
         };

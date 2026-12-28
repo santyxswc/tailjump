@@ -151,9 +151,9 @@ TAILJUMP_SECCOMP=unconfined ./dev.sh sh -c \
 
 `samples/disasm.sh` fails on a disagreement that no category of [docs/disassembly.md](docs/disassembly.md) explains. Find out which tool is right before adding one. `--operands DIR` leaves every operand that differs in `DIR`.
 
-`samples/run.sh` runs the programs that the emulator supports here and in the emulator, and compares them. When a sample that did not run starts to work, add it to that list, and update the table of [docs/running.md](docs/running.md).
+`samples/run.sh` runs every static sample here and in the emulator, and compares them. When a kind of sample that did not run starts to work, let the script expect it, and update the table of [docs/running.md](docs/running.md).
 
-`syscall-diff` runs each packed sample on the kernel and in the emulator, up to the original program, and compares the initial stack, the system calls and the memory. After a change to a system call, add its cases to `samples/src/calls.asm` too: it makes calls that are wrong on purpose, and `samples/run.sh` compares what they return here and in the emulator.
+`syscall-diff` runs each static sample on the kernel and in the emulator, and compares the initial stack, the system calls, how it ends, and the memory when a packed one gets to the original program. After a change to a system call, add its cases to `samples/src/calls.asm` or `samples/src/process.asm` too: they make calls that are wrong on purpose, and `samples/run.sh` compares what they return here and in the emulator.
 
 `matrix` unpacks every packed sample, compares the result with the original program and runs it. It fails if fewer samples are right than what `RECORDED` says in `xtask/src/matrix/mod.rs`. If a change makes the numbers better, or adds samples, write the tables of [docs/unpacking.md](docs/unpacking.md) again with `matrix --write-doc`. A number that gets worse is recorded only with its explanation there.
 

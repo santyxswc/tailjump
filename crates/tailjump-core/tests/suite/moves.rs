@@ -271,3 +271,68 @@ fn flags_and_nothing() {
         );
     }
 }
+
+#[test]
+fn cmpxchg_writes_one_of_its_two_registers() {
+    const OLD: u64 = 0xaaaa_aaaa_0000_0005;
+    let (ones, five) = (0xbbbb_bbbb_ffff_ffff, 0xcccc_cccc_0000_0005);
+    for (width, rax, after, new) in [
+        // Equal: the destination changes, and RAX does not, not even its upper
+        // half.
+        (W32, five, five, 0x2222_2222),
+        (W64, OLD, OLD, 0x2222_2222_2222_2222),
+        // Different: RAX changes, and the destination does not.
+        (W32, ones, 5, OLD),
+        (W64, five, OLD, OLD),
+        (W8, ones, 0xbbbb_bbbb_ffff_ff05, OLD),
+    ] {
+        let start = Machine::new()
+            .with(&[(Gpr::Rax, rax), (Gpr::Rbx, OLD)])
+            .with_memory(DATA, OLD);
+        let equal = rax & width.mask() == OLD & width.mask();
+        let from = reg(Gpr::Rdx, width);
+        let mut machine = start.clone();
+        machine.run(&inst(
+            Mnemonic::Cmpxchg,
+            width,
+            &[reg(Gpr::Rbx, width), from],
+        ));
+        assert_eq!(machine.gpr(Gpr::Rbx), new, "{width:?} {rax:#x}");
+        assert_eq!(machine.gpr(Gpr::Rax), after, "{width:?} {rax:#x}");
+        assert_eq!(machine.cpu.flags().contains(Flags::ZF), equal);
+        let mut machine = start.clone();
+        machine.run(&inst(Mnemonic::Cmpxchg, width, &[fixed(DATA, width), from]));
+        let stored = if equal {
+            new & width.mask()
+        } else {
+            OLD & width.mask()
+        };
+        assert_eq!(machine.peek(DATA) & width.mask(), stored);
+        assert_eq!(machine.gpr(Gpr::Rax), after, "{width:?} {rax:#x}");
+    }
+    // The flags are those of comparing RAX with the destination.
+    let operands = [reg(Gpr::Rbx, W8), reg(Gpr::Rdx, W8)];
+    let mut machine = Machine::new().with(&[(Gpr::Rax, 0), (Gpr::Rbx, 1)]);
+    machine.run(&inst(Mnemonic::Cmpxchg, W8, &operands));
+    let expected = Flags::CF | Flags::PF | Flags::AF | Flags::SF;
+    assert_eq!(machine.cpu.flags(), expected);
+}
+
+#[test]
+fn xadd_exchanges_and_adds() {
+    let values = [(Gpr::Rax, 0xffff_ffff_ffff_fff0), (Gpr::Rbx, 0x20)];
+    let start = Machine::new().with(&values).with_memory(DATA, 0x20);
+    let (rax, rbx) = (reg(Gpr::Rax, W32), reg(Gpr::Rbx, W32));
+    let mut machine = start.clone();
+    machine.run(&inst(Mnemonic::Xadd, W32, &[rax, rbx]));
+    assert_eq!(machine.gpr(Gpr::Rax), 0x10);
+    assert_eq!(machine.gpr(Gpr::Rbx), 0xffff_fff0);
+    assert_eq!(machine.cpu.flags(), Flags::CF);
+    let mut machine = start.clone();
+    machine.run(&inst(Mnemonic::Xadd, W32, &[fixed(DATA, W32), rax]));
+    assert_eq!((machine.peek(DATA), machine.gpr(Gpr::Rax)), (0x10, 0x20));
+    // The sum wins if both are the same register.
+    let mut machine = start;
+    machine.run(&inst(Mnemonic::Xadd, W32, &[rbx, rbx]));
+    assert_eq!(machine.gpr(Gpr::Rbx), 0x40);
+}

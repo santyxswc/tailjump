@@ -146,6 +146,7 @@ fn a_count_of_zero_does_nothing() {
             let mut expected = machine.cpu.clone();
             machine.run(&string(name, W8, width, Repeat::Rep));
             expected.set_rip(machine.cpu.rip());
+            expected.set_time_stamp(1);
             assert_eq!(machine.cpu, expected);
         }
     }

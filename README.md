@@ -60,7 +60,7 @@ output
   stdout  hello from tailjump
 ```
 
-It has limits of instructions, time, memory and output, and everything the program writes is escaped. Today it is enough for static programs without a C library: the rest give up without what the emulator lacks, and the report lists it. [What runs, what does not and why](docs/running.md) is written down.
+It has limits of instructions, time, memory and output, and everything the program writes is escaped. Today it is enough for static programs in C, plain or packed with UPX, unless they work with floating-point numbers. [What runs, what does not and why](docs/running.md) is written down.
 
 `unpack` goes one step further: it finds where the original program starts and writes it to a new file.
 
@@ -139,7 +139,7 @@ Unpacking does not rely on the packer's metadata. The emulator follows every byt
 
 ## Limitations today
 
-Many. `run` has the [instructions and system calls of this list](docs/support/x86-64-linux.md), so programs with a C library do not run to their end. `disasm` is a linear sweep, so data inside code is shown as instructions. `unpack` has only been measured on UPX and on programs written for it, and it only unpacks static programs. What 1.0 will and will not cover is in [ADR 0001](docs/adr/0001-scope-of-1-0.md). In short: 64-bit static ELF files for Linux on x86-64; no Windows or macOS samples, no 32-bit code, no threads, no x87 or AVX.
+Many. `run` has the [instructions and system calls of this list](docs/support/x86-64-linux.md), so dynamically linked programs do not start, and those that work with floating-point numbers stop there. `disasm` is a linear sweep, so data inside code is shown as instructions. `unpack` has only been measured on UPX and on programs written for it, and it only unpacks static programs. What 1.0 will and will not cover is in [ADR 0001](docs/adr/0001-scope-of-1-0.md). In short: 64-bit static ELF files for Linux on x86-64; no Windows or macOS samples, no 32-bit code, no threads, no x87 or AVX.
 
 tailjump is an emulator with declared limits, not a malware sandbox. That a sample unpacks says nothing about whether it is benign.
 

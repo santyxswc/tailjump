@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Static programs in C run to their end under `tailjump run`, with the output and the exit code of a real machine: those of musl, plain and packed with the four versions of UPX, and those of glibc that were tried. Programs that work with floating-point numbers stop at the first such instruction, with exit code 6. `docs/running.md` has the results.
+- The emulator says which processor it is: `cpuid` answers as a first-generation AMD Athlon 64, with SSE2 and nothing later, and `AT_HWCAP` says the same. An instruction that this processor does not have, such as those of AVX, raises an invalid opcode, and `SIGILL`. One that it has and the emulator does not still ends the run with exit code 6. `tailjump support` explains the three kinds.
+- The vector registers and the integer instructions of SSE2 that C programs were measured to use, and `bsr`, `btr`, `bts`, `cmpxchg`, `cpuid`, `cqo`, `idiv`, `rdtsc`, `rol`, `ror` and `xadd`. The differential tests compare the vector registers too.
+- Thirty-two system calls that a C library and small programs make, about the process, its clocks, its limits, signals, terminals and files. A signal handler is kept and never called. `connect` and `sendto` fail as in a machine without a network, and the library keeps the address that they were given.
+- A virtual clock that advances with the instructions, and random bytes from a seed, which the new option `--seed` of `tailjump run` and `tailjump unpack` changes. Two runs with the same options give the same report.
+- `cargo xtask syscall-diff` also compares every static sample, packed or not, up to its end.
+
+### Changed
+
+- `tailjump unpack` sees the whole run of the original program, because it no longer fails for lack of a C library. The answers on the 370 static samples of UPX are the same. The evidence is not: `last_transition` is weaker than it looked, and `docs/unpacking.md` says when.
+- `AT_RANDOM` has bytes that look random, and not a text. They are the same in each run, unless `--seed` changes them.
+
 ## [0.4.0] - 2026-12-27
 
 tailjump now unpacks. It runs a packed program in the emulator until the original one starts, and writes that one to a new file. On 370 static samples of UPX 3.96, 4.2.4, 5.0.0 and 5.3.1, the entry point and the segments are always those of the original, also in the 196 that were edited after packing, of which `upx -d` unpacks 41. It does not unpack dynamic programs or libraries, it has not been tried on other packers, and programs with a C library still do not run to their end.

@@ -1,0 +1,7 @@
+# The same with an EAX that is equal, so RAX stays whole.
+code 0f b1 cb
+rip 0x10000000
+rflags 0x202
+rax 0xffffffff00000002
+rcx 0x1
+rbx 0xffffffff00000002

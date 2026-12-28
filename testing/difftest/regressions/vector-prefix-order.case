@@ -1,0 +1,6 @@
+# movq xmm1, [rbx] with a prefix 66 before its F3.
+code 66 f3 0f 7e 0b
+rip 0x10000000
+rflags 0x202
+rbx 0x20000100
+xmm1 0xffffffffffffffffffffffffffffffff

@@ -17,7 +17,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use tailjump::{
-    AnalysisLimits, Outcome, RunLimit, RunOptions, UnpackOptions, UnpackVerdict, Unpacking, unpack,
+    AnalysisLimits, Outcome, RunLimit, RunOptions, UnpackOptions, UnpackVerdict, Unpacking, run,
+    unpack,
 };
 use tailjump_elf::{Header, Segment};
 
@@ -33,7 +34,7 @@ const HIDDEN: u32 = 0x40_3000;
 /// busy.
 const LONG: Duration = Duration::from_secs(60);
 
-/// @brief Unpacks a program of one segment, which has 16 MiB of memory.
+/// @brief Unpacks the program that [`program`] makes.
 ///
 /// @param code The code.
 ///
@@ -41,6 +42,18 @@ const LONG: Duration = Duration::from_secs(60);
 ///
 /// @return What was found.
 fn result(code: &[u8], options: &UnpackOptions) -> Unpacking {
+    let start = Instant::now();
+    let found = unpack(&program(code), options).expect("it starts");
+    assert!(start.elapsed() < LONG, "{:?}", start.elapsed());
+    found
+}
+
+/// @brief Makes a program of one segment, which has 16 MiB of memory.
+///
+/// @param code The code.
+///
+/// @return The file.
+fn program(code: &[u8]) -> Vec<u8> {
     let header = Header {
         e_entry: CODE,
         ..Header::default()
@@ -49,10 +62,7 @@ fn result(code: &[u8], options: &UnpackOptions) -> Unpacking {
         p_memsz: 16 << 20,
         ..load(DATA, code.len() as u64, RWX)
     };
-    let start = Instant::now();
-    let found = unpack(&file(header, &[segment], code), options).expect("it starts");
-    assert!(start.elapsed() < LONG, "{:?}", start.elapsed());
-    found
+    file(header, &[segment], code)
 }
 
 /// @brief Writes a program of nine bytes that ends with a code, and jumps to it.
@@ -125,6 +135,58 @@ fn a_packed_program_is_found_and_rebuilt() {
     let again = unpack(&rebuilt.contents, &UnpackOptions::default()).expect("it starts");
     assert_eq!(again.verdict, UnpackVerdict::NothingGenerated);
     assert_eq!(again.outcome, Outcome::Exited { code: 7 });
+}
+
+#[test]
+fn the_program_sees_the_same_machine_as_when_it_runs() {
+    // It ends with a byte that comes from the seed and from the clock:
+    // sub rsp, 16; getrandom(rsp, 1, 0); rdtsc; xor [rsp], al;
+    // movzx edi, byte [rsp]; mov eax, 60; syscall
+    let mut hidden = b"\x48\x83\xec\x10\xb8\x3e\x01\0\0\x48\x89\xe7\xbe\x01\0\0\0\x31\xd2\x0f\x05\
+        \x0f\x31\x30\x04\x24\x0f\xb6\x3c\x24\xb8\x3c\0\0\0\x0f\x05"
+        .to_vec();
+    hidden.resize(48, 0x90);
+    // It is copied with vector registers, and the first write is in two pages.
+    let target = HIDDEN + 0xff8;
+    let copies = 3 * 18;
+    let source = u32::try_from(CODE).expect("a low address") + copies + 7;
+    let mut code = Vec::new();
+    for offset in [0, 16, 32] {
+        // movdqu xmm0, [source]; movdqu [target], xmm0
+        code.extend(b"\xf3\x0f\x6f\x04\x25");
+        code.extend((source + offset).to_le_bytes());
+        code.extend(b"\xf3\x0f\x7f\x04\x25");
+        code.extend((target + offset).to_le_bytes());
+    }
+    // mov ecx, target; jmp rcx
+    code.push(0xb9);
+    code.extend(target.to_le_bytes());
+    code.extend(b"\xff\xe1");
+    code.extend(hidden);
+
+    let outcomes = [0, 1, 2].map(|seed| {
+        let options = UnpackOptions {
+            run: RunOptions {
+                seed,
+                ..RunOptions::default()
+            },
+            ..UnpackOptions::default()
+        };
+        let found = result(&code, &options);
+        assert_eq!(found, result(&code, &options));
+        let UnpackVerdict::Confirmed { address, .. } = found.verdict else {
+            panic!("{:?}", found.verdict);
+        };
+        assert_eq!(address.0, u64::from(target));
+        assert_eq!(found.layers[1].written, 48);
+        assert_eq!(found.unknown_system_calls.total, 0);
+        let ran = run(&program(&code), &options.run).expect("it starts");
+        assert_eq!(found.outcome, ran.outcome);
+        assert_eq!(found.instructions, ran.instructions);
+        found.outcome
+    });
+    assert_ne!(outcomes[0], outcomes[1]);
+    assert_ne!(outcomes[1], outcomes[2]);
 }
 
 #[test]

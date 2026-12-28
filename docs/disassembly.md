@@ -21,7 +21,7 @@ Each range is read from its first byte, one instruction after another. The next 
 
 | Line | Meaning |
 | --- | --- |
-| `0f a2   ! cpuid` | An instruction. The mark `!` says that the emulator does not execute it yet. It says nothing about the instruction being rare or suspicious |
+| `0f 77   ! emms` | An instruction. The mark `!` says that the emulator does not execute it: it is not here yet, or the processor that it says it is does not have it. It says nothing about the instruction being rare or suspicious |
 | `06   .byte 0x06` | A byte that does not start a valid instruction. The sweep continues at the next one. An instruction that the end of the range cuts is shown in this way too |
 | `... 4063 bytes of zeros skipped` | Zeros up to the end of a page, at least 16, and the whole pages of zeros after them. They would be `add byte ptr [rax],al` thousands of times |
 | `... 8192 bytes skipped: the file ends before them` | Pages of the mapping that are past the end of the file. A process that touches them receives `SIGBUS` |

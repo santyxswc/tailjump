@@ -26,6 +26,7 @@ use tailjump_linux::binfmt::{Launch, Layout, LoadError, StackError};
 use tailjump_linux::exec::{ExecError, Program, Started, exec};
 use tailjump_linux::files;
 use tailjump_linux::process::{Call, Process, Stream, UnknownCalls};
+use tailjump_linux::random::Random;
 use tailjump_linux::signal::Signal;
 use tailjump_linux::syscalls::{self, End};
 
@@ -37,10 +38,6 @@ use crate::text::FileText;
 /// @brief Instructions between two looks at the clock: a few hundredths of a
 /// second.
 pub(crate) const SLICE: NonZeroU64 = NonZeroU64::MIN.saturating_add((1 << 18) - 1);
-
-/// @brief The bytes at `AT_RANDOM`. They are always the same, so that a program
-/// that uses them does the same every time.
-const RANDOM: [u8; 16] = *b"tailjump AT_RAND";
 
 /// @brief The path that a program sees as its own if nobody gives another one.
 const PROGRAM_PATH: &[u8] = b"/home/user/program";
@@ -80,6 +77,10 @@ pub struct RunOptions {
     /// itself. It can read them and not write them. There is none by default,
     /// and no other file exists for the program.
     pub files: Vec<(Vec<u8>, Vec<u8>)>,
+    /// @brief Where the random bytes that the program receives come from: those
+    /// at `AT_RANDOM` and those of `getrandom`. The same seed gives the same
+    /// ones. 0 by default.
+    pub seed: u64,
     /// @brief The most instructions that are executed. Each iteration of a
     /// repeated string instruction is one. 500 million by default.
     pub max_instructions: u64,
@@ -107,6 +108,7 @@ impl Default for RunOptions {
             arguments: Vec::new(),
             environment: ENVIRONMENT.map(<[u8]>::to_vec).to_vec(),
             files: Vec::new(),
+            seed: 0,
             max_instructions: 500_000_000,
             timeout: Duration::from_secs(60),
             max_output: 1 << 20,
@@ -429,6 +431,7 @@ impl Emulation {
         let name = name.unwrap_or(&options.program_path).clone();
         let mut arguments = vec![name];
         arguments.extend_from_slice(&options.arguments);
+        let mut random = Random::new(options.seed);
         let started = exec(&Program {
             file,
             elf: &elf,
@@ -436,7 +439,7 @@ impl Emulation {
                 path: &options.program_path,
                 arguments: &arguments,
                 environment: &options.environment,
-                random: RANDOM,
+                random: random.block(),
             },
             files: &options.files,
             layout: Layout::default(),
@@ -460,7 +463,9 @@ impl Emulation {
         } = started.map_err(|error| no_run(error, options))?;
         Ok(Self {
             machine: Machine::new(cpu, space, IcedDecoder),
-            process: process.with_strict_calls(options.strict_syscalls),
+            process: process
+                .with_random(random)
+                .with_strict_calls(options.strict_syscalls),
         })
     }
 

@@ -74,7 +74,7 @@ pub struct Write {
     pub instruction: u64,
     /// @brief Address of the first byte written.
     pub address: u64,
-    /// @brief Number of bytes, from 1 to 8.
+    /// @brief Number of bytes, from 1 to 16.
     pub length: u8,
     /// @brief The pages that were reached, in order. The second one is there
     /// only if the write crosses into another page.

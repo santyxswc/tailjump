@@ -60,7 +60,7 @@ output
   stdout  hello from tailjump
 ```
 
-Tiene límites de instrucciones, tiempo, memoria y salida, y escapa todo lo que escribe el programa. Hoy alcanza para programas estáticos sin biblioteca de C: los demás se rinden sin lo que le falta al emulador, y el informe lo lista. Está documentado [qué corre, qué no y por qué](docs/running.md) (en inglés).
+Tiene límites de instrucciones, tiempo, memoria y salida, y escapa todo lo que escribe el programa. Hoy alcanza para programas estáticos en C, normales o empaquetados con UPX, salvo que trabajen con números de coma flotante. Está documentado [qué corre, qué no y por qué](docs/running.md) (en inglés).
 
 `unpack` va un paso más allá: encuentra dónde empieza el programa original y lo escribe en un archivo nuevo.
 
@@ -139,7 +139,7 @@ El desempaquetado no depende de los metadatos del packer. El emulador sigue cada
 
 ## Limitaciones hoy
 
-Muchas. `run` tiene las [instrucciones y syscalls de esta lista](docs/support/x86-64-linux.md), así que los programas con biblioteca de C no llegan a su final. `disasm` es un barrido lineal, así que los datos que haya dentro del código aparecen como instrucciones. `unpack` solo se ha medido con UPX y con programas escritos para probarlo, y solo desempaqueta programas estáticos. Lo que la 1.0 cubrirá y lo que no está en el [ADR 0001](docs/adr/0001-scope-of-1-0.md). En resumen: archivos ELF estáticos de 64 bits para Linux en x86-64; sin muestras de Windows ni de macOS, sin código de 32 bits, sin hilos y sin x87 ni AVX.
+Muchas. `run` tiene las [instrucciones y syscalls de esta lista](docs/support/x86-64-linux.md), así que los programas enlazados dinámicamente no arrancan, y los que trabajan con números de coma flotante se detienen ahí. `disasm` es un barrido lineal, así que los datos que haya dentro del código aparecen como instrucciones. `unpack` solo se ha medido con UPX y con programas escritos para probarlo, y solo desempaqueta programas estáticos. Lo que la 1.0 cubrirá y lo que no está en el [ADR 0001](docs/adr/0001-scope-of-1-0.md). En resumen: archivos ELF estáticos de 64 bits para Linux en x86-64; sin muestras de Windows ni de macOS, sin código de 32 bits, sin hilos y sin x87 ni AVX.
 
 tailjump es un emulador con límites declarados, no un sandbox de malware. Que una muestra se desempaquete no dice nada de si es benigna.
 

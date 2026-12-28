@@ -195,7 +195,7 @@ impl Pair {
         let event = Write {
             instruction: START,
             address,
-            length: u8::try_from(length).expect("at most 8"),
+            length: u8::try_from(length).expect("at most 16"),
             spans: [spans.first().copied(), spans.get(1).copied()],
         };
         if self.tracker.write(&event).is_break() {
@@ -346,7 +346,7 @@ impl Pair {
                 // Many instructions are executed more than once.
                 self.execute(address, length);
             }
-            _ => self.write(address, position(random.below(8) + 1)),
+            _ => self.write(address, position(random.below(16) + 1)),
         }
     }
 }

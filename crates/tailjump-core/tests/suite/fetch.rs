@@ -148,12 +148,12 @@ fn what_the_decoder_says_is_kept_apart() {
         2,
         Err(DecodeError::Unsupported {
             length: 2,
-            mnemonic: "cpuid".to_owned(),
+            mnemonic: "emms".to_owned(),
         }),
     );
     let expected = StepError::Unsupported {
         length: 2,
-        mnemonic: "cpuid".to_owned(),
+        mnemonic: "emms".to_owned(),
     };
     assert_eq!(refuse(at(TEXT), &unsupported), expected);
     // A decoder must not ask for more than 15 bytes. If it does, that is not an

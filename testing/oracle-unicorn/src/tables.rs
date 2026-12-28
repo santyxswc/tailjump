@@ -99,7 +99,7 @@ fn page_tables() -> Vec<u8> {
 /// @brief How many instructions [`kernel`] has.
 pub const KERNEL_INSTRUCTIONS: usize = 19;
 
-/// @brief The code that switches paging on and goes to user mode.
+/// @brief The code that switches paging and SSE on and goes to user mode.
 ///
 /// @return The code. It leaves the processor in user mode, at the first address of
 /// the code page of the cases.
@@ -111,8 +111,9 @@ fn kernel() -> Vec<u8> {
     // STAR, the selectors for sysret:
     // mov ecx, 0xc0000081; xor eax, eax; mov edx, 0x00230010; wrmsr
     code.extend(b"\xb9\x81\x00\x00\xc0\x31\xc0\xba\x10\x00\x23\x00\x0f\x30");
-    // CR4 |= PAE: mov rax, cr4; or eax, 0x20; mov cr4, rax
-    code.extend(b"\x0f\x20\xe0\x83\xc8\x20\x0f\x22\xe0");
+    // CR4 |= PAE | OSFXSR | OSXMMEXCPT, the last two for SSE:
+    // mov rax, cr4; or eax, 0x620; mov cr4, rax
+    code.extend(b"\x0f\x20\xe0\x0d\x20\x06\x00\x00\x0f\x22\xe0");
     // mov eax, TABLES; mov cr3, rax
     code.push(0xb8);
     code.extend(low(TABLES));

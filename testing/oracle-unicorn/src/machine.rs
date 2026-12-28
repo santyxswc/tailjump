@@ -10,7 +10,8 @@
 //! @brief Drives Unicorn one instruction at a time.
 
 use difftest::{
-    CpuState, End, Exception, HarnessError, MachineState, Memory, Outcome, Processor, layout,
+    CpuState, End, Exception, HarnessError, MachineState, Memory, Outcome, Processor, Subject,
+    layout,
 };
 use unicorn_engine::{Arch, Context, Mode, Prot, RegisterX86, Unicorn, X86Insn, uc_error};
 
@@ -51,6 +52,26 @@ const REGISTERS: [RegisterX86; 16] = [
     RegisterX86::R15,
 ];
 
+/// @brief The vector registers, in order.
+const VECTORS: [RegisterX86; 16] = [
+    RegisterX86::XMM0,
+    RegisterX86::XMM1,
+    RegisterX86::XMM2,
+    RegisterX86::XMM3,
+    RegisterX86::XMM4,
+    RegisterX86::XMM5,
+    RegisterX86::XMM6,
+    RegisterX86::XMM7,
+    RegisterX86::XMM8,
+    RegisterX86::XMM9,
+    RegisterX86::XMM10,
+    RegisterX86::XMM11,
+    RegisterX86::XMM12,
+    RegisterX86::XMM13,
+    RegisterX86::XMM14,
+    RegisterX86::XMM15,
+];
+
 /// @brief What the callbacks noticed during a step.
 #[derive(Debug, Clone, Copy, Default)]
 struct Events {
@@ -75,6 +96,31 @@ pub struct Machine {
 /// @return A function that adds the reason.
 fn failed(what: &str) -> impl FnOnce(uc_error) -> HarnessError {
     move |error| HarnessError(format!("{what}: {error:?}"))
+}
+
+/// @brief Tells whether an instruction would end this process.
+///
+/// `idiv` of 16 or 32 bits is a division of the host in Unicorn. The lowest
+/// dividend by -1 has no result there either, and the host receives a SIGFPE
+/// instead of the emulated program (`helper_idivl_EAX` in
+/// `qemu/target/i386/int_helper.c`).
+///
+/// @param before The state before the instruction.
+///
+/// @return Whether it is one of those with that dividend, whatever the divisor
+/// is, because Unicorn can read another one.
+fn ends_the_host(before: &MachineState) -> bool {
+    let mut lengths = (1..=15).rev();
+    let code = lengths.find_map(|length| before.memory.read(before.cpu.rip, length));
+    let Some(subject) = code.and_then(|code| Subject::new(&code, before)) else {
+        return false;
+    };
+    let bits = subject.width();
+    let lowest = |value: u64, sign: u64| value & (u64::MAX >> (64 - bits)) == sign;
+    subject.operation == "idiv"
+        && matches!(bits, 16 | 32)
+        && lowest(before.cpu.gpr[0], 0)
+        && lowest(before.cpu.gpr[2], 1 << (bits - 1))
 }
 
 impl Machine {
@@ -151,12 +197,26 @@ impl Machine {
         for (value, register) in gpr.iter_mut().zip(REGISTERS) {
             *value = self.read(register)?;
         }
+        let mut xmm = [0; 16];
+        for (value, register) in xmm.iter_mut().zip(VECTORS) {
+            let bytes = self
+                .engine
+                .reg_read_long(register)
+                .map_err(failed("uc_reg_read"))?;
+            let bytes = <[u8; 16]>::try_from(&*bytes)
+                .map_err(|_| HarnessError("a vector register has another size".to_owned()))?;
+            *value = u128::from_le_bytes(bytes);
+        }
+        let mxcsr = self.read(RegisterX86::MXCSR)?;
         Ok(CpuState {
             gpr,
             rip: self.read(RegisterX86::RIP)?,
             rflags: self.read(RegisterX86::RFLAGS)? & !TRAP_FLAG,
             fs_base: self.read(RegisterX86::FS_BASE)?,
             gs_base: self.read(RegisterX86::GS_BASE)?,
+            xmm,
+            mxcsr: u32::try_from(mxcsr)
+                .map_err(|_| HarnessError(format!("MXCSR is {mxcsr:#x}")))?,
         })
     }
 
@@ -206,6 +266,12 @@ impl Processor for Machine {
     ///
     /// @retval `Err` Unicorn refused something.
     fn step(&mut self, before: &MachineState) -> Result<Outcome, HarnessError> {
+        if ends_the_host(before) {
+            return Ok(Outcome {
+                after: before.clone(),
+                end: End::Unsupported,
+            });
+        }
         self.engine
             .mem_write(tables::CONTENTS, before.memory.as_bytes())
             .map_err(failed("uc_mem_write"))?;
@@ -221,6 +287,12 @@ impl Processor for Machine {
         for (register, value) in REGISTERS.into_iter().zip(before.cpu.gpr) {
             self.write(register, value)?;
         }
+        for (register, value) in VECTORS.into_iter().zip(before.cpu.xmm) {
+            self.engine
+                .reg_write_long(register, &value.to_le_bytes())
+                .map_err(failed("uc_reg_write"))?;
+        }
+        self.write(RegisterX86::MXCSR, before.cpu.mxcsr.into())?;
         self.write(RegisterX86::RFLAGS, before.cpu.rflags | TRAP_FLAG)?;
         self.write(RegisterX86::FS_BASE, before.cpu.fs_base)?;
         self.write(RegisterX86::GS_BASE, before.cpu.gs_base)?;
@@ -267,12 +339,29 @@ impl Processor for Machine {
 
 #[cfg(test)]
 mod tests {
-    use super::VERSION;
+    use difftest::Case;
+
+    use super::{VERSION, ends_the_host};
 
     #[test]
     fn the_version_is_the_one_of_the_lock_file() {
         let lock = include_str!("../../../Cargo.lock");
         let entry = format!("name = \"unicorn-engine-sys\"\nversion = \"{VERSION}\"\n");
         assert!(lock.contains(&entry));
+    }
+
+    #[test]
+    fn a_division_that_the_host_cannot_do_is_not_given_to_unicorn() {
+        for (text, ends) in [
+            ("code f7 f9\nrdx 0x80000000\nrcx 0xffffffff", true),
+            ("code 66 f7 f9\nrdx 0x8000\nrcx 0xffff", true),
+            ("code f7 f9\nrdx 0x80000000\nrax 0x1", false),
+            ("code f7 f1\nrdx 0x80000000", false),
+            ("code 48 f7 f9\nrdx 0x8000000000000000", false),
+            ("code 90", false),
+        ] {
+            let before = text.parse::<Case>().unwrap().machine();
+            assert_eq!(ends_the_host(&before), ends, "{text}");
+        }
     }
 }

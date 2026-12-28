@@ -59,11 +59,12 @@ fn messages_are_distinct() {
         &Exception::InvalidOpcode,
         &Exception::StackFault { address: 1 },
         &Exception::GeneralProtection(Protection::NonCanonical { address: 1 }),
+        &Exception::GeneralProtection(Protection::Misaligned { address: 1 }),
         &Exception::GeneralProtection(Protection::Privileged),
         &Exception::PageFault(unmapped(1)),
         &StepError::Unsupported {
             length: 2,
-            mnemonic: "cpuid".to_owned(),
+            mnemonic: "emms".to_owned(),
         },
         &Exhausted::Instructions,
     ]);

@@ -64,15 +64,25 @@ fn the_code_of_the_program_is_only_in_the_report() {
 
 #[test]
 fn two_runs_give_the_same_bytes() {
-    // It writes 768 bytes of its stack, where AT_RANDOM and the names are:
-    // mov eax, 1; mov edi, 1; mov rsi, rsp; mov edx, 768; syscall; exit.
-    let code = b"\xb8\x01\0\0\0\xbf\x01\0\0\0\x48\x89\xe6\xba\0\x02\0\0\x0f\x05";
+    // It writes what could change: 512 bytes of its stack, where AT_RANDOM and
+    // the names are, after the clocks and random bytes. rdtsc; push rax;
+    // sub rsp, 64; getrandom(rsp, 16, 0); clock_gettime(0, rsp + 16);
+    // write(1, rsp, 512)
+    let code = b"\x0f\x31\x50\x48\x83\xec\x40\
+        \xb8\x3e\x01\0\0\x48\x89\xe7\xbe\x10\0\0\0\x31\xd2\x0f\x05\
+        \xb8\xe4\0\0\0\x31\xff\x48\x8d\x74\x24\x10\x0f\x05\
+        \xb8\x01\0\0\0\xbf\x01\0\0\0\x48\x89\xe6\xba\0\x02\0\0\x0f\x05";
     let path = write("run-twice", &program_with(&[code, EXIT].concat(), 0x200));
-    let run = || command("run", &path, &["--format", "json", "--", "a", "b"]);
-    let (first, second) = (run(), run());
-    assert_eq!(first.stdout, second.stdout);
-    let text = stdout(first, 0);
-    assert!(text.contains("tailjump AT_RAND"), "{text}");
+    let run = |seed| {
+        let options = ["--format", "json", "--seed", seed, "--", "a", "b"];
+        stdout(command("run", &path, &options), 0)
+    };
+    let first = run("0");
+    assert_eq!(first, run("0"));
+    let report = json(&first);
+    assert_eq!(report["unknown_system_calls"]["total"], 0);
+    assert_eq!(report["output"].as_array().map(Vec::len), Some(1));
+    assert_ne!(first, run("1"));
 }
 
 #[test]
@@ -202,19 +212,19 @@ fn hostile_names_and_arguments_are_only_text() {
 
 #[test]
 fn what_the_emulator_lacks_has_its_own_code() {
-    let path = write("run-cpuid", &program_with(b"\x0f\xa2", 0x200));
+    let path = write("run-emms", &program_with(b"\x0f\x77", 0x200));
     let text = stdout(command("run", &path, &[]), 6);
     assert!(
-        text.contains("the instruction cpuid (0f a2) at 0x400100"),
+        text.contains("the instruction emms (0f 77) at 0x400100"),
         "{text}"
     );
 
     // mov eax, 5000; syscall, and then the same with a name.
-    let code = [&b"\xb8\x88\x13\0\0\x0f\x05\xb8\x27\0\0\0\x0f\x05"[..], EXIT].concat();
+    let code = [&b"\xb8\x88\x13\0\0\x0f\x05\xb8\x39\0\0\0\x0f\x05"[..], EXIT].concat();
     let path = write("run-calls", &program_with(&code, 0x200));
     let text = stdout(command("run", &path, &[]), 0);
     assert!(text.contains("does not have: 2\n"), "{text}");
-    assert!(text.contains("  0x40010c  getpid (39) 0x0 "), "{text}");
+    assert!(text.contains("  0x40010c  fork (57) 0x0 "), "{text}");
     let text = stdout(command("run", &path, &["--strict-syscalls"]), 6);
     assert!(
         text.contains("the system call without a name (5000) at 0x400105"),

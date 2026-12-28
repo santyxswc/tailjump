@@ -41,8 +41,8 @@ const USAGE: &str = "usage: cargo xtask <subcommand> [arguments]
       compare the processor of this machine with Unicorn, one instruction at a
       time
   syscall-diff [DIR]
-      run the packed samples of DIR, samples/out by default, on the running
-      kernel and in the emulator, and compare them up to the original program
+      run the static samples of DIR, samples/out by default, on the running
+      kernel and in the emulator, and compare them to their end
   matrix [--samples DIR] [--write-doc]
       unpack every packed sample of DIR, samples/out by default, and compare the
       result with the original; fails if it is worse than what is recorded";

@@ -54,13 +54,13 @@ fn a_long_stretch_without_news_is_an_end() {
 fn an_interrupted_run_says_something_only_if_it_was_long() {
     let exhausted = Some(Ending::Exhausted(Exhausted::Instructions));
     assert_eq!(run(&LOOP, u64::MAX), (exhausted, vec!["last_transition"]));
-    // cpuid is not in the emulator, and hlt is not for programs.
+    // emms is not in the emulator, and hlt is not for programs.
     let unsupported = Ending::Unsupported {
         length: 2,
-        mnemonic: "cpuid".to_owned(),
+        mnemonic: "emms".to_owned(),
     };
     assert_eq!(
-        run(&[0x90, 0x0f, 0xa2], u64::MAX),
+        run(&[0x90, 0x0f, 0x77], u64::MAX),
         (Some(unsupported), vec![])
     );
     let (ending, evidence) = run(&[0xf4], u64::MAX);

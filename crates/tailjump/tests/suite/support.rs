@@ -27,9 +27,15 @@ fn the_list_has_what_the_emulator_executes() {
         .iter()
         .map(|call| (call.number, call.name))
         .collect();
-    assert_eq!(calls.len(), 17);
+    assert_eq!(calls.len(), 49);
     assert!(calls.is_sorted());
     assert!(calls.contains(&(60, "exit")), "{calls:?}");
+
+    let processor = &support.processor;
+    assert_eq!(processor.name, "AMD Athlon(tm) 64 Processor 3200+");
+    assert_eq!(processor.features.len(), 22);
+    assert_eq!(processor.features.last(), Some(&"sse2"));
+    assert!(!processor.features.contains(&""));
 
     let text = support.to_string();
     assert!(text.contains("| `jcc` | `jo`, `jno`,"), "{text}");

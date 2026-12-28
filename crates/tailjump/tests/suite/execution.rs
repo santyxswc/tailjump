@@ -77,6 +77,17 @@ fn a_program_that_crashes_is_a_result() {
             "stack_fault",
             1,
         ),
+        // mov rax, 1 << 63; mov [rax], eax
+        (
+            b"\x48\xb8\0\0\0\0\0\0\0\x80\x89\x00",
+            "SIGSEGV",
+            "general_protection",
+            1,
+        ),
+        // vzeroupper, rdrand eax and xgetbv, which the processor does not have
+        (b"\xc5\xf8\x77", "SIGILL", "invalid_opcode", 0),
+        (b"\x0f\xc7\xf0", "SIGILL", "invalid_opcode", 0),
+        (b"\x0f\x01\xd0", "SIGILL", "invalid_opcode", 0),
     ] {
         let run = result(code, &RunOptions::default());
         let report = report(&run);
@@ -96,16 +107,53 @@ fn a_program_that_crashes_is_a_result() {
 }
 
 #[test]
+fn a_stack_that_grows_without_end_meets_a_page_that_is_not_there() {
+    // push rax; jmp to it
+    let run = result(b"\x50\xeb\xfd", &RunOptions::default());
+    let report = report(&run);
+    assert_eq!(report["outcome"]["signal"], "SIGSEGV");
+    assert_eq!(report["outcome"]["exception"], "page_fault");
+    // A stack of 8 MiB, less what it starts with.
+    let pushes = run.instructions.expect("it is not the time") / 2;
+    assert!((0xf_fe00..0x10_0000).contains(&pushes), "{pushes}");
+}
+
+#[test]
+fn time_only_goes_by_with_the_program() {
+    // rdtsc; mov ebx, eax; rdtsc; sub eax, ebx; mov edi, eax; mov eax, 60; syscall
+    let code = b"\x0f\x31\x89\xc3\x0f\x31\x29\xd8\x89\xc7\xb8\x3c\0\0\0\x0f\x05";
+    let run = result(code, &RunOptions::default());
+    assert_eq!(run.outcome, Outcome::Exited { code: 2 });
+
+    // The same with nanosleep({1000000, 0}, 0) in the middle. The exit code is
+    // the difference in units of 2^43 nanoseconds.
+    // rdtsc; shl rdx, 32; lea rbx, [rax + rdx]
+    let first = b"\x0f\x31\x48\xc1\xe2\x20\x48\x8d\x1c\x10";
+    // push 0; push 1000000; mov rdi, rsp; xor esi, esi; mov eax, 35; syscall
+    let sleep = b"\x6a\0\x68\x40\x42\x0f\0\x48\x89\xe7\x31\xf6\xb8\x23\0\0\0\x0f\x05";
+    // rdtsc; shl rdx, 32; add rax, rdx; sub rax, rbx; shr rax, 43;
+    // mov edi, eax; mov eax, 60; syscall
+    let second = b"\x0f\x31\x48\xc1\xe2\x20\x48\x01\xd0\x48\x29\xd8\x48\xc1\xe8\x2b\
+        \x89\xc7\xb8\x3c\0\0\0\x0f\x05";
+    let code = [&first[..], sleep, second].concat();
+    let started = std::time::Instant::now();
+    let run = result(&code, &RunOptions::default());
+    // 10^15 / 2^43
+    assert_eq!(run.outcome, Outcome::Exited { code: 113 });
+    assert!(started.elapsed() < Duration::from_secs(60));
+}
+
+#[test]
 fn an_instruction_that_is_not_supported_is_described() {
-    // nop; cpuid
-    let run = result(b"\x90\x0f\xa2", &RunOptions::default());
+    // nop; emms
+    let run = result(b"\x90\x0f\x77", &RunOptions::default());
     let expected = json!({
         "schema": "tailjump.run/1",
         "outcome": {
             "kind": "unsupported_instruction",
             "address": "0x401001",
-            "bytes": "0fa2",
-            "mnemonic": "cpuid",
+            "bytes": "0f77",
+            "mnemonic": "emms",
         },
         "instructions": 1,
         "output": [],
@@ -117,14 +165,14 @@ fn an_instruction_that_is_not_supported_is_described() {
 
 #[test]
 fn an_unknown_system_call_returns_or_ends_the_run() {
-    // mov eax, 39; syscall; mov edi, eax; mov eax, 60; syscall
-    let code = b"\xb8\x27\0\0\0\x0f\x05\x89\xc7\xb8\x3c\0\0\0\x0f\x05";
+    // mov eax, 57; syscall; mov edi, eax; mov eax, 60; syscall
+    let code = b"\xb8\x39\0\0\0\x0f\x05\x89\xc7\xb8\x3c\0\0\0\x0f\x05";
     let run = result(code, &RunOptions::default());
     // -38 in 8 bits.
     assert_eq!(run.outcome, Outcome::Exited { code: 218 });
     assert_eq!(run.unknown_system_calls.total, 1);
     let call = run.unknown_system_calls.first[0].clone();
-    assert_eq!((call.number, call.name), (39, Some("getpid")));
+    assert_eq!((call.number, call.name), (57, Some("fork")));
     assert_eq!(call.address, Hex(CODE + 5));
 
     let strict = RunOptions {
@@ -136,7 +184,7 @@ fn an_unknown_system_call_returns_or_ends_the_run() {
     assert_eq!(run.instructions, Some(2));
     let report = report(&run);
     assert_eq!(report["outcome"]["kind"], "unsupported_system_call");
-    assert_eq!(report["outcome"]["name"], "getpid");
+    assert_eq!(report["outcome"]["name"], "fork");
 }
 
 #[test]

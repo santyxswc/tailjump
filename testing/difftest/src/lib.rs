@@ -47,7 +47,7 @@ pub use operation::operations;
 pub use processor::{HarnessError, Processor, Vendor};
 pub use reduce::reduce;
 pub use state::{
-    Access, CpuState, End, Exception, FLAGS_ALWAYS_SET, Flag, MachineState, Memory, Outcome,
-    REGIONS, REGISTER_NAMES, Region, STATUS_FLAGS, layout,
+    Access, CpuState, End, Exception, FLAGS_ALWAYS_SET, Flag, INITIAL_MXCSR, MachineState, Memory,
+    Outcome, REGIONS, REGISTER_NAMES, Region, STATUS_FLAGS, layout,
 };
 pub use subject::Subject;

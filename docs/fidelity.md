@@ -20,21 +20,24 @@ Each reference first has to pass a battery of cases whose results are written by
 ## What is compared
 
 - The sixteen general registers, RIP, RFLAGS and the bases of FS and GS.
+- The sixteen vector registers of SSE, XMM0 to XMM15, and MXCSR.
 - All the memory: six pages at four places, which can be executed, written or only read.
 - How the instruction ended: completed, `syscall`, or which exception. For a page fault also its address, and whether it was a read, a write or a fetch if both implementations say it. Unicorn does not.
 - That an instruction with an exception changed nothing. The processors of Intel do not always comply, and the two ways in which they were seen not to are in the list below.
 
 An instruction with a repeat prefix counts as one step for each repetition, as the processor does it when it is traced.
 
-Three things are not independent, or not compared:
+Some things are not independent, or not compared:
 
 - The trap flag makes the single step, and the resume flag is set by the processor when it saves the flags for an exception. Both are removed from the results.
 - `syscall` in Unicorn calls a function of the tests, which writes RCX and R11. For that instruction, only the processor is a reference.
-- Vector registers, the x87 unit and the other segment registers are not part of a state.
+- The x87 unit, the upper halves of the vector registers of AVX and the other segment registers are not part of a state.
+- `cpuid` and `rdtsc` are in the engine and not in the comparison, because each processor has its own answer. What the emulator answers is decided in [ADR 0021](adr/0021-cpuid-as-a-contract.md) and [ADR 0022](adr/0022-determinism-and-the-virtual-clock.md), and tested apart. For the same reason `tzcnt` and `lzcnt` are left out: the emulated processor does not have them and executes `bsf` and `bsr`.
+- `idiv` of the lowest dividend of 32 or 64 bits is not given to Unicorn. It makes the division with the processor of the host, and if the divisor is -1 that ends the whole process with a SIGFPE. The case counts as not supported in the two comparisons with Unicorn.
 
 ## The cases
 
-Two generators take turns. The first one, two cases of three, takes an encoding from the table of iced-x86 and lets its encoder write it with random operands. The second one writes bytes: redundant and conflicting prefixes, several REX prefixes and one that is ignored because it is not the last, and forms that an assembler never chooses. Values are biased to the edges: 0, 1, the signed limits of each size, single bits, and addresses at the end of a page, outside every region or not canonical.
+Two generators take turns. The first one, two cases of three, takes an encoding from the table of iced-x86 and lets its encoder write it with random operands. The second one writes bytes: redundant and conflicting prefixes, several REX prefixes and one that is ignored because it is not the last, and forms that an assembler never chooses. Values are biased to the edges: 0, 1, the signed limits of each size, single bits, and addresses at the end of a page, outside every region or not canonical. Four of five addresses of 16 bytes are a multiple of 16, because most instructions refuse the others.
 
 A case depends only on the seed, the name of the instruction and its number, so those three are enough to repeat it. When one fails, the harness makes it smaller by removing registers, flags and memory while it fails in the same way, and prints it as text. That text, in a file in `testing/difftest/regressions/`, is a test from then on.
 
@@ -58,35 +61,41 @@ On AuthenticAMD, family 25, model 80, stepping 0, AMD Ryzen 7 5700G with Radeon 
 
 | Compared | Cases | Agree | Masked | Explained | Not supported | Unexplained |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `native` and `emulator`, one instruction | 530000 | 523272 | 30 | 2967 | 3731 | 0 |
-| `native` and `unicorn`, one instruction | 530000 | 454829 | 60189 | 14982 | 0 | 0 |
-| `unicorn` and `emulator`, one instruction | 530000 | 448323 | 60189 | 17757 | 3731 | 0 |
-| `native` and `emulator`, sequences | 862980 | 862907 | 32 | 41 | 0 | 0 |
-| `native` and `unicorn`, sequences | 862980 | 734879 | 115540 | 12561 | 0 | 0 |
-| `unicorn` and `emulator`, sequences | 862980 | 734844 | 115540 | 12596 | 0 | 0 |
+| `native` and `emulator`, one instruction | 860000 | 852158 | 36 | 4075 | 3731 | 0 |
+| `native` and `unicorn`, one instruction | 860000 | 743565 | 73653 | 42773 | 9 | 0 |
+| `unicorn` and `emulator`, one instruction | 860000 | 736035 | 73653 | 46572 | 3740 | 0 |
+| `native` and `emulator`, sequences | 748693 | 748651 | 26 | 16 | 0 | 0 |
+| `native` and `unicorn`, sequences | 748693 | 650977 | 68352 | 29358 | 6 | 0 |
+| `unicorn` and `emulator`, sequences | 748693 | 650965 | 68352 | 29370 | 6 | 0 |
 
-There were 100000 sequences with 862980 steps, and 90103 were executed to the end.
+There were 100000 sequences with 748693 steps, and 72750 were executed to the end.
 
 The emulator and the processor, by instruction:
 
 | Instruction | Cases | Agree | Masked | Explained | Not supported | Unexplained |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `adc` | 10000 | 9966 | 0 | 34 | 0 | 0 |
-| `add` | 10000 | 9972 | 0 | 28 | 0 | 0 |
+| `adc` | 10000 | 9967 | 0 | 33 | 0 | 0 |
+| `add` | 10000 | 9971 | 0 | 29 | 0 | 0 |
 | `and` | 10000 | 9971 | 0 | 29 | 0 | 0 |
 | `bsf` | 10000 | 9963 | 0 | 37 | 0 | 0 |
+| `bsr` | 10000 | 9961 | 0 | 39 | 0 | 0 |
 | `bswap` | 10000 | 9960 | 0 | 40 | 0 | 0 |
 | `bt` | 10000 | 9975 | 0 | 25 | 0 | 0 |
-| `call` | 10000 | 9717 | 0 | 283 | 0 | 0 |
+| `btr` | 10000 | 9950 | 0 | 50 | 0 | 0 |
+| `bts` | 10000 | 9963 | 0 | 37 | 0 | 0 |
+| `call` | 10000 | 9716 | 0 | 284 | 0 | 0 |
 | `cdqe` | 10000 | 9973 | 0 | 27 | 0 | 0 |
 | `cld` | 10000 | 9962 | 0 | 38 | 0 | 0 |
-| `cmovcc` | 10000 | 9970 | 0 | 30 | 0 | 0 |
-| `cmp` | 10000 | 9969 | 0 | 31 | 0 | 0 |
-| `cmps` | 10000 | 9961 | 0 | 39 | 0 | 0 |
-| `dec` | 10000 | 9956 | 0 | 44 | 0 | 0 |
+| `cmovcc` | 10000 | 9971 | 0 | 29 | 0 | 0 |
+| `cmp` | 10000 | 9967 | 0 | 33 | 0 | 0 |
+| `cmps` | 10000 | 9962 | 0 | 38 | 0 | 0 |
+| `cmpxchg` | 10000 | 9963 | 0 | 37 | 0 | 0 |
+| `cqo` | 10000 | 9977 | 0 | 23 | 0 | 0 |
+| `dec` | 10000 | 9958 | 0 | 42 | 0 | 0 |
 | `div` | 10000 | 9963 | 0 | 37 | 0 | 0 |
 | `endbr64` | 10000 | 9962 | 0 | 38 | 0 | 0 |
 | `hlt` | 10000 | 9967 | 0 | 33 | 0 | 0 |
+| `idiv` | 10000 | 9967 | 0 | 33 | 0 | 0 |
 | `imul` | 10000 | 9969 | 0 | 31 | 0 | 0 |
 | `inc` | 10000 | 9959 | 0 | 41 | 0 | 0 |
 | `int3` | 10000 | 9963 | 0 | 37 | 0 | 0 |
@@ -95,41 +104,68 @@ The emulator and the processor, by instruction:
 | `lea` | 10000 | 9972 | 0 | 28 | 0 | 0 |
 | `leave` | 10000 | 9968 | 0 | 32 | 0 | 0 |
 | `lods` | 10000 | 9970 | 0 | 30 | 0 | 0 |
-| `loop` | 10000 | 6086 | 0 | 183 | 3731 | 0 |
-| `mov` | 10000 | 9965 | 0 | 35 | 0 | 0 |
-| `movs` | 10000 | 9963 | 0 | 37 | 0 | 0 |
-| `movsx` | 10000 | 9944 | 0 | 56 | 0 | 0 |
-| `movzx` | 10000 | 9962 | 0 | 38 | 0 | 0 |
+| `loop` | 10000 | 6092 | 0 | 177 | 3731 | 0 |
+| `mov` | 10000 | 9966 | 0 | 34 | 0 | 0 |
+| `movd` | 10000 | 9971 | 0 | 29 | 0 | 0 |
+| `movdqa` | 10000 | 9963 | 0 | 37 | 0 | 0 |
+| `movdqu` | 10000 | 9962 | 0 | 38 | 0 | 0 |
+| `movhps` | 10000 | 9961 | 0 | 39 | 0 | 0 |
+| `movlps` | 10000 | 9966 | 0 | 34 | 0 | 0 |
+| `movs` | 10000 | 9961 | 0 | 39 | 0 | 0 |
+| `movsx` | 10000 | 9946 | 0 | 54 | 0 | 0 |
+| `movzx` | 10000 | 9964 | 0 | 36 | 0 | 0 |
 | `mul` | 10000 | 9975 | 0 | 25 | 0 | 0 |
 | `neg` | 10000 | 9969 | 0 | 31 | 0 | 0 |
 | `nop` | 10000 | 9957 | 0 | 43 | 0 | 0 |
-| `not` | 10000 | 9964 | 0 | 36 | 0 | 0 |
+| `not` | 10000 | 9963 | 0 | 37 | 0 | 0 |
 | `or` | 10000 | 9969 | 0 | 31 | 0 | 0 |
+| `paddd` | 10000 | 9965 | 0 | 35 | 0 | 0 |
+| `pand` | 10000 | 9971 | 0 | 29 | 0 | 0 |
+| `pcmpeqb` | 10000 | 9978 | 0 | 22 | 0 | 0 |
+| `pcmpeqd` | 10000 | 9962 | 0 | 38 | 0 | 0 |
+| `pmovmskb` | 10000 | 9974 | 0 | 26 | 0 | 0 |
 | `pop` | 10000 | 9976 | 0 | 24 | 0 | 0 |
+| `por` | 10000 | 9957 | 0 | 43 | 0 | 0 |
+| `pshufd` | 10000 | 9977 | 0 | 23 | 0 | 0 |
+| `pslldq` | 10000 | 9962 | 0 | 38 | 0 | 0 |
+| `psrldq` | 10000 | 9957 | 0 | 43 | 0 | 0 |
+| `psubb` | 10000 | 9965 | 0 | 35 | 0 | 0 |
+| `punpckhbw` | 10000 | 9962 | 0 | 38 | 0 | 0 |
+| `punpckhdq` | 10000 | 9973 | 0 | 27 | 0 | 0 |
+| `punpckhwd` | 10000 | 9975 | 0 | 25 | 0 | 0 |
+| `punpcklbw` | 10000 | 9965 | 0 | 35 | 0 | 0 |
+| `punpckldq` | 10000 | 9968 | 0 | 32 | 0 | 0 |
+| `punpcklqdq` | 10000 | 9964 | 0 | 36 | 0 | 0 |
+| `punpcklwd` | 10000 | 9972 | 0 | 28 | 0 | 0 |
 | `push` | 10000 | 9967 | 0 | 33 | 0 | 0 |
-| `ret` | 10000 | 9698 | 0 | 302 | 0 | 0 |
-| `sar` | 10000 | 9969 | 0 | 31 | 0 | 0 |
-| `sbb` | 10000 | 9967 | 0 | 33 | 0 | 0 |
+| `pxor` | 10000 | 9969 | 0 | 31 | 0 | 0 |
+| `ret` | 10000 | 9700 | 0 | 300 | 0 | 0 |
+| `rol` | 10000 | 9970 | 0 | 30 | 0 | 0 |
+| `ror` | 10000 | 9968 | 0 | 32 | 0 | 0 |
+| `sar` | 10000 | 9966 | 0 | 34 | 0 | 0 |
+| `sbb` | 10000 | 9968 | 0 | 32 | 0 | 0 |
 | `scas` | 10000 | 9964 | 0 | 36 | 0 | 0 |
-| `setcc` | 10000 | 9969 | 0 | 31 | 0 | 0 |
-| `shl` | 10000 | 9965 | 0 | 35 | 0 | 0 |
-| `shld` | 10000 | 9933 | 30 | 37 | 0 | 0 |
-| `shr` | 10000 | 9968 | 0 | 32 | 0 | 0 |
-| `shrd` | 10000 | 9964 | 0 | 36 | 0 | 0 |
+| `setcc` | 10000 | 9971 | 0 | 29 | 0 | 0 |
+| `shl` | 10000 | 9962 | 0 | 38 | 0 | 0 |
+| `shld` | 10000 | 9927 | 36 | 37 | 0 | 0 |
+| `shr` | 10000 | 9966 | 0 | 34 | 0 | 0 |
+| `shrd` | 10000 | 9963 | 0 | 37 | 0 | 0 |
+| `shufps` | 10000 | 9962 | 0 | 38 | 0 | 0 |
 | `std` | 10000 | 9963 | 0 | 37 | 0 | 0 |
 | `stos` | 10000 | 9959 | 0 | 41 | 0 | 0 |
 | `sub` | 10000 | 9961 | 0 | 39 | 0 | 0 |
 | `syscall` | 10000 | 9974 | 0 | 26 | 0 | 0 |
 | `test` | 10000 | 9964 | 0 | 36 | 0 | 0 |
 | `ud2` | 10000 | 9965 | 0 | 35 | 0 | 0 |
-| `xchg` | 10000 | 9966 | 0 | 34 | 0 | 0 |
-| `xor` | 10000 | 9971 | 0 | 29 | 0 | 0 |
+| `xadd` | 10000 | 9969 | 0 | 31 | 0 | 0 |
+| `xchg` | 10000 | 9965 | 0 | 35 | 0 | 0 |
+| `xor` | 10000 | 9970 | 0 | 30 | 0 | 0 |
 
 <!-- generated by cargo xtask difftest --record: end -->
 
-On an Intel Xeon 6975P-C (family 6, model 173, stepping 1), a machine of the CI, with the cases of one instruction of version 0.3.0, before `cmps`, `int3`, `loop` and `ud2` were added, `native` and `emulator` were equal in 424,276 of 490,000, 61,169 were masked, 4,555 explained, and none was unsupported or unexplained.
+On an Intel Xeon 6975P-C (family 6, model 173, stepping 1), a machine of the CI, with the cases of one instruction of version 0.3.0, before `cmps`, `int3`, `loop`, `ud2` and the vector instructions were added, `native` and `emulator` were equal in 424,276 of 490,000, 61,169 were masked, 4,555 explained, and none was unsupported or unexplained.
 
-The emulator produces the undefined results of a processor of that family on purpose ([ADR 0013](adr/0013-one-instruction-per-call-complete-or-not-at-all.md)), so on another one more of them are masked. *Not supported* counts the encodings that the emulator refuses to execute because it has no representation for them. They are not failures, and the report lists them. The only one is `loop` with the prefix 67, which counts in ECX.
+The emulator produces the undefined results of a processor of that family on purpose ([ADR 0013](adr/0013-one-instruction-per-call-complete-or-not-at-all.md)), so on another one more of them are masked. *Not supported* counts the encodings that the emulator refuses to execute because it has no representation for them. They are not failures, and the report lists them. The only one is `loop` with the prefix 67, which counts in ECX. In the comparisons with Unicorn, the divisions that it is not given count too.
 
 The CI executes the same on whatever processor its machine has, of AMD or of Intel. On another generation of any of them a difference that is not in the list may appear, and it has to be investigated before it is added.
 
@@ -153,10 +189,11 @@ Each entry says where it was observed and has a saved case, which must need it o
 | `shl`, `shr` | the masked count is the operand size or more | CF |
 | `shld`, `shrd` | the masked count is more than the operand size | the destination, CF, PF, AF, ZF, SF, OF |
 | `imul`, `mul` | always | PF, AF, ZF, SF |
-| `div` | always | CF, PF, AF, ZF, SF, OF |
-| `bsf` | always | CF, PF, AF, SF, OF |
-| `bsf` | the source is 0 | the destination |
-| `bt` | always | PF, AF, SF, OF |
+| `div`, `idiv` | always | CF, PF, AF, ZF, SF, OF |
+| `rol`, `ror` | the masked count is more than 1 | OF |
+| `bsf`, `bsr` | always | CF, PF, AF, SF, OF |
+| `bsf`, `bsr` | the source is 0 | the destination |
+| `bt`, `btr`, `bts` | always | PF, AF, SF, OF |
 | `bswap` | the operand size is 16 bits | the destination |
 
 ### Explained differences
@@ -183,7 +220,15 @@ Each entry says where it was observed and has a saved case, which must need it o
 
 **`ret-immediate-sign`** (unicorn). `ret` subtracts from RSP if its immediate is 8000 or more. The immediate is a number of bytes without a sign. The translator extends its sign. Observed with AMD Zen 3 (family 25, model 80) and Intel Xeon 6 (family 6, model 173). [Source](https://github.com/unicorn-engine/unicorn/blob/9efb73db65a789def3a0c2a5e3c6825660cc92b1/qemu/target/i386/translate.c#L7106).
 
-**`bsf-as-tzcnt`** (unicorn). `bsf` with a prefix F3 followed by a prefix F2 is executed as `tzcnt`. The last of the two decides, and F2 does not make a `tzcnt`. The translator only looks whether there is an F3. Observed with AMD Zen 3 (family 25, model 80) and Intel Xeon 6 (family 6, model 173). [Source](https://github.com/unicorn-engine/unicorn/blob/9efb73db65a789def3a0c2a5e3c6825660cc92b1/qemu/target/i386/translate.c#L7633).
+**`bsf-as-tzcnt`** (unicorn). `bsf` with a prefix F3 followed by a prefix F2 is executed as `tzcnt`, and `bsr` as `lzcnt`. The last of the two decides, and F2 makes neither of them. The translator only looks whether there is an F3. Observed with AMD Zen 3 (family 25, model 80) and Intel Xeon 6 (family 6, model 173). [Source](https://github.com/unicorn-engine/unicorn/blob/9efb73db65a789def3a0c2a5e3c6825660cc92b1/qemu/target/i386/translate.c#L7633).
+
+**`vector-alignment`** (unicorn). An operand of 16 bytes can be at any address. All the instructions with one, except `movdqu`, are #GP if its address is not a multiple of 16. The translator does two accesses of 8 bytes and never checks it. Observed with AMD Zen 3 (family 25, model 80). [Source](https://github.com/unicorn-engine/unicorn/blob/9efb73db65a789def3a0c2a5e3c6825660cc92b1/qemu/target/i386/translate.c#L2923).
+
+**`vector-in-two-accesses`** (unicorn). When an operand of 16 bytes is in two pages and the second is a page fault, the first 8 bytes were already copied. An instruction that fails changes nothing. It is the same translation in two accesses of 8 bytes, and the second one is what fails. Observed with AMD Zen 3 (family 25, model 80). [Source](https://github.com/unicorn-engine/unicorn/blob/9efb73db65a789def3a0c2a5e3c6825660cc92b1/qemu/target/i386/translate.c#L2923).
+
+**`cmpxchg-upper-half`** (unicorn). `cmpxchg` with 32 bits clears the upper half of the register that it does not change: the destination if they are different, and RAX if they are equal. The processor writes only one of the two. QEMU corrected it later, with the explanation that the other one must not be touched. Observed with AMD Zen 3 (family 25, model 80). [Source](https://github.com/unicorn-engine/unicorn/blob/9efb73db65a789def3a0c2a5e3c6825660cc92b1/qemu/target/i386/translate.c#L5747).
+
+**`vector-prefix-order`** (unicorn). `movq` with the prefixes F3 and 66 stores the register instead of loading it. F3 is part of the opcode and 66 does nothing then. The translator looks for 66 first, and finds the instruction in the other direction. Observed with AMD Zen 3 (family 25, model 80). [Source](https://github.com/unicorn-engine/unicorn/blob/9efb73db65a789def3a0c2a5e3c6825660cc92b1/qemu/target/i386/translate.c#L3325).
 
 **`scas-with-both-repeats`** (unicorn). `scas` and `cmps` with the prefixes F2 and F3 are always `repne`. The last of the two decides. The translator looks for F2 first. Observed with AMD Zen 3 (family 25, model 80) and Intel Xeon 6 (family 6, model 173). [Source](https://github.com/unicorn-engine/unicorn/blob/9efb73db65a789def3a0c2a5e3c6825660cc92b1/qemu/target/i386/translate.c#L6974).
 

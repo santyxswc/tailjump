@@ -64,6 +64,7 @@ pub fn translate(options: &EmulationOptions) -> RunOptions {
         max_instructions: options.max_instructions,
         timeout: Duration::from_secs(options.timeout),
         max_output: options.max_output,
+        seed: options.seed,
         strict_syscalls: options.strict_syscalls,
         ..RunOptions::default()
     };

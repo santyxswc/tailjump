@@ -202,25 +202,132 @@ fn shifts_by_hand() {
 }
 
 #[test]
-fn bsf_finds_the_lowest_bit() {
+fn rotations_lose_nothing() {
+    let mut random = Random::new(0x726f_7400_0000_0001);
+    let (cf, of) = (Flags::CF, Flags::OF);
+    for width in Width::ALL {
+        let bits = width.bits();
+        for count in 0..=255_u8 {
+            let value = random.next();
+            let mask = if width == W64 { 63 } else { 31 };
+            let reduced = u32::from(count) & mask;
+            let inside = value & width.mask();
+            let (mut left, mut right) = (inside, inside);
+            for _ in 0..reduced {
+                left = (left << 1 | left >> (bits - 1)) & width.mask();
+                right = right >> 1 | (right & 1) << (bits - 1);
+            }
+            let top = |value: u64, below: u32| value >> (bits - 1 - below) & 1 == 1;
+            for (name, result, carry, overflow) in [
+                (
+                    Mnemonic::Rol,
+                    left,
+                    left & 1 == 1,
+                    top(left, 0) != (left & 1 == 1),
+                ),
+                (
+                    Mnemonic::Ror,
+                    right,
+                    top(right, 0),
+                    top(right, 0) != top(right, 1),
+                ),
+            ] {
+                for before in [Flags::NONE, Flags::ALL] {
+                    let values = [(Gpr::Rax, value), (Gpr::Rcx, 0xff00 | u64::from(count))];
+                    let mut machine = Machine::new().with(&values).with_flags(before);
+                    let operands = [reg(Gpr::Rax, width), reg(Gpr::Rcx, W8)];
+                    machine.run(&inst(name, width, &operands));
+                    let context = format!("{name} {width:?} {value:#x} {count}");
+                    let (rax, flags) = (machine.gpr(Gpr::Rax), machine.cpu.flags());
+                    assert_eq!(rax & width.mask(), result, "{context}");
+                    if reduced == 0 {
+                        assert_eq!(flags, before, "{context}");
+                        continue;
+                    }
+                    let kept = before.without(cf | of);
+                    assert_eq!(flags.without(cf | of), kept, "{context}");
+                    assert_eq!(flags.contains(cf), carry, "{context}");
+                    if reduced == 1 {
+                        assert_eq!(flags.contains(of), overflow, "{context}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn bsf_and_bsr_find_a_bit() {
     let kept = Flags::ALL.without(Flags::ZF);
     for width in [W16, W32, W64] {
+        let top = width.bits() - 1;
         for bit in 0..width.bits() {
-            // Ones above it, also out of the operand, do not matter.
-            let mut machine = Machine::new()
-                .with(&[(Gpr::Rcx, u64::MAX << bit)])
-                .with_flags(Flags::ALL);
-            let operands = [reg(Gpr::Rax, width), reg(Gpr::Rcx, width)];
-            machine.run(&inst(Mnemonic::Bsf, width, &operands));
-            assert_eq!(machine.gpr(Gpr::Rax), bit.into());
-            assert_eq!(machine.cpu.flags(), kept);
+            // Ones above it, also out of the operand, do not matter to `bsf`, and
+            // ones below it do not to `bsr`.
+            for (name, value) in [
+                (Mnemonic::Bsf, u64::MAX << bit),
+                (Mnemonic::Bsr, !width.mask() | width.mask() >> (top - bit)),
+            ] {
+                let mut machine = Machine::new()
+                    .with(&[(Gpr::Rcx, value)])
+                    .with_flags(Flags::ALL);
+                let operands = [reg(Gpr::Rax, width), reg(Gpr::Rcx, width)];
+                machine.run(&inst(name, width, &operands));
+                assert_eq!(machine.gpr(Gpr::Rax), bit.into(), "{name}");
+                assert_eq!(machine.cpu.flags(), kept, "{name}");
+            }
         }
-        let above = !width.mask();
-        let mut machine = Machine::new().with(&[(Gpr::Rcx, above), (Gpr::Rax, u64::MAX)]);
-        let operands = [reg(Gpr::Rax, width), reg(Gpr::Rcx, width)];
-        machine.run(&inst(Mnemonic::Bsf, width, &operands));
-        assert_eq!(machine.gpr(Gpr::Rax), u64::MAX, "it is not changed");
-        assert_eq!(machine.cpu.flags(), Flags::ZF);
+        for name in [Mnemonic::Bsf, Mnemonic::Bsr] {
+            let above = !width.mask();
+            let mut machine = Machine::new().with(&[(Gpr::Rcx, above), (Gpr::Rax, u64::MAX)]);
+            let operands = [reg(Gpr::Rax, width), reg(Gpr::Rcx, width)];
+            machine.run(&inst(name, width, &operands));
+            assert_eq!(machine.gpr(Gpr::Rax), u64::MAX, "it is not changed");
+            assert_eq!(machine.cpu.flags(), Flags::ZF);
+        }
+    }
+}
+
+#[test]
+fn btr_and_bts_change_the_bit_that_they_read() {
+    const MIDDLE: u64 = DATA + 0x800;
+    for width in [W16, W32, W64] {
+        for (name, start, end) in [(Mnemonic::Btr, u64::MAX, false), (Mnemonic::Bts, 0, true)] {
+            let bits = i64::from(width.bits());
+            for number in [0, 1, bits - 1, bits, 255] {
+                let mut machine = Machine::new().with(&[(Gpr::Rax, start)]);
+                let operands = [reg(Gpr::Rax, width), Operand::Imm(number)];
+                machine.run(&inst(name, width, &operands));
+                let expected = (start ^ 1 << (number % bits)) & width.mask();
+                assert_eq!(machine.gpr(Gpr::Rax) & width.mask(), expected);
+                assert_eq!(machine.cpu.flags(), Flags::CF.when(!end), "{name}");
+            }
+            // With the number in a register it can be anywhere.
+            for number in [-4097_i64, -1, 0, 63, 64, 1000] {
+                let byte = MIDDLE.wrapping_add_signed(number.div_euclid(8));
+                let mask = 1_u8 << number.rem_euclid(8);
+                let old = if end { 0 } else { 0xff };
+                let mut machine = Machine::new().with(&[
+                    (Gpr::Rbx, MIDDLE),
+                    (Gpr::Rcx, number.cast_unsigned() & width.mask()),
+                ]);
+                machine
+                    .space
+                    .write(byte - 8, &[old; 17])
+                    .expect("it is writable");
+                let operands = [Operand::Mem(at(Gpr::Rbx, width)), reg(Gpr::Rcx, width)];
+                machine.run(&inst(name, width, &operands));
+                let mut bytes = [0; 17];
+                machine
+                    .space
+                    .peek(byte - 8, &mut bytes)
+                    .expect("it is mapped");
+                let mut expected = [old; 17];
+                expected[8] ^= mask;
+                assert_eq!(bytes, expected, "{name} {width:?} {number}");
+                assert_eq!(machine.cpu.flags(), Flags::CF.when(!end), "{name}");
+            }
+        }
     }
 }
 

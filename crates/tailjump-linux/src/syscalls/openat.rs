@@ -20,7 +20,7 @@ pub const CALL: SystemCall = SystemCall {
 };
 
 /// @brief `AT_FDCWD`, as the 32-bit number that it is.
-const CURRENT_DIRECTORY: u64 = 0xffff_ff9c;
+pub(super) const CURRENT_DIRECTORY: u64 = 0xffff_ff9c;
 
 /// @brief `openat(dfd, filename, flags, mode)`.
 ///

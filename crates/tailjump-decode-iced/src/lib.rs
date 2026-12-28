@@ -18,8 +18,11 @@
 //!   text exists for every instruction that iced-x86 knows, whether or not the
 //!   engine executes it.
 //!
-//! An instruction that cannot be translated exactly is reported as unsupported.
-//! It is never replaced by a similar one.
+//! An instruction that cannot be translated exactly is reported as unsupported,
+//! or as absent if the processor of `tailjump_core::cpu::cpuid` does not have
+//! it. It is never replaced by a similar one. `tzcnt` and `lzcnt` are not an
+//! exception: a processor without them ignores their prefix, and executes `bsf`
+//! and `bsr`. The text says the name that a disassembler gives.
 //!
 //! Bytes are read as an Intel processor in 64-bit mode reads them, with the
 //! extensions that iced-x86 enables by default. The vendors differ in one case
@@ -36,9 +39,12 @@
 //! assert_eq!(line.text, "lea rsi,[rip+0x10]");
 //! assert_eq!(line.inst.map(|inst| inst.mnemonic()), Some(Mnemonic::Lea));
 //!
-//! // cpuid has a text, and the engine does not execute it.
-//! let line = IcedDecoder.disassemble(&[0x0f, 0xa2], 0)?;
-//! assert_eq!((line.text.as_str(), line.inst), ("cpuid", None));
+//! // emms has a text, and the engine does not execute it.
+//! let line = IcedDecoder.disassemble(&[0x0f, 0x77], 0)?;
+//! assert_eq!((line.text.as_str(), line.inst), ("emms", None));
+//! // The emulated processor does not have popcnt.
+//! let popcnt = IcedDecoder.decode(&[0xf3, 0x0f, 0xb8, 0xc0], 0);
+//! assert!(matches!(popcnt, Err(DecodeError::Absent { .. })));
 //! assert_eq!(IcedDecoder.decode(&[0x0f], 0), Err(DecodeError::NeedMoreBytes));
 //! # Ok::<(), DecodeError>(())
 //! ```
@@ -58,6 +64,7 @@
 
 extern crate alloc;
 
+mod announced;
 mod text;
 mod translate;
 
@@ -80,7 +87,7 @@ pub struct Disassembly<'a> {
     /// hexadecimal.
     pub text: String,
     /// @brief What the engine executes, or `None` if it does not support the
-    /// instruction.
+    /// instruction or the emulated processor does not have it.
     pub inst: Option<Inst>,
 }
 
@@ -124,9 +131,14 @@ impl Decoder for IcedDecoder {
     /// @retval `Err(_)` As the trait describes.
     fn decode(&self, bytes: &[u8], ip: u64) -> Result<Inst, DecodeError> {
         let instruction = read(bytes, ip)?;
-        translate::inst(&instruction).ok_or_else(|| DecodeError::Unsupported {
-            length: translate::length(&instruction),
-            mnemonic: text::mnemonic(&instruction),
+        translate::inst(&instruction).ok_or_else(|| {
+            let length = translate::length(&instruction);
+            let mnemonic = text::mnemonic(&instruction);
+            if announced::is_absent(&instruction) {
+                DecodeError::Absent { length, mnemonic }
+            } else {
+                DecodeError::Unsupported { length, mnemonic }
+            }
         })
     }
 }

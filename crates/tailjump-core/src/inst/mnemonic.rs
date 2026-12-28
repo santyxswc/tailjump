@@ -97,11 +97,12 @@ mnemonics! {
     /// The list is closed on purpose: a `match` without a catch-all arm has to
     /// deal with every operation, so the compiler finds what is missing when one
     /// is added. It holds what the decompression stubs of UPX 3.96 to 5.3.1 and
-    /// the assembly samples of the project contain, plus a few integer
-    /// instructions of the same families.
+    /// the samples of the project execute, plus a few integer instructions of the
+    /// same families.
     ///
-    /// Each entry says which operands an instruction has. `r` is a register, `m`
-    /// a memory operand and `i` an immediate, and the destination comes first.
+    /// Each entry says which operands an instruction has. `r` is a register, `x`
+    /// a vector register, `m` a memory operand and `i` an immediate, and the
+    /// destination comes first.
     /// Operands that are not listed are implicit.
     plain {
         /// @brief Add with carry. `r/m, r/m/i`.
@@ -113,12 +114,19 @@ mnemonics! {
         /// @brief Find the lowest bit that is set. `r, r/m`. ZF tells whether the
         /// source is zero, and then the destination is undefined.
         Bsf = "bsf",
+        /// @brief Find the highest bit that is set. `r, r/m`. ZF tells whether the
+        /// source is zero, and then the destination is undefined.
+        Bsr = "bsr",
         /// @brief Reverse the bytes. `r`. The result for 16 bits is undefined.
         Bswap = "bswap",
         /// @brief Copy a bit to CF. `r/m, r/i`. The number of the bit is taken
         /// modulo the width, except for `m, r`: it is then signed, and selects a
         /// bit of any element before or after the operand.
         Bt = "bt",
+        /// @brief Copy a bit to CF and clear it. The operands are those of `bt`.
+        Btr = "btr",
+        /// @brief Copy a bit to CF and set it. The operands are those of `bt`.
+        Bts = "bts",
         /// @brief Near call. A target or `r/m`. Pushes the next address.
         Call = "call",
         /// @brief Sign-extend the lower half of the accumulator into the whole.
@@ -132,6 +140,16 @@ mnemonics! {
         /// `[rdi]`. The second is subtracted from the first, and only the flags
         /// change. Both registers move by the width.
         Cmps = "cmps",
+        /// @brief Compare the accumulator with the destination, and exchange. `r/m, r`.
+        /// If they are equal the source goes to the destination, and if not the
+        /// destination goes to the accumulator. The flags are those of `cmp`.
+        Cmpxchg = "cmpxchg",
+        /// @brief Identify the processor. No operands. EAX and ECX choose what goes to
+        /// EAX, EBX, ECX and EDX, see [`crate::cpu::cpuid`].
+        Cpuid = "cpuid",
+        /// @brief Copy the sign of the accumulator to all of RDX. No operands: `cwd`,
+        /// `cdq` and `cqo` are the widths 16, 32 and 64.
+        Cqo = "cqo",
         /// @brief Subtract one, without changing CF. `r/m`.
         Dec = "dec",
         /// @brief Unsigned division. `r/m` divides RDX:RAX, or AX for 8 bits. The
@@ -143,6 +161,9 @@ mnemonics! {
         /// @brief Stop the processor. No operands. A program is not allowed to: it
         /// is a general protection fault.
         Hlt = "hlt",
+        /// @brief Signed division, with the operands of `div`. The quotient is rounded
+        /// towards zero, and the remainder has the sign of the dividend.
+        Idiv = "idiv",
         /// @brief Signed multiplication, in three forms. `r/m` multiplies the
         /// accumulator and writes RDX:RAX, or AX for 8 bits. `r, r/m` multiplies
         /// the destination. `r, r/m, i` multiplies the last two.
@@ -166,6 +187,22 @@ mnemonics! {
         Loop = "loop",
         /// @brief Copy. `r/m, r/m/i`.
         Mov = "mov",
+        /// @brief Copy the lower 32 or 64 bits, the instructions `movd` and `movq`.
+        /// `x, r/m`, `r/m, x` or `x, x/m`. The rest of a vector register is cleared.
+        Movd = "movd",
+        /// @brief Copy 128 bits. `x, x/m` or `m, x`. An address that is not a multiple
+        /// of 16 is a general protection fault. Includes `movaps` and `movapd`,
+        /// which do the same.
+        Movdqa = "movdqa",
+        /// @brief Copy 128 bits from or to any address. `x, x/m` or `m, x`. Includes
+        /// `movups` and `movupd`, which do the same.
+        Movdqu = "movdqu",
+        /// @brief Copy 64 bits to or from the upper half, and keep the lower one.
+        /// `x, m` or `m, x`. Includes `movhpd`, which does the same.
+        Movhps = "movhps",
+        /// @brief Copy 64 bits to or from the lower half, and keep the upper one.
+        /// `x, m` or `m, x`. Includes `movlpd`, which does the same.
+        Movlps = "movlps",
         /// @brief Copy a string element. `m, m`, which are `[rdi]` and `[rsi]`.
         /// Both registers move by the width.
         Movs = "movs",
@@ -187,13 +224,67 @@ mnemonics! {
         Not = "not",
         /// @brief Bitwise or. `r/m, r/m/i`.
         Or = "or",
+        /// @brief Add each of the 4 elements of 32 bits. `x, x/m`.
+        Paddd = "paddd",
+        /// @brief Bitwise and. `x, x/m`. Includes `andps` and `andpd`, which do the
+        /// same.
+        Pand = "pand",
+        /// @brief Compare each of the 16 bytes: all ones if they are equal, and zero if
+        /// not. `x, x/m`.
+        Pcmpeqb = "pcmpeqb",
+        /// @brief Compare each of the 4 elements of 32 bits, as `pcmpeqb` does. `x, x/m`.
+        Pcmpeqd = "pcmpeqd",
+        /// @brief Join the highest bit of each byte. `r, x`. The rest of the register is
+        /// cleared.
+        Pmovmskb = "pmovmskb",
         /// @brief Pop. `r/m`.
         Pop = "pop",
+        /// @brief Bitwise or. `x, x/m`. Includes `orps` and `orpd`, which do the same.
+        Por = "por",
+        /// @brief Choose 4 elements of 32 bits. `x, x/m, i`. Each pair of bits of the
+        /// last operand is the number of an element, the lowest pair for the lowest
+        /// element.
+        Pshufd = "pshufd",
+        /// @brief Shift left by a number of bytes. `x, i`. With 16 or more nothing is
+        /// left.
+        Pslldq = "pslldq",
+        /// @brief Shift right by a number of bytes. `x, i`. With 16 or more nothing is
+        /// left.
+        Psrldq = "psrldq",
+        /// @brief Subtract each of the 16 bytes. `x, x/m`.
+        Psubb = "psubb",
+        /// @brief Interleave the bytes of the two upper halves. `x, x/m`. The lowest one
+        /// is from the first operand.
+        Punpckhbw = "punpckhbw",
+        /// @brief As `punpckhbw`, with elements of 32 bits. `x, x/m`.
+        Punpckhdq = "punpckhdq",
+        /// @brief As `punpckhbw`, with elements of 16 bits. `x, x/m`.
+        Punpckhwd = "punpckhwd",
+        /// @brief Interleave the bytes of the two lower halves. `x, x/m`. The lowest one
+        /// is from the first operand.
+        Punpcklbw = "punpcklbw",
+        /// @brief As `punpcklbw`, with elements of 32 bits. `x, x/m`.
+        Punpckldq = "punpckldq",
+        /// @brief As `punpcklbw`, with elements of 64 bits: it joins the two lower
+        /// halves. `x, x/m`.
+        Punpcklqdq = "punpcklqdq",
+        /// @brief As `punpcklbw`, with elements of 16 bits. `x, x/m`.
+        Punpcklwd = "punpcklwd",
         /// @brief Push. `r/m/i`.
         Push = "push",
+        /// @brief Bitwise exclusive or. `x, x/m`. Includes `xorps` and `xorpd`, which do
+        /// the same.
+        Pxor = "pxor",
+        /// @brief Read the time-stamp counter. No operands. The upper half goes to EDX
+        /// and the lower one to EAX.
+        Rdtsc = "rdtsc",
         /// @brief Near return. No operands, or `i`: the bytes that are removed
         /// from the stack after the return address.
         Ret = "ret",
+        /// @brief Rotate left. `r/m, i` or `r/m, cl`.
+        Rol = "rol",
+        /// @brief Rotate right. `r/m, i` or `r/m, cl`.
+        Ror = "ror",
         /// @brief Shift right, copying the sign. `r/m, i` or `r/m, cl`.
         Sar = "sar",
         /// @brief Subtract with borrow. `r/m, r/m/i`.
@@ -211,6 +302,10 @@ mnemonics! {
         /// @brief Shift right, filling with the low bits of a register. `r/m, r, i`
         /// or `r/m, r, cl`.
         Shrd = "shrd",
+        /// @brief Choose two elements of 32 bits of the first operand for the lower half,
+        /// and two of the second for the upper one. `x, x/m, i`. The last operand
+        /// chooses as in `pshufd`.
+        Shufps = "shufps",
         /// @brief Set the direction flag. No operands.
         Std = "std",
         /// @brief Store the accumulator in a string element. `m, r`, which are
@@ -225,6 +320,9 @@ mnemonics! {
         /// @brief Raise an invalid opcode exception. No operands. The
         /// architecture reserves this encoding for that.
         Ud2 = "ud2",
+        /// @brief Exchange and add. `r/m, r`. The sum goes to the destination, and what
+        /// was there to the source.
+        Xadd = "xadd",
         /// @brief Exchange. `r/m, r`. Atomic when there is a memory operand.
         Xchg = "xchg",
         /// @brief Bitwise exclusive or. `r/m, r/m/i`.

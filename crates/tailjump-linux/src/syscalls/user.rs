@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 
 use tailjump_core::mem::{Access, AddressSpace, ObjectId, PageSpan, WriteError};
 
-use super::Failure;
+use super::{Answer, Context, Failure};
 use crate::effects::{Effect, Effects};
 use crate::errno::Errno;
 
@@ -227,4 +227,103 @@ pub fn read_file(
         done = done.saturating_add(wide(size));
     }
     Ok(count)
+}
+
+/// @brief Reads a structure of 64-bit numbers of the program.
+///
+/// @param space The memory.
+///
+/// @param address Its address.
+///
+/// @return The numbers.
+///
+/// @retval `Err(Errno::Efault)` It cannot be read.
+pub fn words<const N: usize>(space: &AddressSpace, address: u64) -> Result<[u64; N], Errno> {
+    let mut bytes = [[0; 8]; N];
+    space
+        .read(address, bytes.as_flattened_mut())
+        .map_err(|_| Errno::Efault)?;
+    Ok(bytes.map(u64::from_le_bytes))
+}
+
+/// @brief Writes a structure of 64-bit numbers for the program.
+///
+/// @param context What a system call receives.
+///
+/// @param address Where.
+///
+/// @param words The numbers.
+///
+/// @return Nothing.
+///
+/// @retval `Err(Failure)` It cannot be written, or the emulator does not grant
+/// the memory.
+pub fn store_words<const N: usize>(
+    context: &mut Context<'_>,
+    address: u64,
+    words: [u64; N],
+) -> Result<(), Failure> {
+    let bytes = words.map(u64::to_le_bytes);
+    let effects = &mut context.effects;
+    store(context.space, effects, address, bytes.as_flattened())
+}
+
+/// @brief `UIO_MAXIOV`: the most buffers of one call.
+const MOST_PARTS: u64 = 1024;
+
+/// @brief Reads or writes with several buffers, one after the other.
+///
+/// @param context What a system call receives.
+///
+/// @param number The descriptor.
+///
+/// @param vector Address of the list of buffers.
+///
+/// @param count How many there are.
+///
+/// @param transfer Does it for one buffer: it receives the descriptor, the
+/// address and the size.
+///
+/// @return The bytes of all of them, up to the first one that was not complete,
+/// or why there is none.
+pub fn each_part(
+    context: &mut Context<'_>,
+    number: u64,
+    vector: u64,
+    count: u64,
+    transfer: fn(&mut Context<'_>, u64, u64, u64) -> Answer,
+) -> Answer {
+    // The descriptor goes first, whatever the buffers are.
+    transfer(context, number, context.space.bounds().usable().start(), 0)?;
+    if count > MOST_PARTS {
+        return Err(Errno::Einval.into());
+    }
+    let mut parts = Vec::new();
+    for index in 0..count {
+        let place = vector.saturating_add(index.saturating_mul(16));
+        parts.push(words::<2>(context.space, place)?);
+    }
+    if parts.iter().any(|[_, size]| size.cast_signed() < 0) {
+        return Err(Errno::Einval.into());
+    }
+    let mut total: u64 = 0;
+    let mut room = MOST;
+    for [address, size] in &mut parts {
+        in_bounds(context.space, *address, *size)?;
+        *size = room.min(*size);
+        room = room.saturating_sub(*size);
+    }
+    for [address, size] in parts {
+        match transfer(context, number, address, size) {
+            Ok(done) => {
+                total = total.saturating_add(done);
+                if done < size {
+                    break;
+                }
+            }
+            Err(Failure::Error(_)) if total > 0 => break,
+            Err(failure) => return Err(failure),
+        }
+    }
+    Ok(total)
 }

@@ -174,5 +174,6 @@ fn a_system_call_is_for_the_caller() {
     expected.set_rip(NEXT);
     expected.set_gpr(Gpr::Rcx, NEXT);
     expected.set_gpr(Gpr::R11, 0x603);
+    expected.set_time_stamp(1);
     assert_eq!(machine.cpu, expected, "nothing else changes");
 }

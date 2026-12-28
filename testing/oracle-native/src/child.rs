@@ -43,7 +43,7 @@ use difftest::{
     Access, CpuState, End, Exception, HarnessError, MachineState, Memory, Outcome, Processor,
     REGIONS, Vendor, layout,
 };
-use libc::{c_int, c_long, pid_t, user_regs_struct};
+use libc::{c_int, c_long, pid_t, user_fpregs_struct, user_regs_struct};
 
 use crate::sys::{self, Resume};
 use crate::{NAME, image, model};
@@ -462,11 +462,15 @@ impl Traced {
         self.memory
             .write_all_at(before.memory.as_bytes(), 0)
             .map_err(failed("writing the memory"))?;
+        let mut vectors = sys::vector_registers(self.pid()).map_err(failed("PTRACE_GETFPREGS"))?;
+        put_vectors(&mut vectors, &before.cpu);
+        sys::set_vector_registers(self.pid(), &vectors).map_err(failed("PTRACE_SETFPREGS"))?;
         let registers = self.to_registers(&before.cpu);
         let status = self.run(&registers, Resume::StepWithoutSystemCalls)?;
         let signal = stop_signal(status).ok_or_else(|| unexpected("in a step", status))?;
 
         let mut registers = sys::registers(self.pid()).map_err(failed("PTRACE_GETREGS"))?;
+        let vectors = sys::vector_registers(self.pid()).map_err(failed("PTRACE_GETFPREGS"))?;
         let mut memory = vec![0; Memory::SIZE];
         self.memory
             .read_exact_at(&mut memory, 0)
@@ -493,7 +497,7 @@ impl Traced {
         };
         Ok(Outcome {
             after: MachineState {
-                cpu: from_registers(&registers),
+                cpu: from_registers(&registers, &vectors),
                 memory: Memory::from_bytes(memory)
                     .ok_or_else(|| HarnessError("the memory has another size".to_owned()))?,
             },
@@ -595,11 +599,17 @@ impl Traced {
 ///
 /// @param r The registers.
 ///
+/// @param vectors Those of SSE.
+///
 /// @return The registers of the case. The trap flag and the resume flag are
 /// removed: the first one makes the single-step, and the processor sets the
 /// second one in the flags that it saves when an instruction causes an
 /// exception.
-fn from_registers(r: &user_regs_struct) -> CpuState {
+fn from_registers(r: &user_regs_struct, vectors: &user_fpregs_struct) -> CpuState {
+    let mut xmm = [0; 16];
+    for (value, words) in xmm.iter_mut().zip(vectors.xmm_space.as_chunks::<4>().0) {
+        *value = (words.iter().rev()).fold(0, |value, word| value << 32 | u128::from(*word));
+    }
     CpuState {
         gpr: [
             r.rax, r.rcx, r.rdx, r.rbx, r.rsp, r.rbp, r.rsi, r.rdi, r.r8, r.r9, r.r10, r.r11,
@@ -609,6 +619,26 @@ fn from_registers(r: &user_regs_struct) -> CpuState {
         rflags: r.eflags & !(TRAP_FLAG | RESUME_FLAG),
         fs_base: r.fs_base,
         gs_base: r.gs_base,
+        xmm,
+        mxcsr: vectors.mxcsr,
+    }
+}
+
+/// @brief Puts the vector registers of a case where the kernel takes them from.
+///
+/// @param vectors The registers of x87 and SSE.
+///
+/// @param cpu The registers of the case.
+///
+/// @return Nothing. Those of x87 stay as they are.
+fn put_vectors(vectors: &mut user_fpregs_struct, cpu: &CpuState) {
+    vectors.mxcsr = cpu.mxcsr;
+    let places = vectors.xmm_space.as_chunks_mut::<4>().0;
+    for (words, value) in places.iter_mut().zip(cpu.xmm) {
+        let bytes = value.to_le_bytes();
+        for (word, bytes) in words.iter_mut().zip(bytes.as_chunks().0) {
+            *word = u32::from_le_bytes(*bytes);
+        }
     }
 }
 

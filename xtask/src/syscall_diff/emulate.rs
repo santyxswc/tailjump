@@ -9,6 +9,7 @@
 
 //! @brief Runs a program in the emulator and records the same as the tracer.
 
+use std::collections::BTreeSet;
 use std::ops::{ControlFlow, Range};
 
 use tailjump_core::cpu::Cpu;
@@ -24,7 +25,9 @@ use tailjump_linux::signal::Signal;
 use tailjump_linux::syscalls::{self, dispatch};
 
 use super::compare::free_values;
-use super::trace::{Call, End, Memory, Native, Registers, Stack, Trace, hash, hexadecimal};
+use super::trace::{
+    Call, End, Memory, Native, Registers, Stack, Trace, from_hexadecimal, hash, hexadecimal,
+};
 
 /// @brief Size of the stack of the emulator, which is not compared as an area.
 const STACK_SIZE: u64 = 8 << 20;
@@ -188,6 +191,9 @@ fn memory(space: &AddressSpace, vdso: &Range<u64>) -> Memory {
 /// @return Its bytes in hexadecimal.
 fn string(space: &AddressSpace, address: u64) -> String {
     let mut byte = [0];
+    if space.peek(address, &mut byte).is_err() {
+        return String::new();
+    }
     let bytes: Vec<u8> = (address..address.saturating_add(PAGE_SIZE))
         .map_while(|address| space.peek(address, &mut byte).ok().map(|()| byte[0]))
         .take_while(|byte| *byte != 0)
@@ -219,6 +225,144 @@ fn digest(bytes: Option<&[u8]>) -> String {
     bytes.map_or("unreadable".to_owned(), |it| format!("#{:016x}", hash(it)))
 }
 
+/// @brief Reads bytes as the tracer does when it prints all of them.
+///
+/// @param space The memory.
+///
+/// @param address The address.
+///
+/// @param size How many.
+///
+/// @return Those before the first that cannot be read, in hexadecimal.
+fn peeked(space: &AddressSpace, address: u64, size: u64) -> String {
+    let mut byte = [0];
+    let bytes: Vec<u8> = (address..address.saturating_add(size))
+        .map_while(|address| space.peek(address, &mut byte).ok().map(|()| byte[0]))
+        .collect();
+    if bytes.is_empty() && size > 0 {
+        return String::new();
+    }
+    hexadecimal(&bytes)
+}
+
+/// @brief Reads the buffers of `readv` or `writev`.
+///
+/// @param space The memory.
+///
+/// @param vector Address of the list.
+///
+/// @param count How many there are.
+///
+/// @param room The most bytes to read.
+///
+/// @return The bytes, or `None` if one cannot be read.
+fn parts(space: &AddressSpace, vector: u64, count: u64, mut room: u64) -> Option<Vec<u8>> {
+    let mut all = Vec::new();
+    for index in 0..count.min(1024) {
+        let part = bytes(space, vector.checked_add(16 * index)?, 16)?;
+        let (words, _) = part.as_chunks::<8>();
+        let [address, size] = [words[0], words[1]].map(u64::from_le_bytes);
+        let size = size.min(room);
+        room -= size;
+        if size > 0 {
+            all.extend(bytes(space, address, size)?);
+        }
+    }
+    Some(all)
+}
+
+/// @brief Finds the structure that a system call fills.
+///
+/// @param call The call.
+///
+/// @return Its address and its size, or `None` if there is none.
+fn structure(call: &Call) -> Option<(u64, u64)> {
+    let [first, second, third, fourth, ..] = call.arguments;
+    let (address, size) = match name(call.number) {
+        "stat" | "fstat" | "lstat" => (second, 144),
+        "rt_sigaction" => (third, 32),
+        "rt_sigprocmask" => (third, 8),
+        "uname" => (first, 390),
+        "gettimeofday" => (first, 16),
+        "time" => (first, 8),
+        "getrlimit" | "clock_gettime" => (second, 16),
+        "prlimit64" => (fourth, 16),
+        "arch_prctl" if matches!(first, 0x1003 | 0x1004) => (second, 8),
+        _ => return None,
+    };
+    (address != 0).then_some((address, size))
+}
+
+/// @brief Decides what of the answer of a system call is not the same in every
+/// machine.
+///
+/// @param call The call, which did not fail.
+///
+/// @return A name for it and the parts of the memory: an offset and a size.
+/// If there is no part, or it is `time`, so is what it returns. `None` if nothing is.
+fn depends(call: &Call) -> Option<(&'static str, Vec<(usize, usize)>)> {
+    Some(match name(call.number) {
+        "getpid" | "getppid" | "gettid" | "set_tid_address" => {
+            ("the numbers of the process", vec![])
+        }
+        "getuid" | "geteuid" | "getgid" | "getegid" => ("the user that runs the test", vec![]),
+        "time" if call.arguments[0] == 0 => ("the time", vec![]),
+        "time" => ("the time", vec![(0, 8)]),
+        "uname" => ("the names of uname", vec![(0, 390)]),
+        "gettimeofday" | "clock_gettime" => ("the time", vec![(0, 16)]),
+        "getrandom" => ("the bytes of getrandom", vec![(0, usize::MAX)]),
+        "getrlimit" | "prlimit64" => ("the resource limits", vec![(0, 16)]),
+        // The device and the inode, the user and the group, and the dates.
+        "stat" | "fstat" | "lstat" => (
+            "fstat: the device, the inode, the user and the dates",
+            vec![(0, 16), (28, 8), (72, 48)],
+        ),
+        _ => return None,
+    })
+}
+
+/// @brief Takes from the kernel what depends on the machine in the answer of a
+/// system call.
+///
+/// @param native What the kernel answered to the same call.
+///
+/// @param made What the emulator did.
+///
+/// @param cpu The registers. RAX can change.
+///
+/// @param space The memory.
+///
+/// @return The name of what was different, or `None` if nothing was taken.
+fn adopt_answer(
+    native: &Call,
+    made: &Call,
+    cpu: &mut Cpu,
+    space: &mut AddressSpace,
+) -> Option<&'static str> {
+    let same = native.number == made.number && native.arguments == made.arguments;
+    let (value, text) = native.result.as_ref()?;
+    let (ours, other) = made.result.as_ref()?;
+    let failed = |value: u64| value > (-4096_i64).cast_unsigned();
+    if !same || failed(*value) || failed(*ours) || (value, text) == (ours, other) {
+        return None;
+    }
+    let (what, places) = depends(made)?;
+    if places.is_empty() || name(made.number) == "time" {
+        cpu.set_gpr(Gpr::Rax, *value);
+    }
+    if places.is_empty() {
+        return Some(what);
+    }
+    let start = structure(made).map_or(made.arguments[0], |(address, _)| address);
+    let bytes = from_hexadecimal(text)?;
+    for (offset, size) in places {
+        let end = offset.saturating_add(size).min(bytes.len());
+        let part = bytes.get(offset..end)?;
+        space.write(start + offset as u64, part).ok()?;
+    }
+    Some(what)
+}
+
 /// @brief Describes the system call that is about to be made.
 ///
 /// @param cpu The processor.
@@ -236,9 +380,12 @@ fn call(cpu: &Cpu, space: &AddressSpace) -> Call {
         next: cpu.rip(),
         arguments,
         text: match name(number) {
-            "open" | "readlink" | "memfd_create" => string(space, first),
+            "open" | "stat" | "lstat" | "readlink" | "memfd_create" => string(space, first),
             "openat" | "readlinkat" => string(space, second),
             "write" => digest(bytes(space, second, third).as_deref()),
+            "writev" => digest(parts(space, second, third, u64::MAX).as_deref()),
+            "connect" => peeked(space, second, third.min(128)),
+            "nanosleep" => peeked(space, first, 16),
             _ => "-".to_owned(),
         },
         result: None,
@@ -267,7 +414,14 @@ pub fn name(number: u64) -> &'static str {
 fn result(call: &Call, result: u64, space: &AddressSpace) -> (u64, String) {
     let failed = result > (-4096_i64).cast_unsigned();
     let left = || bytes(space, call.arguments[1], result);
+    let [first, second, third, ..] = call.arguments;
     let text = match name(call.number) {
+        _ if !failed && structure(call).is_some() => {
+            let (address, size) = structure(call).unwrap_or_default();
+            peeked(space, address, size)
+        }
+        "getrandom" if !failed => peeked(space, first, result),
+        "readv" if !failed => digest(parts(space, second, third, result).as_deref()),
         "readlink" if !failed => hexadecimal(&left().unwrap_or_default()),
         "read" | "pread64" if !failed => digest(left().as_deref()),
         _ => "-".to_owned(),
@@ -345,12 +499,13 @@ fn start(input: &Input<'_>, native: &Native, entry: Entry) -> Result<Trace, Stri
         registers: registers(&started.cpu),
         stack: stack(&started.cpu, &started.space),
         calls: Vec::new(),
+        adopted: BTreeSet::new(),
         end: End::Exit(0),
     };
     let mut space = started.space;
     adopt(&mut space, &trace.stack, &native.trace.stack)?;
     let mut machine = Machine::new(started.cpu, space, IcedDecoder);
-    trace.end = follow(&mut machine, &mut process, &mut trace.calls, vdso, entry);
+    trace.end = follow(&mut machine, &mut process, &mut trace, native, entry);
     Ok(trace)
 }
 
@@ -370,6 +525,7 @@ pub fn find_entry(input: &Input<'_>) -> Result<u64, String> {
             registers: [0; 18],
             stack: Stack::default(),
             calls: Vec::new(),
+            adopted: BTreeSet::new(),
             end: End::Exit(0),
         },
     };
@@ -416,9 +572,9 @@ fn adopt(space: &mut AddressSpace, stack: &Stack, native: &Stack) -> Result<(), 
 ///
 /// @param process The process.
 ///
-/// @param calls Receives the system calls.
+/// @param trace Receives the system calls, and what was taken from the kernel.
 ///
-/// @param vdso The place of the vDSO.
+/// @param native What the program did on the kernel.
 ///
 /// @param entry Where to stop.
 ///
@@ -426,12 +582,13 @@ fn adopt(space: &mut AddressSpace, stack: &Stack, native: &Stack) -> Result<(), 
 fn follow(
     machine: &mut Machine<IcedDecoder>,
     process: &mut Process,
-    calls: &mut Vec<Call>,
-    vdso: &Range<u64>,
+    trace: &mut Trace,
+    native: &Native,
     entry: Entry,
 ) -> End {
     let mut budget = Budget::new(MOST_INSTRUCTIONS);
     let mut armed = false;
+    let calls = &mut trace.calls;
     loop {
         match machine.run(&mut budget, &mut Stop { entry, armed }) {
             Exit::Syscall => {
@@ -440,6 +597,12 @@ fn follow(
                 let flow = dispatch(cpu, space, process);
                 if flow.is_continue() {
                     made.result = Some(result(&made, cpu.gpr(Gpr::Rax), space));
+                    let same = native.trace.calls.get(calls.len());
+                    let what = same.and_then(|call| adopt_answer(call, &made, cpu, space));
+                    if what.is_some() {
+                        made.result = Some(result(&made, cpu.gpr(Gpr::Rax), space));
+                        trace.adopted.extend(what);
+                    }
                 }
                 calls.push(made);
                 // The last call of the unpacker frees its own memory, from a
@@ -456,13 +619,13 @@ fn follow(
                 return End::Entry {
                     registers: registers(machine.cpu()),
                     stack: stack(machine.cpu(), machine.space()),
-                    memory: memory(machine.space(), vdso),
+                    memory: memory(machine.space(), &native.vdso),
                 };
             }
             Exit::Exception(exception) => return End::Killed(Signal::of(&exception).number()),
             Exit::Unsupported { mnemonic, .. } => {
                 let address = machine.cpu().rip();
-                return End::Stopped(format!("no instruction {mnemonic} at {address:#x}"));
+                return End::Unsupported(format!("{mnemonic} at {address:#x}"));
             }
             Exit::Limit(limit) => return End::Stopped(limit.to_string()),
         }

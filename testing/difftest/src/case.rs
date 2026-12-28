@@ -14,7 +14,9 @@ use std::fmt;
 use std::str::FromStr;
 
 use crate::random::mix;
-use crate::{CpuState, FLAGS_ALWAYS_SET, Flag, MachineState, Memory, REGISTER_NAMES, layout};
+use crate::{
+    CpuState, FLAGS_ALWAYS_SET, Flag, INITIAL_MXCSR, MachineState, Memory, REGISTER_NAMES, layout,
+};
 
 /// @brief Bytes that are placed in the memory of a case.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,7 +30,8 @@ pub struct Patch {
 /// @brief A recipe for a [`MachineState`], short enough to be read and written
 /// by hand.
 ///
-/// The text form has one setting per line, and what is left out is zero:
+/// The text form has one setting per line, and what is left out is zero, except
+/// MXCSR, which is 0x1f80:
 ///
 /// ```
 /// use difftest::Case;
@@ -40,6 +43,7 @@ pub struct Patch {
 ///     rax 0x1
 ///     rbx 0x20000000
 ///     rflags 0x202
+///     xmm3 0xffeeddccbbaa99887766554433221100
 ///     memory 0x20000000 ff ff ff ff
 /// ";
 /// let case: Case = text.parse()?;
@@ -116,6 +120,14 @@ impl fmt::Display for Case {
                 writeln!(f, "{name} {value:#x}")?;
             }
         }
+        for (number, value) in self.cpu.xmm.iter().enumerate() {
+            if *value != 0 {
+                writeln!(f, "xmm{number} {value:#x}")?;
+            }
+        }
+        if self.cpu.mxcsr != INITIAL_MXCSR {
+            writeln!(f, "mxcsr {:#x}", self.cpu.mxcsr)?;
+        }
         for patch in &self.patches {
             writeln!(
                 f,
@@ -135,9 +147,10 @@ impl fmt::Display for Case {
 /// @return The number.
 ///
 /// @retval `Err` It is something else.
-fn number(text: &str) -> Result<u64, String> {
+fn number<T: TryFrom<u128>>(text: &str) -> Result<T, String> {
     text.strip_prefix("0x")
-        .and_then(|digits| u64::from_str_radix(digits, 16).ok())
+        .and_then(|digits| u128::from_str_radix(digits, 16).ok())
+        .and_then(|number| T::try_from(number).ok())
         .ok_or_else(|| format!("`{text}` is not a hexadecimal number with 0x"))
 }
 
@@ -192,6 +205,7 @@ impl FromStr for Case {
                 "rflags" => case.cpu.rflags = number(value)?,
                 "fs_base" => case.cpu.fs_base = number(value)?,
                 "gs_base" => case.cpu.gs_base = number(value)?,
+                "mxcsr" => case.cpu.mxcsr = number(value)?,
                 "fill" => case.fill = number(value)?,
                 "memory" => {
                     let (address, contents) = value
@@ -201,6 +215,11 @@ impl FromStr for Case {
                         address: number(address)?,
                         bytes: bytes(contents)?,
                     });
+                }
+                _ if name.starts_with("xmm") => {
+                    let index = name[3..].parse::<usize>().ok();
+                    let register = index.and_then(|index| case.cpu.xmm.get_mut(index));
+                    *register.ok_or_else(|| format!("`{name}` is unknown"))? = number(value)?;
                 }
                 _ => {
                     let index = REGISTER_NAMES
@@ -233,7 +252,12 @@ mod tests {
             ("code", "`code` has no value"),
             ("code zz", "`zz` is not a list of bytes"),
             ("code 90\nrax 1", "`1` is not a hexadecimal number with 0x"),
-            ("code 90\nxmm0 0x1", "`xmm0` is unknown"),
+            ("code 90\nymm0 0x1", "`ymm0` is unknown"),
+            ("code 90\nxmm16 0x1", "`xmm16` is unknown"),
+            (
+                "code 90\nrax 0x10000000000000000",
+                "`0x10000000000000000` is not a hexadecimal number with 0x",
+            ),
             ("code 90\nmemory 0x1", "`memory 0x1` has no bytes"),
             ("code 90\nrflags 0x302", "0x302 are not valid flags"),
         ] {

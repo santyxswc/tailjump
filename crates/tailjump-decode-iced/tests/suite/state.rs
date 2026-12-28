@@ -13,7 +13,7 @@
 //! use it.
 
 use tailjump_core::cpu::Cpu;
-use tailjump_core::inst::{Gpr, Segment};
+use tailjump_core::inst::{Gpr, Segment, Xmm};
 use tailjump_core::mem::{
     AddressSpace, Backing, Bounds, Limits, Overlap, PAGE_SIZE, PageRange, PageVersion, Paging,
     Permissions,
@@ -116,6 +116,11 @@ impl State {
             .write(DATA + PAGE_SIZE - 8, &pattern[..8])
             .expect("the page is writable");
         cpu.set_rip(start);
+        // They are last, so that an input from before they existed has the same
+        // meaning.
+        for xmm in (0..16).filter_map(Xmm::new) {
+            cpu.set_xmm(xmm, u128::from_le_bytes(std::array::from_fn(|_| next())));
+        }
         Self { cpu, space }
     }
 

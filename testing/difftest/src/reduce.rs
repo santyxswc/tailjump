@@ -9,11 +9,12 @@
 
 //! @brief Makes a failing case smaller.
 
-use crate::{Case, FLAGS_ALWAYS_SET, Flag, REGISTER_NAMES};
+use crate::{Case, FLAGS_ALWAYS_SET, Flag, INITIAL_MXCSR, REGISTER_NAMES};
 
 /// @brief Removes from a case what is not needed for it to fail.
 ///
-/// One thing is changed at a time: a register becomes zero, a flag is cleared, a
+/// One thing is changed at a time: a register becomes zero, or all the vector
+/// registers, a flag is cleared, a
 /// patch is removed, the filling becomes zeros. A change stays if the case still
 /// fails, and it is repeated until nothing can be removed. The instruction
 /// and its address stay the same.
@@ -44,6 +45,10 @@ pub fn reduce(case: &Case, mut fails: impl FnMut(&Case) -> bool) -> Case {
 enum Change {
     /// @brief A register becomes zero.
     Register(usize),
+    /// @brief All the vector registers become zero, and MXCSR its initial value.
+    Vectors,
+    /// @brief A vector register becomes zero.
+    Vector(usize),
     /// @brief The bases of the segments become zero.
     Bases,
     /// @brief A flag becomes zero.
@@ -62,9 +67,10 @@ enum Change {
 ///
 /// @return The changes, those that remove more first.
 fn changes(case: &Case) -> Vec<Change> {
-    let mut changes = vec![Change::Fill, Change::Bases, Change::Flags];
+    let mut changes = vec![Change::Fill, Change::Vectors, Change::Bases, Change::Flags];
     changes.extend((0..case.patches.len()).rev().map(Change::Patch));
     changes.extend((0..REGISTER_NAMES.len()).map(Change::Register));
+    changes.extend((0..case.cpu.xmm.len()).map(Change::Vector));
     changes.extend(Flag::ALL.map(Change::Flag));
     changes
 }
@@ -76,6 +82,11 @@ impl Change {
     fn apply(&self, case: &mut Case) {
         match self {
             Self::Register(index) => case.cpu.gpr[*index] = 0,
+            Self::Vectors => {
+                case.cpu.xmm = [0; 16];
+                case.cpu.mxcsr = INITIAL_MXCSR;
+            }
+            Self::Vector(index) => case.cpu.xmm[*index] = 0,
             Self::Bases => (case.cpu.fs_base, case.cpu.gs_base) = (0, 0),
             Self::Flag(flag) => case.cpu.rflags &= !flag.bit(),
             Self::Flags => case.cpu.rflags = FLAGS_ALWAYS_SET,

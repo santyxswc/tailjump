@@ -10,7 +10,7 @@
 //! @brief The system call memfd_create.
 
 use super::{Answer, Context, SystemCall, user};
-use crate::descriptors::{Mode, OpenFile};
+use crate::descriptors::{Descriptor, Mode, OpenFile};
 use crate::errno::Errno;
 
 /// @brief The entry of the table.
@@ -46,11 +46,11 @@ fn run(context: &mut Context<'_>, arguments: &[u64; 6]) -> Answer {
     let descriptors = &mut context.process.descriptors;
     descriptors.next()?;
     let object = context.space.create_object(&[])?;
-    let number = descriptors.open(OpenFile {
+    let number = descriptors.open(Descriptor::File(OpenFile {
         object,
         position: 0,
         mode: Mode::ReadWrite,
         holds: true,
-    })?;
+    }))?;
     Ok(number)
 }

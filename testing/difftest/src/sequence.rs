@@ -106,6 +106,8 @@ impl Generator {
             rflags: FLAGS_ALWAYS_SET | random.next() & STATUS_FLAGS,
             fs_base: prepare::segment_base(&mut random),
             gs_base: prepare::segment_base(&mut random),
+            xmm: std::array::from_fn(|_| random.vector()),
+            mxcsr: random.mxcsr(),
         };
         cpu.gpr[RSP] = layout::STACK + layout::PAGE / 4 + random.below(layout::PAGE / 2);
         let mut draft = Draft {
@@ -158,7 +160,7 @@ impl Draft {
             return false;
         };
         // Most divisions overflow.
-        if code.len() > LONGEST || operation == "div" && random.chance(70) {
+        if code.len() > LONGEST || matches!(operation, "div" | "idiv") && random.chance(70) {
             return false;
         }
         let mut alone = Case {
@@ -179,7 +181,8 @@ impl Draft {
         let repeated = instruction.is_string_instruction()
             && (instruction.has_rep_prefix() || instruction.has_repne_prefix());
         // The distance of `bt` is one more register in the address.
-        let distant = operation == "bt" && instruction.op1_kind() == iced_x86::OpKind::Register;
+        let distant = matches!(operation, "bt" | "btr" | "bts")
+            && instruction.op1_kind() == iced_x86::OpKind::Register;
         let counter = if repeated { 1 << RCX } else { 0 };
         if addresses & self.written != 0
             || counter & (self.written | self.fixed | addresses) != 0

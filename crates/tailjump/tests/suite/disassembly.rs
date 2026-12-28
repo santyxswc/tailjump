@@ -217,22 +217,15 @@ fn addresses_have_the_bias_of_a_position_independent_file() {
 
 #[test]
 fn bytes_that_are_not_an_instruction_do_not_stop_the_sweep() {
-    // 06 and 62 do not exist or are not complete, and cpuid is not executed.
-    let program = program(b"\x06\x90\x0f\xa2\x0f\xa2\x0f\x0b\xc3");
+    // 06 and 62 do not exist or are not complete, and emms is not executed.
+    let program = program(b"\x06\x90\x0f\x77\x0f\x77\x0f\x0b\xc3");
     let (lines, summary) = sweep(&program, &between(0, 9));
     assert_eq!(
         lines[1..],
-        [
-            "0 data 06",
-            "1 nop",
-            "2 !cpuid",
-            "4 !cpuid",
-            "6 ud2",
-            "8 ret"
-        ]
+        ["0 data 06", "1 nop", "2 !emms", "4 !emms", "6 ud2", "8 ret"]
     );
     assert_eq!((summary.instructions, summary.undecodable), (5, 1));
-    assert_eq!(summary.unsupported_mnemonics.get("cpuid"), Some(&2));
+    assert_eq!(summary.unsupported_mnemonics.get("emms"), Some(&2));
     let counted: u64 = summary.unsupported_mnemonics.values().sum();
     assert_eq!(counted, summary.unsupported);
 }
@@ -510,15 +503,15 @@ fn a_file_without_a_listing_says_why() {
 
 #[test]
 fn the_records_have_the_documented_form() {
-    let program = program(b"\x0f\xa2\x06");
+    let program = program(b"\x0f\x77\x06");
     let mut sweep = program.sweep(&between(0, 3));
     let mut records = vec![serde_json::to_value(program.summary()).expect("it serializes")];
     for line in &mut sweep {
         records.push(serde_json::to_value(&line).expect("it serializes"));
         if let Line::Instruction { bytes, .. } = &line {
             let bytes: &Encoding = bytes;
-            assert_eq!(bytes.as_bytes(), [0x0f, 0xa2]);
-            assert_eq!(format!("{bytes:<6}|"), "0f a2 |");
+            assert_eq!(bytes.as_bytes(), [0x0f, 0x77]);
+            assert_eq!(format!("{bytes:<6}|"), "0f 77 |");
         }
     }
     records.push(serde_json::to_value(sweep.summary()).expect("it serializes"));
@@ -540,14 +533,14 @@ fn the_records_have_the_documented_form() {
                 "permissions": "r-x", "file_offset": "0x1000", "file_size": 3
             },
             {
-                "record": "instruction", "address": "0x401000", "bytes": "0fa2",
-                "text": "cpuid", "supported": false
+                "record": "instruction", "address": "0x401000", "bytes": "0f77",
+                "text": "emms", "supported": false
             },
             { "record": "data", "address": "0x401002", "bytes": "06" },
             {
                 "record": "summary", "instructions": 1, "unsupported": 1,
                 "undecodable": 1, "skipped": 0, "stopped_by": null,
-                "unsupported_mnemonics": { "cpuid": 1 }
+                "unsupported_mnemonics": { "emms": 1 }
             },
             {
                 "record": "skipped", "address": "0x1", "size": 2,

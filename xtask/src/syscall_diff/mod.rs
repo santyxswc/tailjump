@@ -7,13 +7,14 @@
  * @copyright Apache-2.0
  */
 
-//! @brief Runs packed samples on the kernel, under `ptrace`, and in the emulator,
-//! up to the entry point of the original program, and fails if they are not the
-//! same.
+//! @brief Runs samples on the kernel, under `ptrace`, and in the emulator, and
+//! fails if they do not do the same.
 //!
-//! What is compared is the initial stack, every system call with its arguments,
-//! what they point at and its result, and at the end the registers, the stack
-//! and all the memory.
+//! Every static program runs to its end, packed or not. What is compared is the
+//! initial stack, every system call with its arguments, what they point at and
+//! its result, and how it ends. The packed ones run once more, up to the entry
+//! point of the original program, and there the registers, the stack and all the
+//! memory are compared.
 //!
 //! The samples are those of `samples/build.sh`. They are executed, so this
 //! belongs in a container.
@@ -31,7 +32,7 @@ use tailjump_elf::{SegmentKind, parse};
 
 use crate::kernel_diff::runner::WorkDir;
 use crate::kernel_diff::{GUARD, permitted};
-use crate::samples::{Sample, packed};
+use crate::samples::{Sample, without_interpreter};
 use compare::{Findings, compare};
 use emulate::{Input, emulate, find_entry};
 use trace::{End, Native};
@@ -50,8 +51,11 @@ const ENVIRONMENT: [(&str, &str); 3] = [
 /// before, so that the stack has every alignment.
 const ARGUMENTS: [&str; 3] = ["one", "two words", ""];
 
-/// @brief Fewest samples for a run to mean something.
-const LEAST: usize = 200;
+/// @brief Fewest packed samples for a run to mean something.
+const LEAST_PACKED: usize = 200;
+
+/// @brief Fewest programs that run to their end.
+const LEAST: usize = 400;
 
 /// @brief The most differences that are printed.
 const PRINTED: usize = 20;
@@ -128,14 +132,67 @@ fn trace(tracer: &Path, input: &Input<'_>, target: [u64; 3]) -> Result<Native, S
     Native::parse(&String::from_utf8_lossy(&output.stdout))
 }
 
+/// @brief Finds the programs of `samples/build.sh` that are only for comparing
+/// what they do.
+///
+/// @param directory Where they are.
+///
+/// @return Them, by name.
+///
+/// @retval `Err(String)` The directory cannot be read.
+fn conformance(directory: &Path) -> Result<Vec<Sample>, String> {
+    let failed = |error| format!("{}: {error}", directory.display());
+    let mut samples = Vec::new();
+    for entry in fs::read_dir(directory).map_err(failed)? {
+        let name = entry.map_err(failed)?.file_name();
+        let name = name.to_str().ok_or("a sample whose name is not UTF-8")?;
+        let line = match name.split_once(".upx-") {
+            Some(_) => format!("conformance/{name} packed"),
+            None => format!("conformance/{name} plain"),
+        };
+        samples.extend(without_interpreter(&line));
+    }
+    samples.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(samples)
+}
+
+impl Sample {
+    /// @brief Tells whether the program works with floating-point numbers. The
+    /// emulator does not have those instructions, so it stops at the first.
+    ///
+    /// @return Whether it does. The program of UPX does since version 4, to print
+    /// its progress.
+    fn stops(&self) -> bool {
+        (self.name.starts_with("upx-") && !self.name.contains("3.96"))
+            || self.name.starts_with("conformance/float-")
+    }
+
+    /// @brief Names the program without what was done to it.
+    ///
+    /// @return The name.
+    fn program(&self) -> String {
+        let name = self.original.as_ref().unwrap_or(&self.name);
+        let name = name.strip_prefix("conformance/").unwrap_or(name);
+        let name = name.split('.').next().unwrap_or(name);
+        let name = if name.starts_with("upx-") {
+            "upx"
+        } else {
+            name
+        };
+        let name = name.strip_suffix("-pie").unwrap_or(name);
+        name.strip_suffix("-static").unwrap_or(name).to_owned()
+    }
+}
+
 /// @brief The counts of one kind of sample.
 #[derive(Debug, Default)]
 struct Row {
     /// @brief Samples.
     samples: usize,
-    /// @brief Those that reach the original program on the kernel.
+    /// @brief Those that get to where they have to on the kernel: the original
+    /// program, or their end.
     kernel: usize,
-    /// @brief Those that reach it in the emulator.
+    /// @brief Those that get there in the emulator.
     emulator: usize,
     /// @brief Those without a difference.
     equal: usize,
@@ -146,7 +203,7 @@ struct Row {
 /// @brief The results of a run.
 #[derive(Debug, Default)]
 struct Report {
-    /// @brief By version, kind and method.
+    /// @brief By version, kind, and method or program.
     rows: BTreeMap<[String; 3], Row>,
     /// @brief The allowed differences that were found.
     allowed: BTreeSet<&'static str>,
@@ -161,22 +218,28 @@ impl Report {
     ///
     /// @param sample The sample.
     ///
+    /// @param group The third part of its row.
+    ///
     /// @param native What it did on the kernel.
     ///
-    /// @param reached Whether it reached the original program in the emulator.
+    /// @param emulated What it did in the emulator.
     ///
     /// @param findings The comparison.
-    fn add(&mut self, sample: &Sample, native: &Native, reached: bool, findings: Findings) {
+    fn add(
+        &mut self,
+        sample: &Sample,
+        group: String,
+        native: &Native,
+        emulated: &End,
+        findings: Findings,
+    ) {
         let calls = &native.trace.calls;
-        let key = [
-            sample.version.clone(),
-            sample.kind.to_owned(),
-            sample.method.clone(),
-        ];
+        let key = [sample.version.clone(), sample.kind.to_owned(), group];
+        let arrives = |end: &End| matches!(end, End::Entry { .. } | End::Exit(_));
         let row = self.rows.entry(key).or_default();
         row.samples += 1;
-        row.kernel += usize::from(matches!(native.trace.end, End::Entry { .. }));
-        row.emulator += usize::from(reached);
+        row.kernel += usize::from(arrives(&native.trace.end));
+        row.emulator += usize::from(arrives(emulated));
         row.equal += usize::from(findings.differences.is_empty());
         row.calls += calls.len();
         self.names
@@ -188,12 +251,14 @@ impl Report {
     }
 
     /// @brief Writes the table.
-    fn print(&self) {
-        println!("version  kind        method   samples  kernel  emulator  equal  calls");
+    ///
+    /// @param group What the third column has.
+    fn print(&self, group: &str) {
+        println!("version  kind        {group:<18} samples  kernel  emulator  equal  calls");
         let mut total = Row::default();
         for ([version, kind, method], row) in &self.rows {
             println!(
-                "{version:<8} {kind:<11} {method:<8} {:>7} {:>7} {:>9} {:>6} {:>6}",
+                "{version:<8} {kind:<11} {method:<18} {:>7} {:>7} {:>9} {:>6} {:>6}",
                 row.samples, row.kernel, row.emulator, row.equal, row.calls
             );
             total.samples += row.samples;
@@ -203,7 +268,7 @@ impl Report {
             total.calls += row.calls;
         }
         println!(
-            "{:<29} {:>7} {:>7} {:>9} {:>6} {:>6}",
+            "{:<39} {:>7} {:>7} {:>9} {:>6} {:>6}",
             "all", total.samples, total.kernel, total.emulator, total.equal, total.calls
         );
         let names: Vec<&str> = self.names.iter().copied().collect();
@@ -219,20 +284,22 @@ impl Report {
 
     /// @brief Decides whether the run is a success.
     ///
+    /// @param least Fewest samples for it to mean something.
+    ///
     /// @return Nothing.
     ///
-    /// @retval `Err(String)` There are differences, a sample does not reach the
-    /// original program, or there were too few samples.
-    fn verdict(&self) -> Result<(), String> {
+    /// @retval `Err(String)` There are differences, a sample does not get to where
+    /// it has to, or there were too few samples.
+    fn verdict(&self, least: usize) -> Result<(), String> {
         let sum = |count: fn(&Row) -> usize| self.rows.values().map(count).sum::<usize>();
         let samples = sum(|row| row.samples);
         if !self.failures.is_empty() {
             return Err(format!("{} differences", self.failures.len()));
         }
         if sum(|row| row.kernel) != samples {
-            return Err("a sample does not reach its original program on the kernel".to_owned());
+            return Err("a sample does not get to where it has to on the kernel".to_owned());
         }
-        if samples < LEAST {
+        if samples < least {
             return Err(format!("only {samples} samples, build them all"));
         }
         Ok(())
@@ -266,10 +333,13 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let manifest = String::from_utf8_lossy(&read("MANIFEST")?).into_owned();
     let work = WorkDir::create()?;
     let tracer = build(work.path())?;
-    let mut report = Report::default();
-    // The others start in an interpreter.
-    let samples = manifest.lines().filter_map(packed);
-    for (index, sample) in samples.filter(Sample::is_static).enumerate() {
+    let (mut unpacked, mut whole) = (Report::default(), Report::default());
+    let others = conformance(&directory.join("conformance"))?;
+    let samples = manifest
+        .lines()
+        .filter_map(without_interpreter)
+        .chain(others);
+    for (index, sample) in samples.enumerate() {
         let failed = |error| format!("{}: {error}", sample.name);
         let file = read(&sample.name)?;
         // Each one has a name of another length.
@@ -282,28 +352,40 @@ pub fn run(args: &[String]) -> Result<(), String> {
             arguments: ARGUMENTS.get(..index % 4).unwrap_or_default(),
             environment: &ENVIRONMENT,
         };
-        let target = match &sample.original {
-            Some(original) => target(&read(original)?),
-            None => match read(&format!("{}.unpacked", sample.name)) {
-                Ok(original) => target(&original),
-                Err(_) => find_entry(&input).map(|entry| [entry, 0, 0]),
-            },
+        let both = |target, stops| {
+            let native = trace(&tracer, &input, target).map_err(failed)?;
+            if native.randomized {
+                return Err(
+                    "the kernel randomizes the addresses, run it with TAILJUMP_SECCOMP=unconfined"
+                        .to_owned(),
+                );
+            }
+            let emulated = emulate(&input, &native).map_err(failed)?;
+            let findings = compare(&native.trace, &emulated, stops);
+            Ok((native, emulated.end, findings))
         };
-        let native = trace(&tracer, &input, target.map_err(failed)?).map_err(failed)?;
-        fs::remove_file(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-        if native.randomized {
-            return Err(
-                "the kernel randomizes the addresses, run it with TAILJUMP_SECCOMP=unconfined"
-                    .to_owned(),
-            );
+        if sample.version != "none" {
+            let target = match &sample.original {
+                Some(original) => target(&read(original)?),
+                None => match read(&format!("{}.unpacked", sample.name)) {
+                    Ok(original) => target(&original),
+                    Err(_) => find_entry(&input).map(|entry| [entry, 0, 0]),
+                },
+            };
+            let (native, end, findings) = both(target.map_err(failed)?, false)?;
+            unpacked.add(&sample, sample.method.clone(), &native, &end, findings);
         }
-        let emulated = emulate(&input, &native).map_err(failed)?;
-        let reached = matches!(emulated.end, End::Entry { .. });
-        let findings = compare(&native.trace, &emulated);
-        report.add(&sample, &native, reached, findings);
+        let (native, end, findings) = both([0; 3], sample.stops())?;
+        whole.add(&sample, sample.program(), &native, &end, findings);
+        fs::remove_file(&path).map_err(|error| format!("{}: {error}", path.display()))?;
     }
-    report.print();
-    report.verdict()
+    println!("packed programs, up to the original one");
+    unpacked.print("method");
+    println!("\nstatic programs, up to their end");
+    whole.print("program");
+    unpacked
+        .verdict(LEAST_PACKED)
+        .and_then(|()| whole.verdict(LEAST))
 }
 
 #[cfg(test)]
@@ -311,9 +393,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_programs_that_stop_are_recognized_by_their_name() {
+        let programs = [
+            ("hello-asm.upx-3.96-best packed", "hello-asm", false),
+            ("table-static-pie.stripped plain", "table", false),
+            ("upx-4.2.4 packed", "upx", true),
+            ("upx-3.96 packed", "upx", false),
+            ("conformance/float-static.upx-5.0.0 packed", "float", true),
+            ("conformance/libc-static-pie plain", "libc", false),
+        ];
+        for (line, program, stops) in programs {
+            let sample = without_interpreter(line).expect(line);
+            assert_eq!((&*sample.program(), sample.stops()), (program, stops));
+        }
+    }
+
+    #[test]
     fn a_run_without_enough_samples_fails() {
         let mut report = Report::default();
-        assert!(report.verdict().is_err());
+        assert!(report.verdict(LEAST).is_err());
         let key = ["5".to_owned(), "static".to_owned(), "default".to_owned()];
         let row = Row {
             samples: LEAST,
@@ -321,12 +419,12 @@ mod tests {
             ..Row::default()
         };
         report.rows.insert(key.clone(), row);
-        assert_eq!(report.verdict(), Ok(()));
+        assert_eq!(report.verdict(LEAST), Ok(()));
         report.failures.push("a difference".to_owned());
-        assert!(report.verdict().is_err());
+        assert!(report.verdict(LEAST).is_err());
         report.failures.clear();
         report.rows.entry(key).or_default().kernel -= 1;
-        assert!(report.verdict().is_err());
+        assert!(report.verdict(LEAST).is_err());
     }
 
     #[test]

@@ -7,7 +7,7 @@
  * @copyright Apache-2.0
  */
 
-//! @brief General-purpose registers and operand widths.
+//! @brief The registers that an instruction names, and the widths of the operands.
 
 /// @brief Size of a value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -20,15 +20,18 @@ pub enum Width {
     W32,
     /// @brief 64 bits.
     W64,
+    /// @brief 128 bits: a whole XMM register. No general-purpose register is that
+    /// wide.
+    W128,
 }
 
 impl Width {
-    /// @brief Every width, the smallest first.
+    /// @brief The widths of a general-purpose register, the smallest first.
     pub const ALL: [Self; 4] = [Self::W8, Self::W16, Self::W32, Self::W64];
 
     /// @brief The size in bytes.
     ///
-    /// @return 1, 2, 4 or 8.
+    /// @return 1, 2, 4, 8 or 16.
     #[must_use]
     pub const fn bytes(self) -> u8 {
         match self {
@@ -36,12 +39,13 @@ impl Width {
             Self::W16 => 2,
             Self::W32 => 4,
             Self::W64 => 8,
+            Self::W128 => 16,
         }
     }
 
     /// @brief The size in bits.
     ///
-    /// @return 8, 16, 32 or 64.
+    /// @return 8, 16, 32, 64 or 128.
     #[must_use]
     pub const fn bits(self) -> u32 {
         match self {
@@ -49,19 +53,21 @@ impl Width {
             Self::W16 => 16,
             Self::W32 => 32,
             Self::W64 => 64,
+            Self::W128 => 128,
         }
     }
 
-    /// @brief The largest value of this size, which has every bit set.
+    /// @brief The bits that a value of this size uses in a register of 64.
     ///
-    /// @return The value.
+    /// @return The largest value of the size. For [`Width::W128`] it is all the 64
+    /// bits.
     #[must_use]
     pub const fn mask(self) -> u64 {
         match self {
             Self::W8 => 0xff,
             Self::W16 => 0xffff,
             Self::W32 => 0xffff_ffff,
-            Self::W64 => u64::MAX,
+            Self::W64 | Self::W128 => u64::MAX,
         }
     }
 }
@@ -226,5 +232,34 @@ impl Reg {
             RegPart::Low(width) => width,
             RegPart::HighByte => Width::W8,
         }
+    }
+}
+
+/// @brief One of the 16 vector registers of SSE, XMM0 to XMM15.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Xmm(u8);
+
+impl Xmm {
+    /// @brief Names a register.
+    ///
+    /// @param number Its number in the encoding.
+    ///
+    /// @return `None` if the number is not in 0..=15. The registers that AVX-512
+    /// adds are not here.
+    #[must_use]
+    pub const fn new(number: u8) -> Option<Self> {
+        if number < 16 {
+            Some(Self(number))
+        } else {
+            None
+        }
+    }
+
+    /// @brief The number that the encoding gives to the register.
+    ///
+    /// @return A number in 0..=15.
+    #[must_use]
+    pub const fn number(self) -> u8 {
+        self.0
     }
 }

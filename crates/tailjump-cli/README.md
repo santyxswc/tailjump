@@ -9,8 +9,8 @@ tailjump disasm <FILE> [--format text|json] [--max-size BYTES]
                 [--max-instructions COUNT]
 tailjump run <FILE> [--format text|json] [--max-size BYTES]
              [--max-instructions COUNT] [--timeout SECONDS] [--max-output BYTES]
-             [--strict-syscalls] [--program-path PATH] [--argv0 NAME]
-             [--env NAME=VALUE]... [--clear-env] [-- ARGS...]
+             [--seed NUMBER] [--strict-syscalls] [--program-path PATH]
+             [--argv0 NAME] [--env NAME=VALUE]... [--clear-env] [-- ARGS...]
 tailjump unpack <FILE> [-o OUT] [--report REPORT] [--oep ADDR]
                 [--lookahead COUNT] [the options of run] [-- ARGS...]
 tailjump support [--format md|json]
@@ -26,7 +26,7 @@ The line `packing` says `packed`, `inconclusive` or `not packed`. It is a heuris
 
 `--max-instructions` is ten million unless it is given. A listing that reaches it ends there, says so, and exits with 5.
 
-`run` executes a static program and reports how it ended, what it wrote and which system calls and files it asked for in vain. It stops after 500 million instructions, 60 seconds or 1 MiB of output unless other limits are given. The program receives what follows `--`, and sees `/home/user/program` as its path unless `--program-path` or `--argv0` say something else. Programs packed with UPX unpack themselves, and those with a C library do not run to their end yet: [this document](https://github.com/santyxswc/tailjump/blob/main/docs/running.md) says which, and describes the report.
+`run` executes a static program and reports how it ended, what it wrote and which system calls and files it asked for in vain. It stops after 500 million instructions, 60 seconds or 1 MiB of output unless other limits are given. The program receives what follows `--`, and sees `/home/user/program` as its path unless `--program-path` or `--argv0` say something else. Static programs in C run to their end, also packed with UPX, unless they print floating-point numbers. The time and the random bytes that they see are always the same: `--seed` gives other bytes. [This document](https://github.com/santyxswc/tailjump/blob/main/docs/running.md) says what runs, and describes the report.
 
 `unpack` runs a packed program inside the emulator, finds where the original one starts, and writes it to `-o` as a new file. It says why it chose that address, and what the other candidates were. Without `-o` it only reports.
 

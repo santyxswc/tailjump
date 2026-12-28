@@ -680,7 +680,10 @@ impl Sweep<'_> {
     /// @param decoded What the decoder of the emulator says about it.
     fn count_unsupported(&mut self, decoded: Result<Inst, DecodeError>) {
         self.summary.unsupported = self.summary.unsupported.saturating_add(1);
-        if let Err(DecodeError::Unsupported { mnemonic, .. }) = decoded {
+        if let Err(
+            DecodeError::Unsupported { mnemonic, .. } | DecodeError::Absent { mnemonic, .. },
+        ) = decoded
+        {
             let count = self
                 .summary
                 .unsupported_mnemonics

@@ -13,9 +13,9 @@
 //! a decoder. The module only names types of `tailjump-core`.
 
 use tailjump_core::inst::Gpr::{R8, R9, R12, R13, R15, Rax, Rbp, Rbx, Rcx, Rdi, Rdx, Rsi, Rsp};
-use tailjump_core::inst::Width::{W8, W16, W32, W64};
+use tailjump_core::inst::Width::{W8, W16, W32, W64, W128};
 use tailjump_core::inst::{
-    Condition, Gpr, Inst, Mem, Mnemonic, Operand, Reg, Repeat, Scale, Segment, Width,
+    Condition, Gpr, Inst, Mem, Mnemonic, Operand, Reg, Repeat, Scale, Segment, Width, Xmm,
 };
 
 /// @brief Address at which every case is decoded.
@@ -108,6 +108,10 @@ pub fn supported() -> Vec<Case> {
     no_operands(&mut cases);
     addresses(&mut cases);
     prefixes(&mut cases);
+    exchanges(&mut cases);
+    vector_moves(&mut cases);
+    vectors(&mut cases);
+    ignored(&mut cases);
     cases
 }
 
@@ -727,6 +731,11 @@ fn no_operands(cases: &mut Vec<Case>) {
         case("66 98", Mnemonic::Cdqe, W16, &[]),
         case("98", Mnemonic::Cdqe, W32, &[]),
         case("48 98", Mnemonic::Cdqe, W64, &[]),
+        case("66 99", Mnemonic::Cqo, W16, &[]),
+        case("99", Mnemonic::Cqo, W32, &[]),
+        case("48 99", Mnemonic::Cqo, W64, &[]),
+        case("0f a2", Mnemonic::Cpuid, W64, &[]),
+        case("0f 31", Mnemonic::Rdtsc, W64, &[]),
         case("fc", Mnemonic::Cld, W64, &[]),
         case("fd", Mnemonic::Std, W64, &[]),
         case("f4", Mnemonic::Hlt, W64, &[]),
@@ -896,30 +905,214 @@ fn prefixes(cases: &mut Vec<Case>) {
     }
 }
 
+/// @brief The instructions that exchange something with a register, and the rest
+/// of the bit operations.
+///
+/// @param cases Receives the cases.
+fn exchanges(cases: &mut Vec<Case>) {
+    let (cmpxchg, xadd) = (Mnemonic::Cmpxchg, Mnemonic::Xadd);
+    let mem = |width| Operand::Mem(at(Rbx, width));
+    cases.extend([
+        case("0f b0 d1", cmpxchg, W8, &[reg(Rcx, W8), reg(Rdx, W8)]),
+        case("0f c0 13", xadd, W8, &[mem(W8), reg(Rdx, W8)]),
+        case(
+            "0f ba f1 ff",
+            Mnemonic::Btr,
+            W32,
+            &[reg(Rcx, W32), Operand::Imm(255)],
+        ),
+        case(
+            "48 0f ba 2b 3f",
+            Mnemonic::Bts,
+            W64,
+            &[mem(W64), Operand::Imm(63)],
+        ),
+    ]);
+    for (prefix, width) in [("66 ", W16), ("", W32), ("48 ", W64)] {
+        let (to, from) = (reg(Rcx, width), reg(Rdx, width));
+        for (op, name) in [
+            ("b1", cmpxchg),
+            ("c1", xadd),
+            ("b3", Mnemonic::Btr),
+            ("ab", Mnemonic::Bts),
+        ] {
+            cases.push(case(
+                &format!("{prefix}0f {op} d1"),
+                name,
+                width,
+                &[to, from],
+            ));
+            let (bytes, inst) = case(
+                &format!("f0 {prefix}0f {op} 13"),
+                name,
+                width,
+                &[mem(width), from],
+            );
+            cases.push((bytes, inst.with_lock(true)));
+        }
+        let bsr = format!("{prefix}0f bd d1");
+        cases.push(case(&bsr, Mnemonic::Bsr, width, &[from, to]));
+        let idiv = format!("{prefix}f7 f9");
+        cases.push(case(&idiv, Mnemonic::Idiv, width, &[to]));
+        for (row, name) in [(0xc1, Mnemonic::Rol), (0xc9, Mnemonic::Ror)] {
+            let count = Operand::Imm(0x9f);
+            let text = format!("{prefix}c1 {row:02x} 9f");
+            cases.push(case(&text, name, width, &[to, count]));
+            let text = format!("{prefix}d3 {row:02x}");
+            cases.push(case(&text, name, width, &[to, reg(Rcx, W8)]));
+            let text = format!("{prefix}d1 {row:02x}");
+            cases.push(case(&text, name, width, &[to, Operand::Imm(1)]));
+        }
+    }
+}
+
+/// @brief A vector register as an operand.
+///
+/// @param number Its number.
+///
+/// @return The operand.
+fn vector(number: u8) -> Operand {
+    Operand::Xmm(Xmm::new(number).expect("one of the 16"))
+}
+
+/// @brief The copies to, from and between vector registers.
+///
+/// @param cases Receives the cases.
+fn vector_moves(cases: &mut Vec<Case>) {
+    let mem = |width| Operand::Mem(at(Rbx, width));
+    let (one, two) = (vector(1), vector(2));
+    let movd = Mnemonic::Movd;
+    cases.extend([
+        case("66 0f 6e ca", movd, W32, &[one, reg(Rdx, W32)]),
+        case("66 0f 7e ca", movd, W32, &[reg(Rdx, W32), one]),
+        case("66 0f 6e 0b", movd, W32, &[one, mem(W32)]),
+        case("66 48 0f 6e ca", movd, W64, &[one, reg(Rdx, W64)]),
+        case("66 48 0f 7e 0b", movd, W64, &[mem(W64), one]),
+        case("f3 0f 7e ca", movd, W64, &[one, two]),
+        case("f3 0f 7e 0b", movd, W64, &[one, mem(W64)]),
+        case("66 0f d6 0b", movd, W64, &[mem(W64), one]),
+        case("66 0f d6 ca", movd, W64, &[two, one]),
+        // F3 wins over 66.
+        case("66 f3 0f 7e ca", movd, W64, &[one, two]),
+        case(
+            "66 45 0f 6f f7",
+            Mnemonic::Movdqa,
+            W128,
+            &[vector(14), vector(15)],
+        ),
+        case(
+            "66 0f d7 d1",
+            Mnemonic::Pmovmskb,
+            W128,
+            &[reg(Rdx, W32), one],
+        ),
+    ]);
+    for (name, load, store) in [
+        (Mnemonic::Movdqa, "0f 28", "0f 29"),
+        (Mnemonic::Movdqa, "66 0f 28", "66 0f 29"),
+        (Mnemonic::Movdqa, "66 0f 6f", "66 0f 7f"),
+        (Mnemonic::Movdqu, "0f 10", "0f 11"),
+        (Mnemonic::Movdqu, "66 0f 10", "66 0f 11"),
+        (Mnemonic::Movdqu, "f3 0f 6f", "f3 0f 7f"),
+    ] {
+        cases.extend([
+            case(&format!("{load} ca"), name, W128, &[one, two]),
+            case(&format!("{load} 0b"), name, W128, &[one, mem(W128)]),
+            case(&format!("{store} 0b"), name, W128, &[mem(W128), one]),
+        ]);
+    }
+    for (name, load, store) in [
+        (Mnemonic::Movhps, "0f 16", "0f 17"),
+        (Mnemonic::Movhps, "66 0f 16", "66 0f 17"),
+        (Mnemonic::Movlps, "0f 12", "0f 13"),
+        (Mnemonic::Movlps, "66 0f 12", "66 0f 13"),
+    ] {
+        cases.extend([
+            case(&format!("{load} 0b"), name, W64, &[one, mem(W64)]),
+            case(&format!("{store} 0b"), name, W64, &[mem(W64), one]),
+        ]);
+    }
+}
+
+/// @brief The operations on vectors.
+///
+/// @param cases Receives the cases.
+fn vectors(cases: &mut Vec<Case>) {
+    let mem = Operand::Mem(at(Rbx, W128));
+    let (one, two) = (vector(1), vector(2));
+    for (text, name) in [
+        ("66 0f fe", Mnemonic::Paddd),
+        ("66 0f db", Mnemonic::Pand),
+        ("0f 54", Mnemonic::Pand),
+        ("66 0f 54", Mnemonic::Pand),
+        ("66 0f 74", Mnemonic::Pcmpeqb),
+        ("66 0f 76", Mnemonic::Pcmpeqd),
+        ("66 0f eb", Mnemonic::Por),
+        ("0f 56", Mnemonic::Por),
+        ("66 0f 56", Mnemonic::Por),
+        ("66 0f f8", Mnemonic::Psubb),
+        ("66 0f 68", Mnemonic::Punpckhbw),
+        ("66 0f 6a", Mnemonic::Punpckhdq),
+        ("66 0f 69", Mnemonic::Punpckhwd),
+        ("66 0f 60", Mnemonic::Punpcklbw),
+        ("66 0f 62", Mnemonic::Punpckldq),
+        ("66 0f 6c", Mnemonic::Punpcklqdq),
+        ("66 0f 61", Mnemonic::Punpcklwd),
+        ("66 0f ef", Mnemonic::Pxor),
+        ("0f 57", Mnemonic::Pxor),
+        ("66 0f 57", Mnemonic::Pxor),
+    ] {
+        cases.push(case(&format!("{text} ca"), name, W128, &[one, two]));
+        cases.push(case(&format!("{text} 0b"), name, W128, &[one, mem]));
+    }
+    // An immediate without sign.
+    let order = Operand::Imm(0xe4);
+    cases.extend([
+        case("66 0f 70 ca e4", Mnemonic::Pshufd, W128, &[one, two, order]),
+        case("0f c6 0b e4", Mnemonic::Shufps, W128, &[one, mem, order]),
+        case("66 0f 73 f9 e4", Mnemonic::Pslldq, W128, &[one, order]),
+        case("66 0f 73 d9 e4", Mnemonic::Psrldq, W128, &[one, order]),
+    ]);
+}
+
+/// @brief Encodings that a later processor reads as another instruction. The
+/// emulated one ignores their prefix, or does nothing.
+///
+/// @param cases Receives the cases.
+fn ignored(cases: &mut Vec<Case>) {
+    let (to, from) = (reg(Rax, W32), reg(Rcx, W32));
+    cases.extend([
+        // tzcnt and lzcnt
+        case("f3 0f bc c1", Mnemonic::Bsf, W32, &[to, from]),
+        case("f3 0f bd c1", Mnemonic::Bsr, W32, &[to, from]),
+        // rdsspq rax
+        case("f3 48 0f 1e c8", Mnemonic::Nop, W64, &[]),
+    ]);
+}
+
 /// @brief Valid instructions that the representation does not have, with their
 /// names.
 ///
 /// @return Encodings and names.
 pub fn unsupported() -> Vec<(Vec<u8>, &'static str)> {
     [
-        ("0f a2", "cpuid"),
-        ("0f 31", "rdtsc"),
         ("cd 80", "int"),
         ("e3 fe", "jrcxz"),
         // Neighbours of the instructions that it has.
-        ("48 f7 f9", "idiv"),
-        ("0f bd c1", "bsr"),
-        ("f3 0f bc c1", "tzcnt"),
-        ("0f ab d1", "bts"),
-        ("0f ba e9 01", "bts"),
+        ("0f bb d1", "btc"),
+        ("0f ba f9 01", "btc"),
+        ("0f c7 0b", "cmpxchg8b"),
         ("d1 d1", "rcl"),
         ("0f 58 c1", "addps"),
-        ("c5 f8 58 c1", "vaddps"),
-        ("62 f1 7c 48 58 c1", "vaddps"),
+        ("66 0f d4 c1", "paddq"),
+        ("66 0f 73 d1 08", "psrlq"),
+        // The same names with MMX registers.
+        ("0f ef c1", "pxor"),
+        ("0f 6e c1", "movd"),
+        ("0f 60 c1", "punpcklbw"),
         ("d9 c0", "fld"),
         ("f3 90", "pause"),
         ("f3 0f 1e fb", "endbr32"),
-        ("f3 48 0f 1e c8", "rdsspq"),
         // Names that the representation has, with operands that it does not.
         ("f2 0f 10 c1", "movsd"),
         ("f2 0f c2 c1 08", "cmpsd"),
@@ -937,6 +1130,30 @@ pub fn unsupported() -> Vec<(Vec<u8>, &'static str)> {
         // The register is R8, which a processor exchanges with RAX. The library
         // reads it as `pause`; either way it is not executed as something else.
         ("f3 41 90", "pause"),
+    ]
+    .map(|(text, name)| (hex(text), name))
+    .to_vec()
+}
+
+/// @brief Instructions that the emulated processor does not have, with their
+/// names.
+///
+/// @return Encodings and names.
+pub fn absent() -> Vec<(Vec<u8>, &'static str)> {
+    [
+        ("f3 0f b8 c1", "popcnt"),
+        ("66 0f 38 00 c1", "pshufb"),
+        ("66 0f 3a 63 c1 08", "pcmpistri"),
+        ("f2 0f 12 c1", "movddup"),
+        ("48 0f c7 0b", "cmpxchg16b"),
+        ("c5 f8 58 c1", "vaddps"),
+        ("c5 f8 77", "vzeroupper"),
+        ("62 f1 7c 48 58 c1", "vaddps"),
+        ("c4 e2 70 f2 c2", "andn"),
+        ("0f 01 d0", "xgetbv"),
+        ("0f 01 f9", "rdtscp"),
+        ("0f c7 f0", "rdrand"),
+        ("0f c7 f8", "rdseed"),
     ]
     .map(|(text, name)| (hex(text), name))
     .to_vec()

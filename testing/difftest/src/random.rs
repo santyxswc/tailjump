@@ -102,6 +102,43 @@ impl Random {
         }
     }
 
+    /// @brief The contents of a vector register.
+    ///
+    /// @return Two numbers of [`Random::value`], one of its bytes or of its halves
+    /// repeated, or 128 random bits.
+    pub fn vector(&mut self) -> u128 {
+        let whole = u128::from(self.value()) << 64 | u128::from(self.value());
+        match self.below(6) {
+            0 => u128::from_le_bytes([whole.to_le_bytes()[0]; 16]),
+            1 => whole << 64 | whole & u128::from(u64::MAX),
+            2 | 3 => whole,
+            _ => u128::from(self.next()) << 64 | u128::from(self.next()),
+        }
+    }
+
+    /// @brief A value that is another one with a few changed bytes, so that some
+    /// elements are equal.
+    ///
+    /// @param other The other one.
+    ///
+    /// @return The value.
+    pub fn similar(&mut self, other: u128) -> u128 {
+        let mut bytes = other.to_le_bytes();
+        for _ in 0..self.below(5) {
+            let index = self.pick(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+            bytes[index] = self.next().to_le_bytes()[0];
+        }
+        u128::from_le_bytes(bytes)
+    }
+
+    /// @brief A value for MXCSR.
+    ///
+    /// @return The initial one, often with some of the flags that stay set.
+    pub fn mxcsr(&mut self) -> u32 {
+        let flags = if self.chance(50) { self.below(64) } else { 0 };
+        crate::INITIAL_MXCSR | u32::try_from(flags).unwrap_or_default()
+    }
+
     /// @brief A shift count that is often at an edge.
     ///
     /// @return A number that fits in a byte.

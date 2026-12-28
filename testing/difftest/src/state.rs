@@ -10,8 +10,8 @@
 //! @brief The state of a processor before and after one instruction.
 //!
 //! The types belong to no implementation. They have what a user program can
-//! see of the integer part of the processor, and a small memory at fixed
-//! addresses.
+//! see of the integer part of the processor and of SSE, and a small memory at
+//! fixed addresses.
 
 use std::fmt;
 
@@ -105,7 +105,14 @@ pub struct CpuState {
     pub fs_base: u64,
     /// @brief Base of the segment GS.
     pub gs_base: u64,
+    /// @brief The vector registers, XMM0 to XMM15.
+    pub xmm: [u128; 16],
+    /// @brief Control and status of the floating-point operations of SSE.
+    pub mxcsr: u32,
 }
+
+/// @brief MXCSR as a program finds it when it starts.
+pub const INITIAL_MXCSR: u32 = 0x1f80;
 
 impl Default for CpuState {
     /// @brief Zeros, at the start of the code page.
@@ -118,6 +125,8 @@ impl Default for CpuState {
             rflags: FLAGS_ALWAYS_SET,
             fs_base: 0,
             gs_base: 0,
+            xmm: [0; 16],
+            mxcsr: INITIAL_MXCSR,
         }
     }
 }

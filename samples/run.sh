@@ -4,8 +4,8 @@
 #        supports with the processor of this machine.
 # @details Runs inside the stable image, after samples/build.sh and
 #          cargo build --release -p tailjump-cli: ./dev.sh sh samples/run.sh.
-#          The samples that the emulator does not support yet have to stop with
-#          a documented exit code. The table says what stops them.
+#          Every static one has to do the same in both. The others have to stop
+#          with a documented exit code. The table says what stops them.
 #          TAILJUMP names another binary to test.
 # @author Santiago Caicedo
 # @date 2026-12-27
@@ -19,8 +19,11 @@ tailjump=${TAILJUMP:-${CARGO_TARGET_DIR:-target}/release/tailjump}
 out=samples/out
 manifest=$out/MANIFEST
 failures=0
-# A sample that gets stuck without what it asked for does not take long.
-most_instructions=20000000
+# The longest one, the program of UPX 3.96, needs 146 million.
+most_instructions=200000000
+# The environment of the programs, here and in the emulator. With another
+# language, glibc looks for its files, which do not exist in the emulator.
+environment='LANG=C HOME=/home/user'
 
 # Prints an error and stops.
 die() {
@@ -52,21 +55,47 @@ show_difference() {
     } | sed 's/^/    /' >&2
 }
 
+# Runs a program on this machine, with an empty input and pipes as outputs, as the
+# emulator says that they are. What it writes goes to files, and its exit code
+# to $expected.
+run_here() {
+    # shellcheck disable=SC2086 # the variables are separate words
+    {
+        code=0
+        env -i $environment "$@" </dev/null 2>"$work/stderr.pipe" || code=$?
+        echo "$code" >"$work/code"
+    } | cat >"$work/stdout" &
+    cat <"$work/stderr.pipe" >"$work/stderr"
+    wait
+    expected=$(cat "$work/code")
+}
+
+# Runs a program in the emulator with the same name, arguments and environment.
+# The first argument has the options, which are separate words.
+run_there() {
+    options=$1
+    program=$2
+    shift 2
+    # shellcheck disable=SC2046,SC2086 # they are separate words
+    "$tailjump" run $options --clear-env $(printf -- '--env %s ' $environment) \
+        --argv0 "$program" "$program" -- "$@"
+}
+
 # Runs a program on this machine and in the emulator, and compares what it writes
 # and its exit code. The arguments are the program and those that it receives.
 # What it writes has to be printable, and end in a line break.
 conform() {
     program=$1
-    shift
-    expected=0
-    "$program" "$@" >"$work/stdout" 2>"$work/stderr" || expected=$?
+    # A system call that the emulator does not have is a failure, but for the
+    # program that makes one that does not exist, and for those of glibc, which
+    # work with a kernel that does not have rseq.
+    case $program in
+        "$out/conformance/errors" | "$work"/glibc-*) strict= ;;
+        *) strict=--strict-syscalls ;;
+    esac
+    run_here "$@"
     code=0
-    "$tailjump" run --argv0 "$program" --strict-syscalls "$program" -- "$@" >"$work/report" 2>"$work/errors" || code=$?
-    if [ "$program" = "$out/conformance/errors" ]; then
-        # It makes a system call that does not exist, to see the error.
-        code=0
-        "$tailjump" run --argv0 "$program" "$program" -- "$@" >"$work/report" 2>"$work/errors" || code=$?
-    fi
+    run_there "$strict" "$@" >"$work/report" 2>"$work/errors" || code=$?
     [ "$code" -eq 0 ] || fail "$program: exit code 0, got $code: $(cat "$work/errors")"
     grep -q "^outcome      exited with code $expected\$" "$work/report" ||
         fail "$program: exit code $expected, got: $(grep '^outcome' "$work/report")"
@@ -76,16 +105,26 @@ conform() {
             show_difference "$stream"
         }
     done
-    "$tailjump" run --format json "$program" -- "$@" >"$work/first" 2>/dev/null || true
-    "$tailjump" run --format json "$program" -- "$@" >"$work/second" 2>/dev/null || true
+    run_there '--format json' "$@" >"$work/first" 2>/dev/null || true
+    run_there '--format json' "$@" >"$work/second" 2>/dev/null || true
     cmp -s "$work/first" "$work/second" || fail "$program: two runs give different reports"
     conformant=$((conformant + 1))
+}
+
+# Runs a program that works with floating-point numbers, which the emulator does
+# not have. It has to say so.
+needs_floats() {
+    code=0
+    "$tailjump" run "$1" >"$work/report" 2>/dev/null || code=$?
+    [ "$code" -eq 6 ] || fail "$1: exit code 6, got $code"
+    grep -q '^outcome      the emulator does not have the instruction ' "$work/report" ||
+        fail "$1: another outcome: $(grep '^outcome' "$work/report")"
+    floats=$((floats + 1))
 }
 
 # Runs a packed sample as conform does, with several arguments, which change
 # where its stack is.
 conform_packed() {
-    conform "$out/$1"
     conform "$out/$1" one 'two words' ''
     packed=$((packed + 1))
 }
@@ -123,12 +162,13 @@ survey() {
     # Without what changes from one sample to the next.
     why=$(printf '%s\n' "$why" | sed 's/ ([0-9a-f ]*) at 0x.*//; s/ at 0x[0-9a-f]*//g; s/address 0x[0-9a-f]*/an address/')
     calls=$(sed -n 's/^  0x[0-9a-f]*  \([a-z0-9_]*\) ([0-9]*) .*/\1/p' "$work/report" | awk '!seen[$0]++' | tr '\n' ' ')
-    # arch_prctl is the first thing that musl asks for, so the original program
-    # has started. That it started as on this machine is what
-    # cargo xtask syscall-diff checks.
-    case $(kind "$1" "$2"),$code,$calls in
-        UPX*,\ static*,0,* | UPX*,\ static*,5,* | UPX*,\ static*,7,arch_prctl\ *) ;;
-        UPX*,\ static*) fail "$1: it does not reach the original program: $why" ;;
+    # A static program ends by itself, and the one of UPX needs floats.
+    case $(kind "$1" "$2"),$code in
+        UPX*,\ dynamic,* | UPX*,\ library,* | *-dynamic*,* | library*,* | *,0) ;;
+        *) case $1,$code in
+            upx-*,6) ;;
+            *) fail "$1: it does not run to its end: $why" ;;
+        esac ;;
     esac
     printf '%s\t%s\t%s\t%s\n' "$(kind "$1" "$2")" "$code" "$why" "${calls% }" >>"$work/survey"
 }
@@ -137,34 +177,54 @@ survey() {
 [ -f "$manifest" ] || die "$manifest is missing, run samples/build.sh first"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+mkfifo "$work/stderr.pipe"
 trap 'exit 1' HUP INT TERM
 : >"$work/survey"
 
 conformant=0
 packed=0
-for program in hello-asm hello-asm-writable bss-asm blob-bss-asm freestanding freestanding-pie; do
-    for variant in "$program" "$program.stripped" "$program.nosections"; do
-        conform "$out/$variant"
-    done
+floats=0
+plain=0
+for program in strings errors stack calls process; do
+    conform "$out/conformance/$program"
 done
-conform "$out/conformance/strings"
-conform "$out/conformance/errors"
-conform "$out/conformance/stack"
 conform "$out/conformance/stack" one 'two words' '' ../../three
-conform "$out/conformance/calls"
-# Those whose original program needs nothing that the emulator does not have.
+for program in "$out"/conformance/libc-* "$out"/conformance/clock-*; do
+    conform "$program"
+    conform "$program" one 'two words' ''
+done
+for program in "$out"/conformance/float-*; do
+    needs_floats "$program"
+done
+# The same with glibc, which is in this image and not in the one of the samples.
+for program in hello libc clock float; do
+    cc -std=c11 -O2 -static -o "$work/glibc-$program" "samples/src/$program.c"
+    case $program in
+        float) needs_floats "$work/glibc-$program" ;;
+        *) conform "$work/glibc-$program" one 'two words' '' ;;
+    esac
+done
+# Every static program, packed or not.
 while read -r sample state _; do
     case $state in
-        packed | tampered | evasive) ;;
-        *) continue ;;
+        refused | broken | same) continue ;;
     esac
-    case $sample in
-        hello-asm.* | hello-asm-writable.* | bss-asm.* | blob-bss-asm.* | freestanding.* | \
-            freestanding-pie.*) conform_packed "$sample" ;;
+    case $sample,$state in
+        library* | *-dynamic*) ;;
+        upx-3.96,*) conform "$out/$sample" ;;
+        upx-*) needs_floats "$out/$sample" ;;
+        *,plain | *,lookalike | *,mistaken)
+            conform "$out/$sample"
+            plain=$((plain + 1))
+            ;;
+        *) conform_packed "$sample" ;;
     esac
 done <"$manifest"
-[ "$packed" -ge 100 ] || fail "only $packed packed samples run to their end"
-echo "the same output and exit code as on this machine: $conformant runs, $packed packed samples"
+[ "$packed" -ge 350 ] || fail "only $packed packed samples run to their end"
+[ "$plain" -ge 30 ] || fail "only $plain programs run to their end"
+[ "$floats" -ge 15 ] || fail "only $floats programs with floating-point numbers"
+echo "the same output and exit code as on this machine: $conformant runs, $plain samples and $packed packed ones"
+echo "stopped at a floating-point instruction: $floats"
 echo
 
 files=0

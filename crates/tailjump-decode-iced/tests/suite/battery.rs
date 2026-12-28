@@ -21,6 +21,7 @@ use crate::random::Random;
 pub fn battery<D: Decoder>(decoder: &D) {
     supported(decoder);
     unsupported(decoder);
+    absent(decoder);
     invalid(decoder);
     incomplete(decoder);
     random_bytes(decoder);
@@ -55,6 +56,20 @@ fn supported<D: Decoder>(decoder: &D) {
 fn unsupported<D: Decoder>(decoder: &D) {
     for (bytes, name) in cases::unsupported() {
         let expected = DecodeError::Unsupported {
+            length: u8::try_from(bytes.len()).expect("at most 15"),
+            mnemonic: name.to_owned(),
+        };
+        assert_eq!(decoder.decode(&bytes, IP), Err(expected), "{bytes:02x?}");
+        properties::check(decoder, &bytes, IP);
+    }
+}
+
+/// @brief Instructions of later processors are named and measured too.
+///
+/// @param decoder The decoder.
+fn absent<D: Decoder>(decoder: &D) {
+    for (bytes, name) in cases::absent() {
+        let expected = DecodeError::Absent {
             length: u8::try_from(bytes.len()).expect("at most 15"),
             mnemonic: name.to_owned(),
         };

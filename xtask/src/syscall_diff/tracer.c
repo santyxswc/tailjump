@@ -10,6 +10,9 @@
  *          program is position independent: LOW is its lowest page and SPAN its
  *          size, and it goes where the first mmap of anonymous memory or munmap
  *          with that size says. Numbers are hexadecimal.
+ *          The program has no vDSO: its entry of the auxiliary vector is zero, so
+ *          that every clock is a system call. Its input is empty, and its two
+ *          outputs are pipes that the tracer reads.
  *          The output has a record in each line, with the fields separated by
  *          spaces:
  *            randomize 0|1
@@ -60,6 +63,8 @@ static const uint64_t HASH_START = 0xcbf29ce484222325;
 static pid_t pid;
 /** @brief Its memory. */
 static int memory = -1;
+/** @brief The ends of its outputs that are read here. */
+static int outputs[2];
 
 /**
  * @brief Ends the tracer, and the process with it.
@@ -85,22 +90,58 @@ static uint64_t add(uint64_t hash, const unsigned char *bytes, size_t size) {
 }
 
 /**
+ * @brief Adds a range of memory to a hash.
+ * @param[in,out] hash The hash.
+ * @param start First address.
+ * @param end First address after it.
+ * @return Whether all of it can be read.
+ */
+static int add_range(uint64_t *hash, uint64_t start, uint64_t end) {
+    static unsigned char page[PAGE];
+    while (start < end) {
+        size_t size = end - start < PAGE ? end - start : PAGE;
+        ssize_t got = pread(memory, page, size, (off_t)start);
+        if (got <= 0)
+            return 0;
+        *hash = add(*hash, page, (size_t)got);
+        start += (uint64_t)got;
+    }
+    return 1;
+}
+
+/**
  * @brief Prints the hash of a range of memory.
  * @param start First address.
  * @param end First address after it.
  */
 static void print_hash(uint64_t start, uint64_t end) {
-    static unsigned char page[PAGE];
     uint64_t hash = HASH_START;
-    while (start < end) {
-        size_t size = end - start < PAGE ? end - start : PAGE;
-        ssize_t got = pread(memory, page, size, (off_t)start);
-        if (got <= 0) {
+    if (start <= end && add_range(&hash, start, end))
+        printf(" #%016llx", (unsigned long long)hash);
+    else
+        printf(" unreadable");
+}
+
+/**
+ * @brief Prints the hash of the buffers of readv or writev.
+ * @param vector Address of the list.
+ * @param count How many there are.
+ * @param room The most bytes to look at.
+ */
+static void print_parts(uint64_t vector, uint64_t count, uint64_t room) {
+    uint64_t hash = HASH_START;
+    for (uint64_t i = 0; i < count && i < 1024; i++) {
+        uint64_t part[2];
+        if (pread(memory, part, sizeof part, (off_t)(vector + 16 * i)) != sizeof part) {
             printf(" unreadable");
             return;
         }
-        hash = add(hash, page, (size_t)got);
-        start += (uint64_t)got;
+        uint64_t size = part[1] < room ? part[1] : room;
+        room -= size;
+        if (part[0] + size < part[0] || !add_range(&hash, part[0], part[0] + size)) {
+            printf(" unreadable");
+            return;
+        }
     }
     printf(" #%016llx", (unsigned long long)hash);
 }
@@ -199,15 +240,15 @@ static void stop_at(uint64_t address) {
 /**
  * @brief The process: waits for the tracer and becomes the program.
  * @param argv The program and its arguments.
+ * @param streams Its input and its outputs.
  * @return Never returns.
  */
-static _Noreturn void child(char **argv) {
+static _Noreturn void child(char **argv, const int *streams) {
     extern char **environ;
     if (ptrace(PTRACE_TRACEME, 0, 0, 0) != 0)
         _exit(CANNOT_TRACE);
     raise(SIGSTOP);
-    int null = open("/dev/null", O_RDWR | O_CLOEXEC);
-    if (dup2(null, 0) < 0 || dup2(null, 1) < 0 || dup2(null, 2) < 0)
+    if (dup2(streams[0], 0) < 0 || dup2(streams[1], 1) < 0 || dup2(streams[2], 2) < 0)
         _exit(126);
     /* Exactly 1 byte: with 0 the kernel can still start a collector. */
     struct rlimit core = {1, 1};
@@ -227,6 +268,8 @@ static void print_call(const struct user_regs_struct *r) {
            r->rsi, r->rdx, r->r10, r->r8, r->r9);
     switch (r->orig_rax) {
     case SYS_open:
+    case SYS_stat:
+    case SYS_lstat:
     case SYS_readlink:
     case SYS_memfd_create:
         print_bytes(r->rdi, PAGE, 1);
@@ -238,10 +281,62 @@ static void print_call(const struct user_regs_struct *r) {
     case SYS_write:
         print_hash(r->rsi, r->rsi + r->rdx);
         break;
+    case SYS_writev:
+        print_parts(r->rsi, r->rdx, UINT64_MAX);
+        break;
+    case SYS_connect:
+        print_bytes(r->rsi, r->rdx < 128 ? r->rdx : 128, 0);
+        break;
+    case SYS_nanosleep:
+        print_bytes(r->rdi, 16, 0);
+        break;
     default:
         printf(" -");
     }
     putchar('\n');
+}
+
+/**
+ * @brief Finds the structure that a system call fills.
+ * @param call The registers before it.
+ * @param[out] size Its size.
+ * @return Its address, or 0 if there is none.
+ */
+static uint64_t structure(const struct user_regs_struct *call, uint64_t *size) {
+    switch (call->orig_rax) {
+    case SYS_stat:
+    case SYS_fstat:
+    case SYS_lstat:
+        *size = 144;
+        return call->rsi;
+    case SYS_rt_sigaction:
+        *size = 32;
+        return call->rdx;
+    case SYS_rt_sigprocmask:
+        *size = 8;
+        return call->rdx;
+    case SYS_uname:
+        *size = 390;
+        return call->rdi;
+    case SYS_gettimeofday:
+        *size = 16;
+        return call->rdi;
+    case SYS_time:
+        *size = 8;
+        return call->rdi;
+    case SYS_getrlimit:
+    case SYS_clock_gettime:
+        *size = 16;
+        return call->rsi;
+    case SYS_prlimit64:
+        *size = 16;
+        return call->r10;
+    case SYS_arch_prctl:
+        *size = 8;
+        return call->rdi == 0x1003 || call->rdi == 0x1004 ? call->rsi : 0;
+    default:
+        return 0;
+    }
 }
 
 /**
@@ -252,8 +347,15 @@ static void print_call(const struct user_regs_struct *r) {
 static void print_result(const struct user_regs_struct *call, uint64_t result) {
     printf("result %llx", (unsigned long long)result);
     int failed = result > (uint64_t)-4096;
-    if (!failed && call->orig_rax == SYS_readlink)
+    uint64_t size, address = structure(call, &size);
+    if (!failed && address)
+        print_bytes(address, size, 0);
+    else if (!failed && call->orig_rax == SYS_readlink)
         print_bytes(call->rsi, result, 0);
+    else if (!failed && call->orig_rax == SYS_getrandom)
+        print_bytes(call->rdi, result, 0);
+    else if (!failed && call->orig_rax == SYS_readv)
+        print_parts(call->rsi, call->rdx, result);
     else if (!failed && (call->orig_rax == SYS_read || call->orig_rax == SYS_pread64))
         print_hash(call->rsi, call->rsi + result);
     else
@@ -271,6 +373,41 @@ static uint64_t pages(uint64_t size) {
 }
 
 /**
+ * @brief Takes the vDSO away from the program: writes a zero in AT_SYSINFO_EHDR.
+ * @param stack Address of the number of arguments.
+ */
+static void hide_vdso(uint64_t stack) {
+    uint64_t word[2], zero = 0;
+    if (pread(memory, word, 8, (off_t)stack) != 8)
+        fail("stack");
+    /* The arguments and their zero, and then the environment and its own. */
+    stack += 8 * (word[0] + 2);
+    do {
+        if (pread(memory, word, 8, (off_t)stack) != 8)
+            fail("stack");
+        stack += 8;
+    } while (word[0]);
+    for (;; stack += 16) {
+        if (pread(memory, word, 16, (off_t)stack) != 16)
+            fail("stack");
+        if (word[0] == 0)
+            return;
+        if (word[0] == 33 && pwrite(memory, &zero, 8, (off_t)(stack + 8)) != 8)
+            fail("stack");
+    }
+}
+
+/**
+ * @brief Throws away what the program has written, so that it never waits.
+ */
+static void drain(void) {
+    static char bytes[1 << 16];
+    for (int i = 0; i < 2; i++)
+        while (read(outputs[i], bytes, sizeof bytes) > 0)
+            continue;
+}
+
+/**
  * @brief Follows the process from its exec to its end or to the entry point.
  * @param entry Entry point of the original program, or 0.
  * @param low Its lowest page.
@@ -284,6 +421,7 @@ static void follow(uint64_t entry, uint64_t low, uint64_t span) {
     for (;;) {
         if (waitpid(pid, &status, 0) != pid)
             fail("waitpid");
+        drain();
         if (WIFEXITED(status)) {
             printf("exit %d\n", WEXITSTATUS(status));
             return;
@@ -298,9 +436,10 @@ static void follow(uint64_t entry, uint64_t low, uint64_t span) {
         if (status >> 8 == (SIGTRAP | (PTRACE_EVENT_EXEC << 8))) {
             char path[64];
             snprintf(path, sizeof path, "/proc/%d/mem", pid);
-            memory = open(path, O_RDONLY | O_CLOEXEC);
+            memory = open(path, O_RDWR | O_CLOEXEC);
             if (memory < 0)
                 fail(path);
+            hide_vdso(registers.rsp);
             print_registers("start", &registers);
             print_map(0);
             printf("stack %llx", registers.rsp);
@@ -371,13 +510,25 @@ int main(int argc, char **argv) {
     stack.rlim_cur = 8 << 20;
     if (setrlimit(RLIMIT_STACK, &stack) != 0)
         fail("setrlimit");
+    int input[2], pipes[2][2];
+    if (pipe2(input, O_CLOEXEC) != 0)
+        fail("pipe2");
+    for (int i = 0; i < 2; i++) {
+        if (pipe2(pipes[i], O_CLOEXEC) != 0 || fcntl(pipes[i][0], F_SETFL, O_NONBLOCK) != 0)
+            fail("pipe2");
+        /* More than what a sample writes at once. */
+        fcntl(pipes[i][1], F_SETPIPE_SZ, 1 << 20);
+        outputs[i] = pipes[i][0];
+    }
+    close(input[1]);
+    const int streams[3] = {input[0], pipes[0][1], pipes[1][1]};
     printf("randomize %d\n", personality(ADDR_NO_RANDOMIZE) == -1);
     fflush(stdout);
     pid = fork();
     if (pid < 0)
         fail("fork");
     if (pid == 0)
-        child(argv + 4);
+        child(argv + 4, streams);
     int status;
     if (waitpid(pid, &status, 0) != pid || !WIFSTOPPED(status) ||
         ptrace(PTRACE_SETOPTIONS, pid, 0,

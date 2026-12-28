@@ -22,11 +22,6 @@
 ; @since 0.4.0
 ; @copyright Apache-2.0
 
-bits 64
-default rel
-
-global _start
-
 ; Numbers of the system calls.
 READ            equ 0
 WRITE           equ 1
@@ -68,14 +63,7 @@ PAGE            equ 0x1000
 BEYOND          equ 1 << 56
 TERABYTE        equ 1 << 40
 
-; What is printed: the value, or only that it is not an error.
-VALUE           equ 0
-SUCCESS         equ 1
-
-; @brief A row of the table: what to print, the number and the arguments.
-%macro row 2-8 0, 0, 0, 0, 0, 0
-        dq      %1, %2, %3, %4, %5, %6, %7, %8
-%endmacro
+%include "rows.inc"
 
 section .data
 
@@ -234,89 +222,6 @@ long_name:      times 256 db "n"
 long_path:      times 2048 db "./"
                 db 0
 
-line:           db "000 "
-digits:         db "0000000000000000", 10
-line_size       equ $ - line
-known:          db "    is an address", 10
-known_size      equ $ - known
-
 section .bss
 
 buffer:         resb 4096
-
-section .text
-
-; @brief Makes the calls of the table and exits.
-_start:
-        lea     rbx, [table]
-        xor     ebp, ebp
-.next:
-        mov     rax, [rbx + 8]
-        mov     rdi, [rbx + 16]
-        mov     rsi, [rbx + 24]
-        mov     rdx, [rbx + 32]
-        mov     r10, [rbx + 40]
-        mov     r8, [rbx + 48]
-        mov     r9, [rbx + 56]
-        syscall
-        mov     r12, rax
-
-        ; The position, with three digits.
-        mov     eax, ebp
-        mov     ecx, 10
-        lea     rsi, [line + 2]
-        mov     r13d, 3
-.position:
-        xor     edx, edx
-        div     ecx
-        add     dl, '0'
-        mov     [rsi], dl
-        dec     rsi
-        dec     r13d
-        jnz     .position
-
-        ; The value, with sixteen.
-        lea     rsi, [digits]
-        mov     rax, r12
-        mov     ecx, 16
-        lea     r14, [hexadecimal]
-.digit:
-        mov     r13, rax
-        shr     r13, 60
-        mov     dl, [r14 + r13]
-        mov     [rsi], dl
-        inc     rsi
-        shl     rax, 4
-        dec     ecx
-        jnz     .digit
-
-        lea     rsi, [line]
-        cmp     qword [rbx], SUCCESS
-        jne     .print
-        cmp     r12, -4096
-        ja      .print
-        mov     eax, [line]
-        lea     rsi, [known]
-        mov     [rsi], eax
-        mov     byte [rsi + 3], ' '
-        mov     edx, known_size
-        jmp     .write
-.print:
-        mov     edx, line_size
-.write:
-        mov     eax, WRITE
-        mov     edi, 1
-        syscall
-        add     rbx, 64
-        inc     ebp
-        lea     rax, [table_end]
-        cmp     rbx, rax
-        jb      .next
-
-        mov     eax, 60                             ; exit
-        xor     edi, edi
-        syscall
-
-section .rodata
-
-hexadecimal:    db "0123456789abcdef"

@@ -44,6 +44,28 @@ pub struct OpenFile {
     pub holds: bool,
 }
 
+/// @brief A socket, which is not connected and never will be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Socket {
+    /// @brief `AF_UNIX`, `AF_INET` or `AF_INET6`.
+    pub family: u32,
+    /// @brief Whether it is of a type that has to be connected.
+    pub stream: bool,
+}
+
+impl Socket {
+    /// @brief Gives the error of sending something without saying where to.
+    ///
+    /// @return The error.
+    pub const fn no_destination(self) -> Errno {
+        match self {
+            Self { stream: true, .. } => Errno::Epipe,
+            Self { family: 1, .. } => Errno::Enotconn,
+            Self { .. } => Errno::Edestaddrreq,
+        }
+    }
+}
+
 /// @brief What a descriptor is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Descriptor {
@@ -53,6 +75,8 @@ pub enum Descriptor {
     Output(Stream),
     /// @brief A file.
     File(OpenFile),
+    /// @brief A socket.
+    Socket(Socket),
 }
 
 /// @brief The descriptors of a process, by number.
@@ -97,19 +121,31 @@ impl Descriptors {
 
     /// @brief Opens a descriptor.
     ///
-    /// @param file What it is.
+    /// @param descriptor What it is.
     ///
     /// @return Its number.
     ///
     /// @retval `Err(Errno::Emfile)` There are too many.
-    pub fn open(&mut self, file: OpenFile) -> Result<u64, Errno> {
+    pub fn open(&mut self, descriptor: Descriptor) -> Result<u64, Errno> {
         let number = self.next()?;
-        let descriptor = Some(Descriptor::File(file));
+        let descriptor = Some(descriptor);
         match self.0.get_mut(number) {
             Some(slot) => *slot = descriptor,
             None => self.0.push(descriptor),
         }
         u64::try_from(number).map_err(|_| Errno::Emfile)
+    }
+
+    /// @brief Finds a descriptor to know what it is.
+    ///
+    /// @param number The argument of the system call.
+    ///
+    /// @return The descriptor.
+    ///
+    /// @retval `Err(Errno::Ebadf)` It is not open.
+    pub fn look(&self, number: u64) -> Result<&Descriptor, Errno> {
+        let slot = self.0.get(position(number));
+        slot.and_then(Option::as_ref).ok_or(Errno::Ebadf)
     }
 
     /// @brief Finds a descriptor to work with its content.

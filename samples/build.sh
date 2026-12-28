@@ -209,8 +209,8 @@ ld -o "$out/blob-bss-asm" "$tools/blob.o"
 # Programs whose behavior samples/run.sh compares with the emulator. They are not
 # in the manifest, because they add nothing to what the others say about files.
 mkdir "$out/conformance"
-for program in strings errors stack calls; do
-    nasm -f elf64 -o "$tools/$program.o" "src/$program.asm"
+for program in strings errors stack calls process; do
+    nasm -f elf64 -i src/ -o "$tools/$program.o" "src/$program.asm"
     ld -o "$out/conformance/$program" "$tools/$program.o"
     case $program in
         strings) expected=42 ;;
@@ -222,6 +222,7 @@ for program in strings errors stack calls; do
     case $program in
         # Its output is compared with that of the emulator, in samples/run.sh.
         calls) first='000 ffffffffffffffea' ;;
+        process) first='000 0000000000000000' ;;
         *) first='hello from tailjump' ;;
     esac
     [ "$(printf '%s\n' "$output" | head -n 1)" = "$first" ] || die "$program prints $output"
@@ -301,6 +302,24 @@ entry=$(readelf -hW "$hidden/original.whole" | sed -n 's/.*Entry point address: 
 head -c "$((size))" "$hidden/original.whole" >"$hidden/original"
 encrypt original 0x55
 add_unpacking upx-shape upx-shape original 0x500000 "$(next original)" -DKEY=0x55 -DOEP="$entry"
+
+# What a C program needs of its library, packed too. A version of UPX that finds
+# a file too small for it is given the option that ignores it.
+for origin in libc clock float; do
+    # shellcheck disable=SC2086 # the flags are separate words
+    {
+        compile "conformance/$origin-static" "$origin" $static
+        compile "conformance/$origin-static-pie" "$origin" $static_pie
+    }
+    for variant in "$origin-static" "$origin-static-pie"; do
+        for version in $upx_versions; do
+            packed=$out/conformance/$variant.upx-$version
+            "/opt/upx/$version/upx" -qqq -o "$packed" "$out/conformance/$variant" 2>/dev/null ||
+                "/opt/upx/$version/upx" -qqq --force -o "$packed" "$out/conformance/$variant" ||
+                die "upx $version does not pack $variant"
+        done
+    done
+done
 
 add_program hello-asm plain 'nasm, static, no libc'
 add_program hello-asm-writable plain 'nasm, static, one segment that is writable and executable'
