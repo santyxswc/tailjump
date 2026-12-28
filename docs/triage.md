@@ -35,9 +35,10 @@ There are three answers because one thing alone is found in ordinary programs, a
 The groups are:
 
 * **packed**: programs and a library, packed by UPX 3.96, 4.2.4, 5.0.0 and 5.3.1 with the default method, `--best`, `--lzma`, `--nrv2b`, `--nrv2d` and `--nrv2e`, and the four programs of UPX, which their authors distribute packed.
+* **restubbed**: programs packed by UPX 5.3.1 with [a change in its source](unpacking.md#what-was-changed-in-upx).
 * **tampered**: packed files with an edit that hides UPX: the first, the last or every `UPX!` erased, the sizes in `p_info` set to zero or to noise, the last 36 bytes set to zero, 8 KiB appended, the `$Info` and `$Id` strings blanked, a section table declared, or 64 KiB of zeros added to the segment of the code. Also most of them together.
 * **evasive**: packed files whose reserved segment was given contents of its own.
-* **plain**: programs that are not packed, among them static, dynamic and position-independent ones, a library, one with a 4 MiB `.bss`, one with 64 KiB of noise in its constants and one with a segment that is writable and executable. Each one also stripped, and with its section table destroyed.
+* **plain**: programs that are not packed, among them static, dynamic and position-independent ones, in C, Rust and Go, a library, one with a 4 MiB `.bss`, one with 64 KiB of noise in its constants and one with a segment that is writable and executable. Each one also stripped, and with its section table destroyed.
 * **lookalike**: programs that are not packed and have one of the two things: noise in the segment of the code, or a `.bss` without any initialized data. UPX itself after `upx -d` is here too, because it carries the compressed code of its stubs.
 * **mistaken**: a program that is not packed and has both, built to show the limit.
 
@@ -45,13 +46,14 @@ The groups are:
 
 | Group | files | `packed` | `inconclusive` | `not_packed` |
 | --- | ---: | ---: | ---: | ---: |
-| packed, UPX 3.96 | 21 | 21 | 0 | 0 |
-| packed, UPX 4.2.4 | 65 | 65 | 0 | 0 |
-| packed, UPX 5.0.0 | 65 | 65 | 0 | 0 |
-| packed, UPX 5.3.1 | 66 | 66 | 0 | 0 |
+| packed, UPX 3.96 | 35 | 35 | 0 | 0 |
+| packed, UPX 4.2.4 | 81 | 81 | 0 | 0 |
+| packed, UPX 5.0.0 | 81 | 81 | 0 | 0 |
+| packed, UPX 5.3.1 | 84 | 84 | 0 | 0 |
+| restubbed | 70 | 70 | 0 | 0 |
 | tampered | 204 | 204 | 0 | 0 |
 | evasive | 34 | 0 | 34 | 0 |
-| plain | 45 | 0 | 0 | 45 |
+| plain | 72 | 0 | 0 | 72 |
 | lookalike | 16 | 0 | 16 | 0 |
 | mistaken | 3 | 3 | 0 | 0 |
 
@@ -59,13 +61,14 @@ The groups are:
 
 | Group | `compressed_code` | `reserved_memory` | `address_gap` | `no_section_table` | `high_entropy` | `upx_magic` | `entry_in_last_segment` | `writable_and_executable` | memory over twice the contents |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| packed, UPX 3.96 | 21/21 | 21/21 | 0/21 | 21/21 | 21/21 | 21/21 | 0/21 | 0/21 | 16/21 |
-| packed, UPX 4.2.4 | 65/65 | 61/65 | 4/65 | 65/65 | 50/65 | 65/65 | 61/65 | 0/65 | 56/65 |
-| packed, UPX 5.0.0 | 65/65 | 61/65 | 4/65 | 65/65 | 45/65 | 65/65 | 61/65 | 0/65 | 56/65 |
-| packed, UPX 5.3.1 | 66/66 | 61/66 | 5/66 | 66/66 | 51/66 | 66/66 | 61/66 | 0/66 | 56/66 |
+| packed, UPX 3.96 | 35/35 | 35/35 | 0/35 | 35/35 | 35/35 | 35/35 | 0/35 | 0/35 | 30/35 |
+| packed, UPX 4.2.4 | 81/81 | 77/81 | 4/81 | 81/81 | 66/81 | 81/81 | 77/81 | 0/81 | 72/81 |
+| packed, UPX 5.0.0 | 81/81 | 77/81 | 4/81 | 81/81 | 60/81 | 81/81 | 77/81 | 0/81 | 72/81 |
+| packed, UPX 5.3.1 | 84/84 | 79/84 | 5/84 | 84/84 | 69/84 | 84/84 | 79/84 | 0/84 | 74/84 |
+| restubbed | 70/70 | 70/70 | 0/70 | 70/70 | 54/70 | 42/70 | 70/70 | 0/70 | 70/70 |
 | tampered | 204/204 | 204/204 | 0/204 | 153/204 | 146/204 | 153/204 | 180/204 | 0/204 | 147/204 |
 | evasive | 34/34 | 0/34 | 0/34 | 17/34 | 22/34 | 17/34 | 30/34 | 0/34 | 17/34 |
-| plain | 0/45 | 0/45 | 0/45 | 15/45 | 9/45 | 0/45 | 0/45 | 3/45 | 6/45 |
+| plain | 0/72 | 0/72 | 0/72 | 24/72 | 9/72 | 0/72 | 0/72 | 3/72 | 6/72 |
 | lookalike | 13/16 | 3/16 | 0/16 | 5/16 | 12/16 | 1/16 | 0/16 | 0/16 | 9/16 |
 | mistaken | 3/3 | 3/3 | 0/3 | 1/3 | 3/3 | 0/3 | 0/3 | 0/3 | 3/3 |
 
@@ -73,13 +76,14 @@ The groups are:
 
 | Group | longest compressed run (bytes) | highest window entropy | reserved memory (bytes) | address gap (bytes) | highest segment entropy | memory / contents | bytes outside segments |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| packed, UPX 3.96 | 1536 – 422912 | 7.41 – 7.70 | 8260 – 3694360 | 0 – 0 | 7.63 – 8.00 | 1.84 – 30.16 | 428 – 48198 |
-| packed, UPX 4.2.4 | 1792 – 125696 | 7.46 – 7.70 | 0 – 4270096 | 0 – 18369 | 6.73 – 7.97 | 1.01 – 339.29 | 0 – 48199 |
-| packed, UPX 5.0.0 | 2240 – 128832 | 7.43 – 7.70 | 0 – 4423096 | 0 – 17944 | 6.73 – 7.96 | 1.01 – 328.51 | 0 – 48197 |
-| packed, UPX 5.3.1 | 2368 – 175936 | 7.46 – 7.70 | 0 – 4652472 | 0 – 17723 | 6.79 – 7.96 | 1.01 – 320.92 | 0 – 48196 |
+| packed, UPX 3.96 | 1536 – 474624 | 7.41 – 7.73 | 8260 – 3694360 | 0 – 0 | 7.63 – 8.00 | 1.84 – 30.16 | 428 – 709619 |
+| packed, UPX 4.2.4 | 1792 – 474624 | 7.46 – 7.73 | 0 – 4270096 | 0 – 18369 | 6.73 – 8.00 | 1.01 – 339.29 | 0 – 709619 |
+| packed, UPX 5.0.0 | 2240 – 474752 | 7.43 – 7.72 | 0 – 4423096 | 0 – 17944 | 6.73 – 8.00 | 1.01 – 328.51 | 0 – 709616 |
+| packed, UPX 5.3.1 | 2368 – 491008 | 7.46 – 7.72 | 0 – 4652472 | 0 – 17723 | 6.79 – 8.00 | 1.01 – 320.92 | 0 – 710178 |
+| restubbed | 2752 – 494976 | 7.45 – 7.72 | 12400 – 1521896 | 0 – 0 | 6.77 – 8.00 | 2.17 – 43.00 | 2088 – 711510 |
 | tampered | 2048 – 35648 | 7.43 – 7.68 | 4116 – 432112 | 0 – 0 | 1.39 – 7.91 | 1.06 – 30.08 | 0 – 54447 |
 | evasive | 2048 – 35584 | 7.43 – 7.60 | 0 – 0 | 0 – 0 | 5.80 – 7.81 | 1.05 – 23.82 | 0 – 0 |
-| plain | 0 – 0 | 0.00 – 6.19 | 0 – 0 | 0 – 0 | 3.78 – 8.00 | 1.00 – 705.04 | 284 – 119832 |
+| plain | 0 – 0 | 0.00 – 6.43 | 0 – 0 | 0 – 0 | 3.78 – 8.00 | 1.00 – 705.04 | 284 – 741217 |
 | lookalike | 0 – 65856 | 0.00 – 7.85 | 0 – 1048580 | 0 – 0 | 3.78 – 7.98 | 1.01 – 2897.63 | 356 – 68504 |
 | mistaken | 65536 – 65536 | 7.69 – 7.69 | 1048580 – 1048580 | 0 – 0 | 8 – 8 | 16.91 – 16.91 | 356 – 780 |
 
@@ -93,7 +97,7 @@ The entropy of a window is that of the executable segments, and 0 stands for seg
 * **Much more memory than contents.** Any program with a large `.bss` has it, and small packed programs do not. What tells them apart is who owns the bytes of the file, which is what `reserved_memory` looks at.
 * **Bytes outside every segment.** Symbols and debug information are there in ordinary programs, so the ranges overlap.
 * **Writable and executable segments.** No UPX release here declares one: the stubs change the permissions while they run.
-* **The marks of UPX.** They separate the untouched files perfectly and fail with the first edit.
+* **The marks of UPX.** They separate the untouched files perfectly and fail with the first edit, or with a UPX compiled without them.
 
 They stay in the list of indicators, where they were, because they help an analyst. They do not change the answer.
 

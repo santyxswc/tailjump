@@ -194,6 +194,52 @@ fn nothing_else_exists_and_it_is_recorded() {
 }
 
 #[test]
+fn a_stand_in_is_only_where_a_dynamic_linker_would_be() {
+    let given = (
+        b"/lib/ld-musl-x86_64.so.1".to_vec(),
+        b"the real one".to_vec(),
+    );
+    let mut linux = Linux::start(&[given], LIMITS).expect("it starts");
+    let object = linux.space.create_object(b"nobody").expect("there is room");
+    let files = linux.process.files().clone().with_stand_in(object);
+    linux.process = linux.process.clone().with_files(files);
+    for (path, content) in [
+        // A file that was given goes before it, and only with its own path.
+        (&b"/lib/ld-musl-x86_64.so.1"[..], &b"the real one"[..]),
+        (b"/lib64/ld-linux-x86-64.so.2", b"nobody"),
+        (b"/lib/ld64-uClibc.so.1", b"nobody"),
+        (b"/system/bin/linker64", b"nobody"),
+        (b"../ld-linux.so.2", b"nobody"),
+    ] {
+        let number = open(&mut linux, path);
+        assert_eq!(number, 3, "{}", path.escape_ascii());
+        let read = linux.call(PREAD, &[3, BUFFER, PAGE, 0]);
+        assert_eq!(read, i64::try_from(content.len()).expect("small"));
+        assert_eq!(linux.bytes(BUFFER, content.len()), content);
+        assert_eq!(linux.call(CLOSE, &[3]), 0);
+    }
+    assert_eq!(linux.process.files().missing().total(), 0);
+    // It cannot be written, as the files of the analyst.
+    let path = linux.text(b"/lib64/ld-linux-x86-64.so.2");
+    assert_eq!(linux.call(OPEN, &[path, 1]), EACCES);
+    let others: [&[u8]; 5] = [
+        b"/lib/libc.so.6",
+        b"/bin/ld",
+        b"/lib/old-ld-linux.so.2",
+        b"/system/bin/linker",
+        b"/ld-linux.so.2/..",
+    ];
+    for path in others {
+        assert!(open(&mut linux, path) < 0, "{}", path.escape_ascii());
+    }
+
+    let files = linux.process.files();
+    assert_eq!(files.is_stand_in(object), Some(true));
+    let other = linux.space.create_object(b"nobody").expect("there is room");
+    assert_eq!(files.is_stand_in(other), None);
+}
+
+#[test]
 fn a_path_has_the_limits_of_linux() {
     let mut linux = Linux::new();
     assert_eq!(open(&mut linux, b""), ENOENT);

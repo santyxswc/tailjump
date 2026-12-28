@@ -47,8 +47,12 @@ pub fn run(options: &UnpackArguments) -> Exit {
         Ok(input) => input,
         Err(exit) => return exit,
     };
+    let run = match translate(emulation) {
+        Ok(run) => run,
+        Err(exit) => return exit,
+    };
     let unpack_options = UnpackOptions {
-        run: translate(emulation),
+        run,
         limits: AnalysisLimits {
             lookahead: options.lookahead,
             ..AnalysisLimits::default()
@@ -159,6 +163,14 @@ fn write_text(
             writeln!(out, "             {reason}")?;
             candidate
         }
+        UnpackVerdict::HandOff { address } => {
+            writeln!(
+                out,
+                "verdict      handed off, the dynamic program starts at {address}"
+            )?;
+            // The program is none of them, so all of them are of the packer.
+            u16::MAX
+        }
         // The enum is open, and this version has no other verdict.
         _ => {
             writeln!(out, "verdict      it executed no code that it had written")?;
@@ -171,6 +183,22 @@ fn write_text(
     writeln!(out, "outcome      {}", describe(&result.outcome))?;
     if let Some(instructions) = result.instructions {
         writeln!(out, "instructions {instructions}")?;
+    }
+    if let Some(hand_off) = &result.hand_off {
+        match &hand_off.interpreter {
+            Some(path) => writeln!(out, "\nlinker       {path}")?,
+            None => writeln!(out, "\nlinker       for a program that was not recognized")?,
+        }
+        let source = match hand_off.source {
+            "given" => "the file that was given",
+            _ => "a stand-in that does nothing, because no file was given",
+        };
+        writeln!(out, "source       {source}")?;
+        writeln!(
+            out,
+            "linker entry {}, loaded at {}",
+            hand_off.linker_entry, hand_off.linker_base
+        )?;
     }
     if let Some(file) = &result.file {
         let place = options.output.as_ref().map_or_else(

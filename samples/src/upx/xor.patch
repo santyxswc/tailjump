@@ -1,0 +1,46 @@
+# @file xor.patch
+# @brief A change in the source of UPX 5.3.1, for the samples.
+# @details Adds a layer: the program is encrypted with XOR before it is
+#          compressed, and the stub decrypts it after it decompresses it.
+#          The lines of UPX that are here have its license, which is the GNU
+#          General Public License, version 2 or later, with exceptions.
+# @author Santiago Caicedo
+# @date 2026-12-27
+# @since 0.6.0
+--- a/src/p_unix.cpp
++++ b/src/p_unix.cpp
+@@ -346,7 +346,8 @@
+         hdr_ibuf.alloc(hdr_u_len);
+         fi->seek(0, SEEK_SET);
+         int l = fi->readx(hdr_ibuf, hdr_u_len);
+-        (void)l;
++        for (int i = 0; i < l; i++)
++            hdr_ibuf[i] ^= 0x5a;
+     }
+     fi->seek(x.offset, SEEK_SET);
+     for (off_t rest = x.size; 0 != rest; ) {
+@@ -358,6 +359,8 @@
+             break;
+         }
+         rest -= l;
++        for (int i = 0; i < l; i++)
++            ibuf[i] ^= 0x5a;
+ 
+         // Note: compression for a block can fail if the
+         //       file is e.g. blocksize + 1 bytes long
+--- a/src/stub/src/amd64-linux.elf-main2.c
++++ b/src/stub/src/amd64-linux.elf-main2.c
+@@ -258,6 +258,13 @@
+             xi->size += sizeof(h);  // xread(xi, &h, sizeof(h)) was a peek
+             xread(xi, xo->buf, h.sz_cpr);
+         }
++        {
++            char *p = xo->buf;
++            unsigned rest = h.sz_unc;
++            do {
++                *p++ ^= 0x5a;
++            } while (--rest);
++        }
+         xo->buf  += h.sz_unc;
+         xo->size -= h.sz_unc;
+     }

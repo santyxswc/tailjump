@@ -1,7 +1,8 @@
 #!/bin/sh
 # @file install-tool.sh
 # @brief Downloads the tools pinned in tools.lock, checks each sha256 and
-#        installs the binary. Used by the builder images and by CI.
+#        installs the binary, or all of the archive if it is not one program.
+#        Used by the builder images and by CI.
 # @author Santiago Caicedo
 # @date 2026-12-24
 # @since 0.1.0
@@ -36,6 +37,8 @@ install_one() {
 $line
 LINE
     case $name in
+        # These are not one program, and all of the archive is kept.
+        upx-source | upx-stubtools) binary= ;;
         upx-*) binary=upx ;;
         *) binary=$name ;;
     esac
@@ -52,6 +55,11 @@ LINE
     case $url in
         *.tar.gz | *.tar.xz)
             tar -xf "$file" -C "$dir/unpacked"
+            if [ -z "$binary" ]; then
+                mv "$dir/unpacked"/* "$dest/$name"
+                rm -rf "$dir"
+                return
+            fi
             source=$(find "$dir/unpacked" -type f -name "$binary")
             [ -f "$source" ] || die "expected one file named $binary in the archive of $name"
             ;;

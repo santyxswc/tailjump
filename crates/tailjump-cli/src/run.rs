@@ -45,7 +45,10 @@ pub fn run(options: &EmulationOptions) -> Exit {
         Ok(input) => input,
         Err(exit) => return exit,
     };
-    let run_options = translate(options);
+    let run_options = match translate(options) {
+        Ok(run_options) => run_options,
+        Err(exit) => return exit,
+    };
     let mut files = match Files::open(observation) {
         Ok(files) => files,
         Err(exit) => return exit,
@@ -71,14 +74,17 @@ pub fn run(options: &EmulationOptions) -> Exit {
     output::finish(written, exit)
 }
 
-/// @brief Turns the arguments of the command into the options of the library.
+/// @brief Turns the arguments of the command into the options of the library,
+/// and reads the files of `--file`.
 ///
 /// The path of the file is not in them: the program could read it.
 ///
 /// @param options The arguments of the command.
 ///
 /// @return The options.
-pub fn translate(options: &EmulationOptions) -> RunOptions {
+///
+/// @retval `Err(Exit)` A file was not read. The error has been reported.
+pub fn translate(options: &EmulationOptions) -> Result<RunOptions, Exit> {
     let bytes = |text: &OsString| text.as_encoded_bytes().to_vec();
     let mut run = RunOptions {
         program_name: options.argv0.as_ref().map(bytes),
@@ -89,6 +95,7 @@ pub fn translate(options: &EmulationOptions) -> RunOptions {
         seed: options.seed,
         strict_syscalls: options.strict_syscalls,
         raw: options.raw.place(),
+        files: input::open_given(&options.files, options.max_size)?,
         ..RunOptions::default()
     };
     if let Some(path) = &options.program_path {
@@ -106,7 +113,7 @@ pub fn translate(options: &EmulationOptions) -> RunOptions {
             None => run.environment.push(variable),
         }
     }
-    run
+    Ok(run)
 }
 
 /// @brief Decides the exit code of a run.
@@ -198,6 +205,9 @@ pub fn describe(outcome: &Outcome) -> String {
         }
         .to_owned(),
         Outcome::Settled => "it did nothing new for as long as --lookahead says".to_owned(),
+        Outcome::HandedOff => {
+            "it was about to start the dynamic linker of the original program".to_owned()
+        }
         // The enum is open, and this version has no other outcome.
         _ => "for an unknown reason".to_owned(),
     }

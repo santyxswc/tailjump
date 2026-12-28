@@ -129,7 +129,7 @@ To turn a reproducer into a regression test:
 
 ## Samples
 
-Every sample in this repository is a program written for it, kept as source and built in CI. The only others are the four programs of UPX, copied from the samples image while building. No compiled binary is committed, and no real malware is ever added, attached to an issue or linked from one.
+Every sample in this repository is a program written for it, kept as source and built in CI. The only others are the four programs of UPX, copied from the samples image while building. The samples in Go, in Rust and with glibc, and the UPX with another stub, are compiled while the image is built, so a change in their sources needs `./dev.sh images samples`. No compiled binary is committed, and no real malware is ever added, attached to an issue or linked from one.
 
 Analyze real malware **only in an isolated virtual machine without network access**. tailjump does not run the sample, but it is not a sandbox, and the output of unpacking malware is malware.
 

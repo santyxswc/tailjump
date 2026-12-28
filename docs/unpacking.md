@@ -6,18 +6,22 @@ This page says how `tailjump unpack` finds the start of the original program, wh
 tailjump unpack packed-program -o original
 ```
 
-**In short:** the 370 static samples of UPX 3.96, 4.2.4, 5.0.0 and 5.3.1 are unpacked with the right OEP and the same segments as the original, also the 196 that were edited after packing. `upx -d` unpacks 41 of those 196. The 72 dynamic programs and the 13 libraries are not unpacked, and none of them gets a wrong answer that is confirmed. The [packer of this repository](toypack.md), which is not like UPX, is unpacked too, in its 132 combinations. When it lies about where the program starts, 60 of 640 files get a wrong answer that is confirmed, and [this page says which](#who-can-forge-each-signal). All of this is two packers, one of them our own, and programs that were written or chosen for these tests. It says nothing about other packers.
+**In short:** 576 packed programs, static and dynamic, are unpacked with the right entry point and the same segments as the original, and the new files run. They were packed by UPX 3.96, 4.2.4, 5.0.0 and 5.3.1, and by five versions of UPX with a stub that was changed for this. 238 of them were edited after packing. `upx -d` unpacks 339 of the 576, and 50 of those 238. The 13 libraries are not unpacked, and none gets a wrong answer that is confirmed. The [packer of this repository](toypack.md), which is not like UPX, is unpacked too, in its 132 combinations. When it lies about where the program starts, 60 of 640 files get a wrong answer that is confirmed, and [this page says which](#who-can-forge-each-signal). All of this is two packers, one of them our own, and programs that were written or chosen for these tests. It says nothing about other packers.
+
+One limit was changed after seeing the samples: with the one of 0.5.0, [23 were not unpacked](#programs-in-go-in-rust-and-with-glibc).
 
 ## The method
 
 1. **Run and take note of what is written.** Each byte that is written gets a layer: the one of the code that wrote it, plus one. The image of the file is layer 0.
 2. **Stop at each arrival at new code.** An arrival at written code that was not executed yet is a candidate if it comes from another layer, is an indirect branch or is a jump of 4096 bytes or more.
 3. **Look at the program at that moment**, before the first instruction, and keep a snapshot if the candidate is one of the best so far.
-4. **Go on** until the program ends, or until 50 million instructions pass without a candidate or a return to older code.
+4. **Go on** until the program ends, or until 200 million instructions pass without a candidate or a return to older code.
 5. **Decide** with all the evidence, and go back to the snapshot of the best one.
 6. **Dump** the memory and make an ELF file, if the best one is confirmed or the analyst chose it.
 
-The program goes on after the OEP only to collect evidence. The answer does not need it to work, but it does: the 370 samples run to their end. Until 0.4.0 the emulator lacked what a C library needs, 217 failed a few hundred instructions after the OEP, and the answers were the same.
+A dynamic program has [another end](#how-a-dynamic-program-is-unpacked): the run stops when its dynamic linker is about to start, and the file is made there.
+
+The program goes on after the OEP only to collect evidence. The answer does not need it to work. The 370 static samples in C with musl and of UPX itself do run to their end, and [those of Rust and Go do not](running.md). Until 0.4.0 the emulator lacked what a C library needs, 217 failed a few hundred instructions after the OEP, and the answers were the same.
 
 ## The evidence
 
@@ -30,7 +34,7 @@ The program goes on after the OEP only to collect evidence. The answer does not 
 | `start_code` | code | 1 | The code starts as `_start` does |
 | `sealed` | memory | 0 | The code cannot be written where it is executed |
 | `writer_gone` | memory | 1 | The code that wrote it is not in memory any more |
-| `trampoline` | flow | −2 | It jumps to the next candidate after 16 instructions or fewer, and is not executed again |
+| `trampoline` | flow | −2 | It jumps to the next candidate after 16 instructions or fewer, and is not executed again. It does not count if it has the state of a start and goes to its layer or to an older one |
 | `incomplete` | flow | −10 | Execution ended up in code that was written after it arrived here |
 | `overtaken` | flow | 0 | Execution left it for good, to another place where a program could start. It cannot be confirmed |
 
@@ -67,13 +71,25 @@ Two things are not as in the paper:
 
 `upx -d` does something that tailjump cannot: when it works, the file is the original one byte by byte, with its sections and symbols, which are never in memory. When the headers of UPX are intact it is the better tool. Two edits that it survives, `strings` and `sections`, do not touch what it reads.
 
+Each kind of program has its tables, and the first one has all of them. A dynamic program is right if the verdict is `handed off`.
+
 The programs of UPX itself, `itself` in the table, are packed by their authors. Their original is what `upx -d` gives, so for those four the comparison is with UPX and not with a build of ours.
 
 The edits are described in `samples/src/tamper.c`. `all-edits` applies six at once.
 
 <!-- generated by cargo xtask matrix --write-doc: begin -->
 
-UPX refused 49 combinations of program, release and method. 43 files were equal to another one, and 7 libraries did not work after it packed them. None of them is here.
+UPX refused 57 combinations of program, release and method. 43 files were equal to another one, and 7 libraries did not work after it packed them. None of them is here.
+
+| Packed programs | Samples | Right in everything | `upx -d` |
+| --- | ---: | ---: | ---: |
+| static, as UPX made them | 174 | 174 | 174 |
+| static, edited afterwards | 196 | 196 | 41 |
+| static, other compilers | 48 | 48 | 48 |
+| packed with another stub | 70 | 70 | 21 |
+| dynamic, as UPX made them | 46 | 46 | 46 |
+| dynamic, edited afterwards | 42 | 42 | 9 |
+| All | 576 | 576 | 339 |
 
 ### As UPX made them
 
@@ -163,49 +179,153 @@ UPX refused 49 combinations of program, release and method. 43 files were equal 
 | 5.3.1 | static-pie | 14 | 14 | 14 | 14 | 3 |
 | All | | 196 | 196 | 196 | 196 | 41 |
 
-### Dynamic programs and libraries
+### Other compilers
 
-| Kind | UPX | Samples | Confirmed | Inconclusive | Nothing generated | `upx -d` |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| dynamic | 4.2.4 | 24 | 0 | 24 | 0 | 13 |
-| dynamic | 5.0.0 | 24 | 0 | 24 | 0 | 13 |
-| dynamic | 5.3.1 | 24 | 0 | 24 | 0 | 13 |
-| library | 4.2.4 | 4 | 0 | 4 | 0 | 4 |
-| library | 5.0.0 | 4 | 0 | 0 | 4 | 4 |
-| library | 5.3.1 | 5 | 0 | 5 | 0 | 5 |
+| Program | Kind | UPX | Samples | Entry point | Segments | Runs | `upx -d` |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| C, glibc | static | 3.96 | 4 | 4 | 4 | 4 | 4 |
+| C, glibc | static | 4.2.4 | 4 | 4 | 4 | 4 | 4 |
+| C, glibc | static | 5.0.0 | 4 | 4 | 4 | 4 | 4 |
+| C, glibc | static | 5.3.1 | 4 | 4 | 4 | 4 | 4 |
+| C, glibc | static-pie | 3.96 | 2 | 2 | 2 | 2 | 2 |
+| C, glibc | static-pie | 4.2.4 | 2 | 2 | 2 | 2 | 2 |
+| C, glibc | static-pie | 5.0.0 | 2 | 2 | 2 | 2 | 2 |
+| C, glibc | static-pie | 5.3.1 | 2 | 2 | 2 | 2 | 2 |
+| Go | static | 3.96 | 2 | 2 | 2 | 2 | 2 |
+| Go | static | 4.2.4 | 2 | 2 | 2 | 2 | 2 |
+| Go | static | 5.0.0 | 2 | 2 | 2 | 2 | 2 |
+| Go | static | 5.3.1 | 2 | 2 | 2 | 2 | 2 |
+| Rust, glibc | static | 3.96 | 2 | 2 | 2 | 2 | 2 |
+| Rust, glibc | static | 4.2.4 | 2 | 2 | 2 | 2 | 2 |
+| Rust, glibc | static | 5.0.0 | 2 | 2 | 2 | 2 | 2 |
+| Rust, glibc | static | 5.3.1 | 2 | 2 | 2 | 2 | 2 |
+| Rust, glibc | static-pie | 3.96 | 2 | 2 | 2 | 2 | 2 |
+| Rust, glibc | static-pie | 4.2.4 | 2 | 2 | 2 | 2 | 2 |
+| Rust, glibc | static-pie | 5.0.0 | 2 | 2 | 2 | 2 | 2 |
+| Rust, glibc | static-pie | 5.3.1 | 2 | 2 | 2 | 2 | 2 |
+| All | | | 48 | 48 | 48 | 48 | 48 |
+
+### UPX with another stub
+
+| Change | Program | Kind | Samples | Entry point | Segments | Runs | `upx -d` |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `all` | C, musl | dynamic | 4 | 4 | 4 | 4 | 0 |
+| `all` | C, musl | static | 4 | 4 | 4 | 4 | 0 |
+| `all` | C, musl | static-pie | 4 | 4 | 4 | 4 | 0 |
+| `all` | Go | static | 2 | 2 | 2 | 2 | 0 |
+| `constants` | C, musl | dynamic | 4 | 4 | 4 | 4 | 2 |
+| `constants` | C, musl | static | 4 | 4 | 4 | 4 | 2 |
+| `constants` | C, musl | static-pie | 4 | 4 | 4 | 4 | 2 |
+| `constants` | Go | static | 2 | 2 | 2 | 2 | 1 |
+| `marks` | C, musl | dynamic | 4 | 4 | 4 | 4 | 0 |
+| `marks` | C, musl | static | 4 | 4 | 4 | 4 | 0 |
+| `marks` | C, musl | static-pie | 4 | 4 | 4 | 4 | 0 |
+| `marks` | Go | static | 2 | 2 | 2 | 2 | 0 |
+| `order` | C, musl | dynamic | 4 | 4 | 4 | 4 | 4 |
+| `order` | C, musl | static | 4 | 4 | 4 | 4 | 4 |
+| `order` | C, musl | static-pie | 4 | 4 | 4 | 4 | 4 |
+| `order` | Go | static | 2 | 2 | 2 | 2 | 2 |
+| `xor` | C, musl | dynamic | 4 | 4 | 4 | 4 | 0 |
+| `xor` | C, musl | static | 4 | 4 | 4 | 4 | 0 |
+| `xor` | C, musl | static-pie | 4 | 4 | 4 | 4 | 0 |
+| `xor` | Go | static | 2 | 2 | 2 | 2 | 0 |
+| All | | | 70 | 70 | 70 | 70 | 21 |
+
+### Dynamic programs
+
+| UPX | Program | Method | Samples | Entry point | Segments | Runs | `upx -d` |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 3.96 | Rust, glibc | default | 1 | 1 | 1 | 1 | 1 |
+| 3.96 | Rust, glibc | lzma | 1 | 1 | 1 | 1 | 1 |
+| 4.2.4 | C, glibc | default | 1 | 1 | 1 | 1 | 1 |
+| 4.2.4 | C, glibc | lzma | 1 | 1 | 1 | 1 | 1 |
+| 4.2.4 | C, musl | best | 2 | 2 | 2 | 2 | 2 |
+| 4.2.4 | C, musl | default | 2 | 2 | 2 | 2 | 2 |
+| 4.2.4 | C, musl | lzma | 2 | 2 | 2 | 2 | 2 |
+| 4.2.4 | C, musl | nrv2d | 2 | 2 | 2 | 2 | 2 |
+| 4.2.4 | C, musl | nrv2e | 2 | 2 | 2 | 2 | 2 |
+| 4.2.4 | Rust, glibc | default | 1 | 1 | 1 | 1 | 1 |
+| 4.2.4 | Rust, glibc | lzma | 1 | 1 | 1 | 1 | 1 |
+| 5.0.0 | C, glibc | default | 1 | 1 | 1 | 1 | 1 |
+| 5.0.0 | C, glibc | lzma | 1 | 1 | 1 | 1 | 1 |
+| 5.0.0 | C, musl | best | 2 | 2 | 2 | 2 | 2 |
+| 5.0.0 | C, musl | default | 2 | 2 | 2 | 2 | 2 |
+| 5.0.0 | C, musl | lzma | 2 | 2 | 2 | 2 | 2 |
+| 5.0.0 | C, musl | nrv2d | 2 | 2 | 2 | 2 | 2 |
+| 5.0.0 | C, musl | nrv2e | 2 | 2 | 2 | 2 | 2 |
+| 5.0.0 | Rust, glibc | default | 1 | 1 | 1 | 1 | 1 |
+| 5.0.0 | Rust, glibc | lzma | 1 | 1 | 1 | 1 | 1 |
+| 5.3.1 | C, glibc | default | 1 | 1 | 1 | 1 | 1 |
+| 5.3.1 | C, glibc | lzma | 1 | 1 | 1 | 1 | 1 |
+| 5.3.1 | C, musl | best | 2 | 2 | 2 | 2 | 2 |
+| 5.3.1 | C, musl | default | 2 | 2 | 2 | 2 | 2 |
+| 5.3.1 | C, musl | lzma | 2 | 2 | 2 | 2 | 2 |
+| 5.3.1 | C, musl | nrv2d | 2 | 2 | 2 | 2 | 2 |
+| 5.3.1 | C, musl | nrv2e | 2 | 2 | 2 | 2 | 2 |
+| 5.3.1 | Go | default | 1 | 1 | 1 | 1 | 1 |
+| 5.3.1 | Go | lzma | 1 | 1 | 1 | 1 | 1 |
+| 5.3.1 | Rust, glibc | default | 1 | 1 | 1 | 1 | 1 |
+| 5.3.1 | Rust, glibc | lzma | 1 | 1 | 1 | 1 | 1 |
+| All | | | 46 | 46 | 46 | 46 | 46 |
+
+| Edit | Samples | Entry point | Segments | Runs | `upx -d` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `all-and-contents` | 3 | 3 | 3 | 3 | 0 |
+| `all-edits` | 6 | 6 | 6 | 6 | 0 |
+| `append` | 3 | 3 | 3 | 3 | 3 |
+| `contents` | 3 | 3 | 3 | 3 | 0 |
+| `dilute` | 3 | 3 | 3 | 3 | 0 |
+| `mark-all` | 3 | 3 | 3 | 3 | 0 |
+| `mark-first` | 3 | 3 | 3 | 3 | 0 |
+| `mark-last` | 3 | 3 | 3 | 3 | 0 |
+| `sections` | 3 | 3 | 3 | 3 | 3 |
+| `sizes-random` | 3 | 3 | 3 | 3 | 0 |
+| `sizes-zero` | 3 | 3 | 3 | 3 | 0 |
+| `strings` | 3 | 3 | 3 | 3 | 3 |
+| `tail-zero` | 3 | 3 | 3 | 3 | 0 |
+| All | 42 | 42 | 42 | 42 | 9 |
+
+### Libraries
+
+| UPX | Samples | Confirmed | Inconclusive | Nothing generated | `upx -d` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 4.2.4 | 4 | 0 | 4 | 0 | 4 |
+| 5.0.0 | 4 | 0 | 0 | 4 | 4 |
+| 5.3.1 | 5 | 0 | 5 | 0 | 5 |
 
 ### What the evidence is worth
 
-| Signal | Group | Steps of the packer, 640 | Entry points, 370 | Code of the program, 4278 |
+| Signal | Group | Steps of the packer, 780 | Entry points, 468 | Code of the program, 6918 |
 | --- | --- | ---: | ---: | ---: |
-| `auxiliary_entry` | declared | 0 | 370 | 0 |
-| `header_entry` | declared | 0 | 370 | 0 |
-| `incomplete` | flow | 107 | 0 | 0 |
-| `last_transition` | flow | 0 | 368 | 2 |
-| `overtaken` | flow | 531 | 0 | 0 |
-| `sealed` | memory | 640 | 370 | 4278 |
-| `start_code` | code | 0 | 313 | 3 |
-| `start_stack` | start | 0 | 370 | 50 |
-| `trampoline` | flow | 320 | 2 | 49 |
-| `writer_gone` | memory | 0 | 366 | 4278 |
+| `auxiliary_entry` | declared | 0 | 468 | 0 |
+| `header_entry` | declared | 0 | 468 | 0 |
+| `incomplete` | flow | 117 | 0 | 0 |
+| `last_transition` | flow | 0 | 452 | 0 |
+| `overtaken` | flow | 663 | 0 | 0 |
+| `sealed` | memory | 780 | 468 | 6918 |
+| `start_code` | code | 0 | 393 | 31 |
+| `start_stack` | start | 0 | 468 | 76 |
+| `trampoline` | flow | 390 | 0 | 77 |
+| `writer_gone` | memory | 0 | 464 | 6918 |
 
 | Without | Right | Inconclusive | Wrong |
 | --- | ---: | ---: | ---: |
-| nothing | 370 | 0 | 0 |
-| declared: what the ELF header and `AT_ENTRY` say | 368 | 2 | 0 |
-| start: the stack | 370 | 0 | 0 |
-| memory | 370 | 0 | 0 |
-| code | 370 | 0 | 0 |
-| declared and start | 311 | 59 | 0 |
+| nothing | 468 | 0 | 0 |
+| declared: what the ELF header and `AT_ENTRY` say | 468 | 0 | 0 |
+| start: the stack | 468 | 0 | 0 |
+| memory | 468 | 0 | 0 |
+| code | 468 | 0 | 0 |
+| declared and start | 393 | 75 | 0 |
 
 ### The types that were reported
 
 | UPX | Type | Samples | Deepest layer |
 | --- | --- | ---: | ---: |
-| 3.96 | III | 49 | 2 |
-| 4.2.4 | III | 107 | 2 |
-| 5.0.0 | II | 107 | 2 |
-| 5.3.1 | III | 107 | 2 |
+| 3.96 | III | 61 | 2 |
+| 4.2.4 | III | 119 | 2 |
+| 5.0.0 | II | 119 | 2 |
+| 5.3.1 | III | 119 | 2 |
+| 5.3.1, another stub | III | 50 | 2 |
 
 ### Packed by toypack
 
@@ -278,19 +398,21 @@ The first table counts the candidates of the static samples by what they are. Th
 
 * `start_stack` was never at a step of the packer. When the trampoline starts, the stack still has data of the stub, so it tells a trampoline from an OEP. This was not known before measuring it. It is still there at some candidates after the OEP, until the program touches the stack, and those have nothing else.
 * `sealed` was at every candidate, so it tells nothing.
-* `last_transition` is at the OEP of 368 samples. In the other two, the programs of UPX 5.0.0 and 5.3.1, it is at the next candidate: they begin with a jump, and the OEP looks like a trampoline. In 0.5.0 it was in the wrong place in 52. In 50 of those the program is in two layers, because the second stage of UPX 3.96 and 4.2.4 writes the addresses of its calls again, and execution goes from one layer to the other all the time. Those layers count as one now ([ADR 0027](adr/0027-what-was-seen-outweighs-what-the-sample-says.md)).
-* `incomplete` and `overtaken` are at 638 of the 640 steps of the packer, and at no OEP.
-* The best 64 candidates are kept. The programs in two layers have more, and the ones that are lost include the three steps of the packer. That is why the first column has 640 and not 790.
-* `trampoline` is wrong twice, in two programs of UPX that begin with a jump. The other evidence outweighs it.
+* `last_transition` is at 452 of the 468 entry points, and nowhere else. In the other 16 it is nowhere. They are the position-independent programs with glibc, in C and in Rust, which [stop at an instruction that the emulator does not have](running.md) before anybody can say which transition was the last one.
+* In 0.5.0 it was in the wrong place in all the programs that are in two layers. The second stage of UPX 3.96 and 4.2.4 writes the addresses of the calls again, and execution goes from one layer to the other all the time. Those layers count as one now ([ADR 0027](adr/0027-what-was-seen-outweighs-what-the-sample-says.md)).
+* `incomplete` and `overtaken` are at 778 of the 780 steps of the packer, and at no OEP.
+* The best 64 candidates are kept. The programs in two layers have more, and the ones that are lost include the steps of the packer. That is why the first column has 780 and not more.
+* `trampoline` is at no entry point. The programs of Go and two of UPX begin with a jump, and it was at theirs until the rule looked at the stack and at the layer where the jump goes.
+* `start_code` recognizes no program of Go, and is at 31 functions that are not the start of anything.
 
-The second table decides again without some evidence, with the same rule and the same candidates. It is an estimate: `last_transition` looks at the stack too, and here it is the one of the whole run. So the engine was also run once without the strategies themselves, on the same 370 samples:
+The second table decides again without some evidence, with the same rule and the same candidates. `AT_ENTRY` and the ELF header are what a packer can lie about most easily. Taking evidence away costs answers, and gives none that is false. In 0.5.0, without the header, `AT_ENTRY` and the stack, 60 were wrong and confirmed.
+
+It is an estimate: `last_transition` looks at the stack too, and here it is the one of the whole run. So the engine was also run once without the strategies themselves, on the 370 samples in C with musl and of UPX itself:
 
 | Without | Right | Inconclusive | Wrong |
 | --- | ---: | ---: | ---: |
 | the stack and `AT_ENTRY` | 323 | 47 | 0 |
 | those and the header | 262 | 108 | 0 |
-
-In 0.5.0 the last row of the estimate, without the header, `AT_ENTRY` and the stack, had 52 wrong answers. Now taking evidence away costs answers, and gives none that is false.
 
 ### The results on a packer that is not UPX
 
@@ -328,18 +450,59 @@ Everything in the memory of a sample was written by the sample, so none of this 
 **What can still be forged**, and gives a wrong answer that is confirmed:
 
 * a program that is complete, has no sign of a start, and is reached from a step that has them. Those are the 60;
-* a step that only goes on to the real start, with the stack untouched and in 16 instructions or fewer, or without any jump. That address is a start that works, but it is not the original one;
+* a step that only goes on to the real start, with the stack untouched and in 16 instructions or fewer, to its layer or to an older one, or without any jump. That address is a start that works, but it is not the original one;
 * a program that was changed to jump, when it ends, to code that was generated then and that lies.
 
 **What makes the answer inconclusive** is cheaper: two places that look like a start are enough. All the candidates are in the report, and `--oep` takes the one that the analyst chooses.
 
-### Why dynamic programs and libraries are not unpacked
+### How a dynamic program is unpacked
 
-The stub of a dynamic program maps the program, and then opens its dynamic linker and jumps there. There is no dynamic linker in the emulator, so the stub gives up and exits with code 127. The original program is in memory at that moment, but execution never arrives at it, and the verdict is inconclusive. The report has the path that was looked for, in `missing_files`.
+The stub of a dynamic program maps the program, opens its dynamic linker, maps that too, and jumps to it. The program does not start. At that moment it is complete in memory, and nobody has applied its relocations yet, so the segments are those of the file. The run ends there, and the verdict is `handed off`. The report has two addresses: the entry point of the program, from `AT_ENTRY` and its header in memory, and that of the linker.
 
-A library is not started by its entry point. The packed one unpacks itself from `DT_INIT`, which the dynamic linker calls. Run as a program it crashes, before generating anything or after the second stage.
+```text
+verdict      handed off, the dynamic program starts at 0x7ffff7ff905e
+outcome      it was about to start the dynamic linker of the original program
+instructions 89269
 
-Both need a dynamic linker in the emulator, and are left for a later version.
+linker       /lib/ld-musl-x86_64.so.1
+source       a stand-in that does nothing, because no file was given
+linker entry 0x7ffff7fed078, loaded at 0x7ffff7fed000
+```
+
+* **The linker does not have to be there.** If the program asks for one that nobody gave with `--file`, it gets a stand-in: a library of 8 KiB that is made in memory. It is enough because it never runs. A stub that looks inside will notice.
+* **The file that is rebuilt is the original up to the end of its last segment.** In the 72 samples in C with musl there is not one different byte up to there, and in the others the matrix compares the segments. What is missing are the sections and the symbols.
+* **"Runs" means on this machine with the real linker.** The development image does not have the one of musl. There the matrix gives the program to the linker as an argument, and it loads it. Apart from the matrix, the 108 rebuilt files were started once by the kernel in the image of the samples, which has both linkers, and all of them wrote what the original does. With the real linker given with `--file`, 16 files of each program and release came out the same as with the stand-in, byte by byte.
+* **It is not evidence about an entry point.** It is a fact: control arrived at the first instruction of a file that the sample did not write. The stack still has to lead to a program that asks for a linker. If it does not, there is no file. [ADR 0031](adr/0031-hand-off-to-a-dynamic-linker-is-an-end.md) has the measurements and the limits.
+
+### Programs in Go, in Rust and with glibc
+
+These samples are the same small programs, but their C library or their runtime makes them large: 0.7 MB with glibc, 2 MB in Go. UPX 3.96 to 5.0.0 refuse the position-independent program of Go, and 3.96 the dynamic one of glibc.
+
+**The first run did not unpack all of them.** The analysis gave up after 50 million instructions without news, and the LZMA of UPX 5 needs from 70 to 143 million for these programs, in a single stretch. All the failures were of that kind, 23 of the 199 samples that there were then in the groups that are not C with musl and static, and none gave a wrong answer: the verdict was inconclusive. The limit is now 200 million. It was chosen after seeing these samples, so that they all pass says little about larger ones.
+
+**Four were not confirmed for a time**, the static program of Go packed by 3.96 and 4.2.4. It begins with a jump, `_rt0_amd64_linux`, and those releases leave the program in two layers. The jump goes from one to the other with the stack untouched, and that looked like a step of a packer that is left for good. It counts as one program now if the jump goes to the same layer or to an older one, because the last jump of a packer goes to newer code. This was also chosen after seeing the samples.
+
+The emulator does not run Go or Rust [to their end](running.md), and it does not have to: the file is made before the first instruction of the program.
+
+### What was changed in UPX
+
+`samples/src/upx` has four patches for the source of UPX 5.3.1, and the image of the samples compiles it once with each one and once with all of them. The stubs are compiled too, from their own source.
+
+| Change | What it does | What `upx -d` says |
+| --- | --- | --- |
+| `marks` | Other magic numbers in the packer and in the stub, and no text with the name and the version | `not packed by UPX` |
+| `constants` | Another constant in the three NRV formats, so no other decoder reads them | `compressed data violation`. With LZMA it gives the original back, because only the stub is compressed with NRV then |
+| `xor` | The program is encrypted before it is compressed, and the stub decrypts it | `ElfXX_Ehdr corrupted` |
+| `order` | The pieces of the second stage in another order, with all the decoders | It gives the original back: the data is as always |
+| `all` | The four together | `not packed by UPX` |
+
+`upx -d` is the official 5.3.1. Nothing in tailjump knows about these changes.
+
+They are changes of ours, one for each part of a stub that is easy to change. They do not say what the packers of real malware change. [ADR 0032](adr/0032-samples-from-other-compilers-and-another-stub.md) has how they are made.
+
+### Why libraries are not unpacked
+
+A library is not started by its entry point. The packed one unpacks itself from `DT_INIT`, which the dynamic linker calls with a return address and registers of its own. Run as a program it crashes, before generating anything or after the second stage, which also looks for `/proc/self/auxv`. To unpack one, the emulator would have to do what the linker does before that call. It is not done.
 
 ### How to repeat it
 
@@ -350,7 +513,7 @@ Both need a dynamic linker in the emulator, and are left for a later version.
 ./dev.sh sh -c 'TAILJUMP_KERNEL_DIFF=1 cargo run --release --locked -p xtask -- matrix'
 ```
 
-It takes some minutes, and most of them are for the files of toypack. It fails if fewer samples are right, or more are wrong, than what is recorded in `xtask/src/matrix/mod.rs` and `own.rs`, and CI runs it. It executes the rebuilt programs, so it asks for the variable and refuses to run as root.
+It takes about ten minutes. It fails if fewer samples are right, or more are wrong, than what is recorded in `xtask/src/matrix/kinds.rs` and `own.rs`, and CI runs it. It executes the rebuilt programs, so it asks for the variable and refuses to run as root.
 
 ## The report in JSON
 
@@ -359,7 +522,8 @@ It takes some minutes, and most of them are for the files of toypack. It fails i
 | Field | Contents |
 | --- | --- |
 | `format`, `os`, `arch` | `elf64`, `linux` and `x86-64` |
-| `verdict` | An object with `kind`: `confirmed`, `chosen`, `inconclusive` or `nothing_generated`. The first three have the `candidate` and its `address`, and `inconclusive` has the `reason` |
+| `verdict` | An object with `kind`: `confirmed`, `chosen`, `inconclusive`, `hand_off` or `nothing_generated`. The first three have the `candidate` and its `address`, and `inconclusive` has the `reason`. `hand_off` has the `address` where the dynamic program starts |
+| `hand_off` | `null`, or the moment in which a dynamic linker was about to start: `program_entry` and `interpreter`, which are `null` if the stack does not lead to a dynamic program, `source` (`given` or `stand_in`), `linker_entry`, `linker_base`, the `branch` that went there, and the `instructions` before it |
 | `file` | `null`, or what was rebuilt: `size`, `entry`, `header` (`original` or `new`), `header_error` with the reason for a new one, and a `warning`. The contents are only in the file of `-o` |
 | `no_file` | Why there is no file, or `null` |
 | `packer_type` | From `I` to `VI`, or `null` |
@@ -367,7 +531,7 @@ It takes some minutes, and most of them are for the files of toypack. It fails i
 | `dropped_candidates` | How many are not in the list. It has the best 64 |
 | `layers` | For each one, the bytes `written` and `executed`, its `frames`, and its `regions` in memory at the end |
 | `transitions` | `from`, `to`, how many times, and where the `first` one arrived |
-| `outcome`, `instructions`, `unknown_system_calls`, `missing_files`, `trace`, `coverage` | As in [the report of `run`](running.md#the-report-in-json). `outcome` has one more `kind`, `settled`, when nothing new happened for a long time, and its `limit` can be `tracking`, `layers` or `candidates` too |
+| `outcome`, `instructions`, `unknown_system_calls`, `missing_files`, `trace`, `coverage` | As in [the report of `run`](running.md#the-report-in-json). `outcome` has two more `kind`s: `settled`, when nothing new happened for a long time, and `handed_off`. Its `limit` can be `tracking`, `layers` or `candidates` too |
 
 What the program writes is not in this report. `tailjump run` shows it.
 
@@ -431,7 +595,7 @@ So the cost is spread: between 5 and 11 nanoseconds in each instruction, and 20 
 ## How it fails
 
 * **A program that is unpacked in pieces while it runs** (types V and VI). There is no moment in which all of it is in memory. The dump has what was there when it started, or when the last piece did.
-* **A last layer that works for a long time.** If it executes more than 50 million instructions without a call into new code and without returning to older code, it looks like the program. Only the evidence about how a program starts says otherwise.
+* **A last layer that works for a long time.** If it executes more than 200 million instructions without a call into new code and without returning to older code, the run ends before the program starts. The verdict is then inconclusive, because only the evidence about how a program starts confirms one. LZMA takes about 100 instructions for each byte, so with UPX 5 this happens from about 2 MB on, and `--lookahead` and `--max-instructions` are the way out. [It happened with 50 million](#programs-in-go-in-rust-and-with-glibc).
 * **A program that jumps to code that it wrote, and never comes back.** It is what a packer does, so its true entry point gets `incomplete`, and the verdict is inconclusive. If it calls that code, as a just-in-time compiler does, nothing changes.
 * **Calls back to the packer.** If the program calls code of layer 0 after it starts, as when imports are resolved late, the candidate loses `last_transition`.
 * **Short programs that begin with a jump.** An OEP that jumps at once to a function that is new looks like a trampoline. The evidence about ELF outweighs it.
@@ -439,5 +603,6 @@ So the cost is spread: between 5 and 11 nanoseconds in each instruction, and 20 
 * **A sample that knows the evidence.** Each signal can be imitated, and [the table above](#who-can-forge-each-signal) says how. Most lies end in an inconclusive verdict. A program without any sign of a start, after a step that has them, gives a wrong answer that is confirmed.
 * **Two candidates with the same score.** The verdict is inconclusive, and both are in the report.
 * **What was never in memory** is not in the file: the section table, the symbols, and the parts of the file that are not in a `PT_LOAD`.
-* **Dynamic programs and libraries**, as [above](#why-dynamic-programs-and-libraries-are-not-unpacked).
+* **Libraries**, as [below the results](#why-libraries-are-not-unpacked).
+* **A dynamic program whose linker is changed in memory** before the jump. That is code that the sample generated, and not a file. What the stand-in cannot hide is [below the results](#how-a-dynamic-program-is-unpacked) too.
 * **Other packers.** Only UPX and the packer and the programs of this repository were tried.

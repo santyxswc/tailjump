@@ -316,6 +316,74 @@ fn a_step_that_runs_when_the_program_is_complete_is_not_confirmed() {
     );
 }
 
+/// @brief Says that a program could start at two addresses.
+struct Starts([u32; 2]);
+
+impl OepStrategy for Starts {
+    /// @brief Compares the address.
+    ///
+    /// @param scene The program.
+    ///
+    /// @param\[out\] found Receives the signal.
+    fn on_arrival(&self, scene: &Scene<'_>, found: &mut Vec<Signal>) {
+        if self
+            .0
+            .iter()
+            .any(|&start| scene.candidate.address == start.into())
+        {
+            found.push(Signal {
+                name: "could_start",
+                group: Group::Start,
+                weight: 1,
+                meaning: "the test says so",
+            });
+        }
+    }
+}
+
+/// @brief The verdict on a program with two places where it could start.
+///
+/// @param program The program.
+///
+/// @return The analysis.
+fn starting_twice(program: &[u8]) -> Analysis {
+    check(program, || {
+        let mut config = Config::default();
+        config.strategies.push(Box::new(Starts([OTHER, TARGET])));
+        config
+    })
+}
+
+#[test]
+fn a_program_can_start_with_a_jump_to_its_older_layer() {
+    // As a program in Go when the packer wrote a part of it again. A step of a
+    // packer that does only this is not told from it.
+    const LOADER: u32 = 0x50_4000;
+    let start = code().jump(TARGET).0;
+    let loader = code().nops(20).put(&start, OTHER).jump(OTHER).0;
+    let program = code()
+        .put(&hidden(), TARGET)
+        .put(&loader, LOADER)
+        .jump(LOADER);
+    let analysis = starting_twice(&program.0);
+    assert_eq!(evidence(&analysis, 2), ["could_start", "last_transition"]);
+    assert_eq!(evidence(&analysis, 3), ["could_start"]);
+    assert_eq!(analysis.0.verdict, Verdict::Confirmed { candidate: 2 });
+}
+
+#[test]
+fn a_step_that_jumps_to_a_newer_layer_is_not_the_program() {
+    const LOADER: u32 = 0x50_4000;
+    let step = code().jump(TARGET).0;
+    let loader = code().nops(20).put(&hidden(), TARGET).jump(OTHER).0;
+    let program = code().put(&step, OTHER).put(&loader, LOADER).jump(LOADER);
+    let analysis = starting_twice(&program.0);
+    let step = ["could_start", "trampoline", "overtaken"];
+    assert_eq!(evidence(&analysis, 2), step);
+    assert_eq!(evidence(&analysis, 3), ["could_start", "last_transition"]);
+    assert_eq!(analysis.0.verdict, Verdict::Confirmed { candidate: 3 });
+}
+
 #[test]
 fn layers_that_call_each_other_are_one_program() {
     // The third candidate was there before the second one, which calls it.

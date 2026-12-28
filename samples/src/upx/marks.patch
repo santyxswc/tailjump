@@ -1,0 +1,67 @@
+# @file marks.patch
+# @brief A change in the source of UPX 5.3.1, for the samples.
+# @details Removes every mark of UPX: the two magic numbers, in the
+#          packer and in the stub, the text with its name and version, and the
+#          name of its file in memory.
+#          The lines of UPX that are here have its license, which is the GNU
+#          General Public License, version 2 or later, with exceptions.
+# @author Santiago Caicedo
+# @date 2026-12-27
+# @since 0.6.0
+--- a/src/conf.h
++++ b/src/conf.h
+@@ -550,8 +550,8 @@
+ #define EXIT_INTERNAL   1
+ 
+ // magic constants for patching
+-#define UPX_MAGIC_LE32  0x21585055 /* "UPX!" */
+-#define UPX_MAGIC2_LE32 0xD5D0D8A1
++#define UPX_MAGIC_LE32  0x9e3b71c4
++#define UPX_MAGIC2_LE32 0x4c17a2f6
+ 
+ // upx_compress() error codes
+ #define UPX_E_OK                  (0)
+--- a/src/packer.cpp
++++ b/src/packer.cpp
+@@ -710,18 +710,12 @@
+     // IMPORTANT: we do NOT change "http://upx.sf.net"
+     static char identbig[] =
+         "\n\0"
+-        "$Info: "
+-        "This file is packed with the UPX executable packer http://upx.sf.net $"
+         "\n\0"
+-        "$Id: UPX " UPX_VERSION_STRING4 " Copyright (C) 1996-" UPX_VERSION_YEAR
+-        " the UPX Team. All Rights Reserved. $"
+         "\n";
+     static char identsmall[] =
+         "\n"
+-        "$Id: UPX "
+-        "(C) 1996-" UPX_VERSION_YEAR " the UPX Team. All Rights Reserved. http://upx.sf.net $"
+         "\n";
+-    static char identtiny[] = UPX_VERSION_STRING4;
++    static char identtiny[] = "";
+ 
+     static upx_std_once_flag init_done;
+     upx_std_call_once(init_done, []() noexcept {
+--- a/src/stub/src/amd64-linux.elf-entry.S
++++ b/src/stub/src/amd64-linux.elf-entry.S
+@@ -336,7 +336,7 @@
+ #define arg2l esi
+ #define arg3l edx
+ // Create anonymous temporary file on mfd; like upxfd_create
+-        push $'u'|('p'<<8)|('X'<<16)|(0<<24)  // MATCH_22
++        push $'l'|('o'<<8)|('g'<<16)|(0<<24)  // MATCH_22
+         push %rsp; pop %arg1  // "upX"
+         push $MFD_EXEC; pop %arg2
+ 0: // try memfd_create
+--- a/src/stub/src/include/linux.h
++++ b/src/stub/src/include/linux.h
+@@ -537,7 +537,7 @@
+ // !!! must be the same as in p_unix.h !!!
+ #define OVERHEAD        2048
+ 
+-#define UPX_MAGIC_LE32  0x21585055          /* "UPX!" */
++#define UPX_MAGIC_LE32  0x9e3b71c4
+ 
+ #if 1
+ // patch constants for our loader (le32 format)

@@ -148,7 +148,7 @@ build_image() {
             ;;
         samples)
             docker build --label "$label" --tag "$samples_image" \
-                --file "$root/builder/samples.Dockerfile" "$root/builder"
+                --file "$root/builder/samples.Dockerfile" "$root"
             ;;
         *) die "unknown image $1 (stable, nightly or samples)" ;;
     esac

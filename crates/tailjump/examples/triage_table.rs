@@ -24,11 +24,12 @@ use tailjump::{Inspection, PackingVerdict, SegmentSummary, inspect};
 const SAMPLES: &str = "samples/out";
 
 /// @brief The groups, in the order of the tables.
-const GROUPS: [&str; 9] = [
+const GROUPS: [&str; 10] = [
     "packed, UPX 3.96",
     "packed, UPX 4.2.4",
     "packed, UPX 5.0.0",
     "packed, UPX 5.3.1",
+    "restubbed",
     "tampered",
     "evasive",
     "plain",

@@ -57,7 +57,7 @@ impl Default for AnalysisLimits {
             candidates: 64,
             snapshots: 4,
             captures: 1024,
-            lookahead: 50_000_000,
+            lookahead: 200_000_000,
             dump_bytes: 256 << 20,
         }
     }

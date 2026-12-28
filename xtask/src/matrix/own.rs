@@ -21,9 +21,9 @@ use tailjump::{UnpackOptions, UnpackVerdict, Unpacking, unpack};
 use tailjump_elf::{FileType, parse};
 use toypack::{Lies, MOST_LAYERS, Options, Stubs, pack, steps};
 
+use super::compare;
 use super::evidence::Worth;
-use super::{compare, execute};
-use crate::kernel_diff::runner::WorkDir;
+use super::native::Native;
 
 /// @brief The programs that are packed.
 const PROGRAMS: [&str; 11] = [
@@ -398,13 +398,16 @@ pub fn check(honest: &[OwnCell], lying: &[OwnCell]) -> Result<(), String> {
 ///
 /// @param directory Where the samples are.
 ///
-/// @param work Where they are executed.
+/// @param native Where they are executed.
 ///
 /// @return The results of the packed programs without lies, and those of the
 /// others.
 ///
 /// @retval `Err(String)` A file is missing, or a packed program does not work.
-pub fn measure(directory: &Path, work: &WorkDir) -> Result<(Vec<OwnCell>, Vec<OwnCell>), String> {
+pub fn measure(
+    directory: &Path,
+    native: &Native<'_>,
+) -> Result<(Vec<OwnCell>, Vec<OwnCell>), String> {
     let read = |name: &str| {
         let path = directory.join(name);
         fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))
@@ -421,12 +424,12 @@ pub fn measure(directory: &Path, work: &WorkDir) -> Result<(Vec<OwnCell>, Vec<Ow
             let elf = parse(&original).map_err(|error| format!("{program}: {error}"))?;
             let entry = elf.header().e_entry;
             let fixed = elf.header().file_type() == FileType::Executable;
-            let expected = execute(work, &original)?;
+            let expected = native.execute(&original)?;
             for options in &ways {
                 let failed = |error: String| format!("{program} {options:?}: {error}");
                 let packed = pack(&stubs, &original, options);
                 let packed = packed.map_err(|error| failed(error.to_string()))?;
-                if expected.0 != Some(0) || execute(work, &packed)? != expected {
+                if expected.0 != Some(0) || native.execute(&packed)? != expected {
                     return Err(failed("the packed program does something else".to_owned()));
                 }
                 let steps = steps(&stubs, options);
@@ -437,7 +440,9 @@ pub fn measure(directory: &Path, work: &WorkDir) -> Result<(Vec<OwnCell>, Vec<Ow
                 let found = found.map_err(|error| failed(error.to_string()))?;
                 let (_, segments) = compare(&found, &original)?;
                 let runs = found.file.as_ref().is_some_and(|rebuilt| {
-                    execute(work, &rebuilt.contents).is_ok_and(|result| result == expected)
+                    native
+                        .execute(&rebuilt.contents)
+                        .is_ok_and(|result| result == expected)
                 });
                 cells.push(OwnCell {
                     program,

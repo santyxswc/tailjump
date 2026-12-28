@@ -4,8 +4,9 @@
 #        supports with the processor of this machine.
 # @details Runs inside the stable image, after samples/build.sh and
 #          cargo build --release -p tailjump-cli: ./dev.sh sh samples/run.sh.
-#          Every static one has to do the same in both. The others have to stop
-#          with a documented exit code. The table says what stops them.
+#          Every static one in C has to do the same in both, but for the
+#          position-independent one with glibc. The others have to stop with a
+#          documented exit code. The table says what stops them.
 #          TAILJUMP names another binary to test.
 # @author Santiago Caicedo
 # @date 2026-12-27
@@ -90,7 +91,7 @@ conform() {
     # program that makes one that does not exist, and for those of glibc, which
     # work with a kernel that does not have rseq.
     case $program in
-        "$out/conformance/errors" | "$work"/glibc-*) strict= ;;
+        "$out/conformance/errors" | "$work"/glibc-* | "$out"/*-glibc-*) strict= ;;
         *) strict=--strict-syscalls ;;
     esac
     run_here "$@"
@@ -129,6 +130,14 @@ conform_packed() {
     packed=$((packed + 1))
 }
 
+# Tells whether the emulator lacks something that the runtime of a sample needs.
+is_beyond() {
+    case $1 in
+        hello-go-* | hello-rust-* | hello-glibc-static-pie*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 # Prints the kind of a sample, for the table: its name and its state.
 kind() {
     case $2 in
@@ -139,6 +148,12 @@ kind() {
             ;;
         *)
             version=$(printf '%s\n' "$1" | sed 's/^\(.*\.\)\{0,1\}upx-\([0-9.]*[0-9]\).*/\2/')
+            case $1 in *+*) version="$version, another stub" ;; esac
+            case $1 in
+                hello-go-*) version="$version, Go" ;;
+                hello-rust-*) version="$version, Rust" ;;
+                *-glibc-*) version="$version, glibc" ;;
+            esac
             case $1 in
                 *-dynamic.*) printf 'UPX %s, dynamic\n' "$version" ;;
                 library.*) printf 'UPX %s, library\n' "$version" ;;
@@ -149,10 +164,16 @@ kind() {
     esac
 }
 
-# Runs one sample and records what stopped it: its name and its state.
+# Runs one sample, and records what stopped it: its name and its state.
 survey() {
     code=0
     "$tailjump" run --max-instructions "$most_instructions" "$out/$1" >"$work/report" 2>"$work/errors" || code=$?
+    record_end "$1" "$2"
+}
+
+# Records what stopped the sample whose report was the last one: its name and
+# its state.
+record_end() {
     case $code in
         0 | 5 | 6 | 7) ;;
         *) fail "$1: a documented exit code, got $code: $(head -n 3 "$work/errors")" ;;
@@ -163,7 +184,7 @@ survey() {
     why=$(printf '%s\n' "$why" | sed 's/ ([0-9a-f ]*) at 0x.*//; s/ at 0x[0-9a-f]*//g; s/address 0x[0-9a-f]*/an address/')
     calls=$(sed -n 's/^  0x[0-9a-f]*  \([a-z0-9_]*\) ([0-9]*) .*/\1/p' "$work/report" | awk '!seen[$0]++' | tr '\n' ' ')
     # A static program ends by itself.
-    case $(kind "$1" "$2"),$code in
+    is_beyond "$1" || case $(kind "$1" "$2"),$code in
         UPX*,\ dynamic,* | UPX*,\ library,* | *-dynamic*,* | library*,* | *,0) ;;
         *) fail "$1: it does not run to its end: $why" ;;
     esac
@@ -182,6 +203,7 @@ conformant=0
 packed=0
 x87=0
 plain=0
+files=0
 for program in strings errors stack calls process generates generates-pie; do
     conform "$out/conformance/$program"
 done
@@ -201,16 +223,26 @@ for program in hello libc clock float; do
         *) conform "$work/glibc-$program" one 'two words' '' ;;
     esac
 done
-# Every static program, packed or not.
+# Every sample. The static ones run to their end, but for those of some compilers.
 while read -r sample state _; do
     case $state in
         refused | broken | same) continue ;;
     esac
+    files=$((files + 1))
+    case $sample in
+        library* | *-dynamic*)
+            survey "$sample" "$state"
+            continue
+            ;;
+    esac
+    if is_beyond "$sample"; then
+        survey "$sample" "$state"
+        continue
+    fi
     case $sample,$state in
-        library* | *-dynamic*) ;;
         upx-*)
-            conform "$out/$sample"
             conform "$out/$sample" one 'two words' ''
+            conform "$out/$sample"
             ;;
         *,plain | *,lookalike | *,mistaken)
             conform "$out/$sample"
@@ -218,22 +250,15 @@ while read -r sample state _; do
             ;;
         *) conform_packed "$sample" ;;
     esac
+    # The report of the comparison is still there.
+    record_end "$sample" "$state"
 done <"$manifest"
-[ "$packed" -ge 350 ] || fail "only $packed packed samples run to their end"
-[ "$plain" -ge 30 ] || fail "only $plain programs run to their end"
+[ "$packed" -ge 400 ] || fail "only $packed packed samples run to their end"
+[ "$plain" -ge 50 ] || fail "only $plain programs run to their end"
 [ "$x87" -ge 11 ] || fail "only $x87 programs that use x87"
 echo "the same output and exit code as on this machine: $conformant runs, $plain samples and $packed packed ones"
 echo "stopped at an instruction of x87: $x87"
 echo
-
-files=0
-while read -r sample state _; do
-    case $state in
-        refused | broken | same) continue ;;
-    esac
-    survey "$sample" "$state"
-    files=$((files + 1))
-done <"$manifest"
 
 echo 'what stops each kind of sample: files, kind, exit code, outcome, unknown system calls'
 sort "$work/survey" | uniq -c | awk '{
@@ -246,6 +271,6 @@ sort "$work/survey" | uniq -c | awk '{
 echo
 
 # An empty or partial manifest must not pass.
-[ "$files" -ge 500 ] || fail "only $files samples"
+[ "$files" -ge 660 ] || fail "only $files samples"
 [ "$failures" -eq 0 ] || die "$failures checks failed"
 echo "all checks passed: $files samples"

@@ -13,7 +13,7 @@ tailjump run <FILE> [--format text|json] [--max-size BYTES]
              [--argv0 NAME] [--env NAME=VALUE]... [--clear-env]
              [--raw [--base ADDR] [--entry OFFSET]]
              [--trace TRACE [--trace-detail calls|blocks|instructions] [--max-trace BYTES]]
-             [--cov COVERAGE] [-- ARGS...]
+             [--cov COVERAGE] [--file GUEST=HOST]... [-- ARGS...]
 tailjump unpack <FILE> [-o OUT] [--report REPORT] [--oep ADDR]
                 [--lookahead COUNT] [the options of run] [-- ARGS...]
 tailjump support [--format md|json]
@@ -36,9 +36,11 @@ The line `packing` says `packed`, `inconclusive` or `not packed`. It is a heuris
 * **The new file is the program that was hidden.** If that was malware, this is malware. It is created for its owner only and without permission to execute. A file or a link that exists is never replaced.
 * **There is a file only if the entry point is confirmed.** Otherwise the report has the best candidate and what is missing, and the exit code is 8. `--oep` takes an address of the analyst instead, which can be that one.
 * `--report` writes the report in JSON to another new file.
-* The analysis goes on after the original program starts, inside the emulator, to see what happens. It ends with the program, at a limit, or after `--lookahead` instructions without new code, 50 million unless it is given. That the program fails there does not change what was found.
+* The analysis goes on after the original program starts, inside the emulator, to see what happens. It ends with the program, at a limit, or after `--lookahead` instructions without new code, 200 million unless it is given. That the program fails there does not change what was found.
 
-[This document](https://github.com/santyxswc/tailjump/blob/main/docs/unpacking.md) has the method, what it unpacks and what it does not, and the report. It works with static programs. Dynamically linked ones and libraries are not unpacked yet.
+[This document](https://github.com/santyxswc/tailjump/blob/main/docs/unpacking.md) has the method, what it unpacks and what it does not, and the report. It works with static programs and with dynamically linked ones. Those are unpacked up to the moment in which their dynamic linker would start, which never does: the verdict is `handed off`, and the report has the entry point of the program and that of the linker. If the linker is not given with `--file`, a stand-in that does nothing takes its place. Libraries are not unpacked yet.
+
+`--file GUEST=HOST` lets the program open the file `HOST` of this machine with the name `GUEST`, as in `--file /lib64/ld-linux-x86-64.so.2=ld.so`. It can be repeated. The files are read once, before the program starts, and all of them together cannot be larger than `--max-size`. The program cannot open any other.
 
 `--raw` says that the file is bare code, such as shellcode, and not an executable. It goes to `0x400000` unless `--base` says something else, and starts at its first byte or at `--entry` bytes from there. If a program asks for another one with `execve`, the run ends there and the report says which one.
 

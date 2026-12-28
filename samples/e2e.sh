@@ -101,7 +101,7 @@ check() {
     case $2 in
         plain) expected=not_packed ;;
         lookalike | evasive) expected=inconclusive ;;
-        packed | tampered | mistaken) expected=packed ;;
+        packed | restubbed | tampered | mistaken) expected=packed ;;
     esac
     [ "$answer" = "$expected" ] || fail "$1" "packing $expected, got $answer"
     if [ "$2" = packed ]; then
@@ -112,7 +112,7 @@ check() {
             fail "$1" "attribution to UPX $expected"
     fi
     case $1 in
-        *.all-edits | *.all-and-contents)
+        *.all-edits | *.all-and-contents | *+marks* | *+all*)
             # Without its marks the file cannot be attributed.
             if has "$indicators" upx_magic || [ -n "$(field packer 3)" ]; then
                 fail "$1" 'no mark of UPX'
@@ -169,7 +169,7 @@ answers=
 while read -r sample state _; do
     case $state in
         refused | broken | same) continue ;;
-        plain | lookalike | mistaken | packed | tampered | evasive) ;;
+        plain | lookalike | mistaken | packed | restubbed | tampered | evasive) ;;
         *) die "unknown state $state in $manifest" ;;
     esac
     check "$sample" "$state"
@@ -178,13 +178,13 @@ while read -r sample state _; do
 done <"$manifest"
 
 printf '%-10s %6s %12s %10s\n' state packed inconclusive not_packed
-for state in packed tampered evasive plain lookalike mistaken; do
+for state in packed restubbed tampered evasive plain lookalike mistaken; do
     printf '%-10s %6s %12s %10s\n' "$state" "$(count "$state" packed)" \
         "$(count "$state" inconclusive)" "$(count "$state" not_packed)"
 done
 
 # An empty or partial manifest must not pass.
-for expected in 'plain not_packed 45' 'lookalike inconclusive 16' 'mistaken packed 3'; do
+for expected in 'plain not_packed 72' 'restubbed packed 70' 'lookalike inconclusive 16' 'mistaken packed 3'; do
     # shellcheck disable=SC2086 # three words
     set -- $expected
     [ "$(count "$1" "$2")" -eq "$3" ] || fail "$manifest" "$3 samples in the state $1"
@@ -199,6 +199,14 @@ for version in 3.96 4.2.4 5.0.0 5.3.1; do
         append strings sections dilute all-edits; do
         grep -q "^table-static\.upx-$version\.$edit  *tampered " "$manifest" ||
             fail "$manifest" "table-static packed with upx $version, with the edit $edit"
+    done
+done
+
+# These are packed by all the releases too.
+for version in 3.96 4.2.4 5.0.0 5.3.1; do
+    for name in hello-go-static hello-rust-static hello-rust-dynamic hello-glibc-static; do
+        grep -q "^$name\.upx-$version  *packed " "$manifest" ||
+            fail "$manifest" "$name, packed with upx $version"
     done
 done
 

@@ -392,6 +392,87 @@ fn a_file_of_this_machine_does_not_exist_for_the_program() {
     }
 }
 
+/// @brief Makes a program that writes the first 16 bytes of a file, or ends with
+/// the number of the error if it does not exist.
+///
+/// @param path The path of the file.
+///
+/// @return The program.
+fn reader(path: &str) -> Vec<u8> {
+    // mov edi, 0x400180; xor esi, esi; mov eax, 2; syscall; mov edi, eax;
+    // neg edi; test eax, eax; js end; mov edi, eax; mov esi, 0x4001e0;
+    // mov edx, 16; xor eax, eax; syscall; mov edx, eax; mov edi, 1; mov eax, 1;
+    // syscall; xor edi, edi; end: mov eax, 60; syscall
+    let mut code = b"\xbf\x80\x01\x40\0\x31\xf6\xb8\x02\0\0\0\x0f\x05\x89\xc7\xf7\xdf\
+        \x85\xc0\x78\x20\x89\xc7\xbe\xe0\x01\x40\0\xba\x10\0\0\0\x31\xc0\x0f\x05\
+        \x89\xc2\xbf\x01\0\0\0\xb8\x01\0\0\0\x0f\x05\x31\xff\xb8\x3c\0\0\0\x0f\x05"
+        .to_vec();
+    code.resize(0x80, 0);
+    code.extend(path.as_bytes());
+    code.push(0);
+    program_with(&code, 0x200)
+}
+
+#[test]
+fn a_file_that_is_given_has_only_the_name_for_the_program() {
+    let host = write("run-given", b"what it has\n");
+    let other = write("run-given-other", b"something else\n");
+    let path = write("run-given-reader", &reader("/data/in"));
+    let given = |host: &std::path::Path| format!("/data/in={}", host.display());
+    let arguments = ["--file", &given(&host), "--format", "json"];
+    let report = stdout(command("run", &path, &arguments), 0);
+    let shown = json(&report);
+    assert_eq!(shown["output"][0]["data"], "what it has\\x0a");
+    assert_eq!(shown["missing_files"]["total"], 0);
+    // The program and its report do not know where it is in this machine.
+    assert!(!report.contains("run-given"), "{report}");
+
+    // Of two with one name, the last one counts.
+    let arguments = ["--file", &given(&host), "--file", &given(&other)];
+    let shown = stdout(command("run", &path, &arguments), 0);
+    assert!(shown.contains("something else"), "{shown}");
+
+    // Only the name that was given exists, and not the one of this machine.
+    let name = host.to_str().expect("UTF-8");
+    if name.len() < 0x60 {
+        let path = write("run-given-host", &reader(name));
+        let shown = stdout(command("run", &path, &["--file", &given(&host)]), 0);
+        assert!(shown.contains("exited with code 2\n"), "{shown}");
+    }
+}
+
+#[test]
+fn a_file_that_cannot_be_given_stops_the_command() {
+    let path = write("run-not-given", &program(None));
+    let host = write("run-not-given-host", &[7; 3000]);
+    let host = host.to_str().expect("UTF-8");
+    for wrong in ["", "/a", "/a=", "=/b", "a=/b", "../a=/b"] {
+        for name in ["run", "unpack"] {
+            let output = command(name, &path, &["--file", wrong]);
+            assert_eq!(output.status.code(), Some(2), "{wrong}");
+        }
+    }
+    let gone = format!("/a={host}\x1b.gone");
+    let line = complaint(&command("run", &path, &["--file", &gone]), 1);
+    assert!(line.contains("cannot read"), "{line}");
+    // The limit is for all of them together, and a file without end reaches it.
+    let one = format!("/a={host}");
+    let two = format!("/b={host}");
+    let size = |bytes| ["--max-size", bytes, "--file", &one, "--file", &two];
+    stdout(command("run", &path, &size("6000")), 0);
+    let line = complaint(&command("run", &path, &size("5999")), 4);
+    assert!(line.contains("--max-size"), "{line}");
+    #[cfg(unix)]
+    complaint(
+        &command(
+            "run",
+            &path,
+            &["--file", "/z=/dev/zero", "--max-size", "9999"],
+        ),
+        4,
+    );
+}
+
 #[test]
 fn a_terabyte_of_memory_is_refused() {
     // xor edi, edi; mov rsi, 1 << 40; mov edx, 3; mov r10d, 0x22; mov r8, -1;

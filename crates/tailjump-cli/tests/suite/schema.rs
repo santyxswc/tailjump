@@ -19,6 +19,7 @@ use std::path::Path;
 use serde_json::{Map, Value};
 
 use crate::observing::{free, shellcode, text};
+use crate::packer::Packer;
 use crate::support::{command, json, program, program_with, stdout, write};
 
 /// @brief A schema of the repository.
@@ -216,6 +217,8 @@ fn the_reports_follow_their_schemas() {
         b"\xb8\x27\0\0\0\x0f\x05\xb8\x02\0\0\0\xbf\x80\x01\x40\0\x0f\x05\x0f\xa2".to_vec();
     asking.resize(0x80, 0);
     asking.extend(b"/etc/\x1b\0");
+    let mut wrong = Packer::honest();
+    wrong.entry += 1;
     let programs = [
         ("hello", program(None), &[][..]),
         ("asking", program_with(&asking, 0x200), &[]),
@@ -232,6 +235,8 @@ fn the_reports_follow_their_schemas() {
         ),
         ("shell", shellcode(), &["--raw"]),
         ("packed", crate::unpack::packed(), &[]),
+        ("dynamic", Packer::honest().pack(), &["--clear-env"]),
+        ("unclear", wrong.pack(), &["--clear-env"]),
     ];
     for (name, file, options) in programs {
         let path = write(format!("schema-{name}"), &file);

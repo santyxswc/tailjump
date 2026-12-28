@@ -301,6 +301,9 @@ impl Transitions {
     ///   where the arguments of the program should be;
     /// * any arrival, if that last place had the state of a start and this one
     ///   does not: it is a part of the program that started;
+    /// * a jump from that last place after a few instructions, to code of its
+    ///   layer or of an older one: a program can start with a jump to the rest of
+    ///   it. The last jump of a packer goes to newer code;
     /// * going on to the next instruction with the state still untouched.
     ///
     /// @param candidates The candidates, in order.
@@ -309,7 +312,8 @@ impl Transitions {
     fn last(candidates: &[Candidate]) -> Option<&Candidate> {
         let stay = candidates
             .iter()
-            .filter(|candidate| !candidate.returned && !candidate.is_trampoline());
+            .filter(|candidate| !candidate.is_trampoline() || candidate.has(Group::Start))
+            .filter(|candidate| !candidate.returned);
         stay.fold(None, |last: Option<&Candidate>, candidate| {
             let starts = candidate.has(Group::Start);
             let kind = candidate.transfer.map(|transfer| transfer.kind);
@@ -318,7 +322,10 @@ impl Transitions {
                     && match kind {
                         None => !starts || last.has(Group::Start),
                         Some(TransferKind::Call) => !starts,
-                        Some(_) => !starts && last.has(Group::Start),
+                        Some(_) => {
+                            let jumped = last.is_trampoline() && candidate.layer <= last.layer;
+                            last.has(Group::Start) && (!starts || jumped)
+                        }
                     }
             });
             if inside || !(candidate.enters || starts) {
@@ -367,10 +374,11 @@ impl OepStrategy for Transitions {
     ///
     /// @param\[out\] found Receives the signals.
     fn in_hindsight(&self, candidate: &Candidate, trace: &Trace<'_>, found: &mut Vec<Signal>) {
-        if candidate.is_trampoline() {
+        let last = Self::last(trace.candidates);
+        if candidate.is_trampoline() && last.is_none_or(|last| last.id != candidate.id) {
             found.push(TRAMPOLINE);
         }
-        let Some(last) = Self::last(trace.candidates) else {
+        let Some(last) = last else {
             return;
         };
         found.extend(Self::against(candidate, last));

@@ -31,14 +31,17 @@ What `samples/run.sh` finds in each kind of sample:
 | --- | --- | --- |
 | Assembly, C without a C library, and C with musl, all static | Exits with the same code and output as on a real processor | |
 | The same, packed with UPX 3.96, 4.2.4, 5.0.0 or 5.3.1 | It unpacks itself, and exits with the same code and output as on a real processor. [`tailjump unpack`](unpacking.md) rebuilds it | |
-| C with glibc, static | The same. They ask for `rseq`, which does not exist here, and go on without it. With `--strict-syscalls` they stop there | |
+| C with glibc, static | The same. They ask for `rseq`, which does not exist here, and go on without it. With `--strict-syscalls` they stop there. With `LANG=C.UTF-8` they stop at `pminub`, exit code 6 | `rseq`, `pminub` |
 | The programs of UPX themselves, packed by their authors | The same. Since 4.2.4 they calculate their progress with floating-point numbers | |
 | `float.c`, which prints a floating-point number | Stops at the first instruction of x87, exit code 6: `fld` with musl, and `fnstcw` with glibc | x87, which 1.0 will not have |
 | Dynamically linked | Does not start, exit code 6 | The interpreter |
-| The same, packed with UPX | Exits with code 127, which is what the stub does when it cannot open the interpreter | The interpreter |
+| The same, packed with UPX | Exits with code 127, which is what the stub does when it cannot open the interpreter. [`tailjump unpack`](unpacking.md#how-a-dynamic-program-is-unpacked) rebuilds it | The interpreter |
+| C with glibc, static and position-independent | Stops at `paddq`, exit code 6, while it relocates itself | That instruction |
+| Rust with the standard library, static | Its runtime calls `poll` before `main`, gets `ENOSYS` and aborts. `tgkill` does not exist here either, so it ends in a privileged instruction, killed by `SIGSEGV`. The position-independent one stops before, at `paddq` | `poll`, and what comes later was not seen |
+| Go, static | Stops at `addsd`, exit code 6, after 26,639 instructions and 18 system calls, when it has asked for the memory of its heap. Its scheduler comes later, and needs threads | `addsd`, `sched_getaffinity`, and `clone` and `futex`, which 1.0 will not have |
 | Shared libraries, run as if they were programs | Killed by `SIGSEGV`, or by `SIGTRAP` if they are packed. They are not meant to be started | |
 
-The programs of glibc are three, compiled by the script with the compiler of the development image. It is less evidence than the one about musl.
+The programs of glibc are few. It is less evidence than the one about musl. What stops a program does not matter for unpacking it: those of Rust and Go [are unpacked](unpacking.md#programs-in-go-in-rust-and-with-glibc) like the others.
 
 **A program that fails after an unknown system call may only be reacting to the emulator.** A missing call returns `ENOSYS`, and many programs give up or crash then. Look at the list of unknown calls before believing an exit code or a signal. `--strict-syscalls` stops at the first one instead. The same goes for a file that does not exist for the program.
 
@@ -137,7 +140,7 @@ What each one does, and what it does not, is in [the list](support/x86-64-linux.
 
 * **Output.** What goes to descriptors 1 and 2 is in the report, in the order in which it was written. A buffer that can be read only in part is written in part, as Linux does for a file.
 * **Memory.** `mmap` chooses the same addresses as Linux without randomization. What Linux would refuse is an error for the program, and a limit of the emulator ends the run ([ADR 0017](adr/0017-errors-of-linux-and-limits-of-the-emulator.md)).
-* **Files.** The program can open itself, by its path or as `/proc/self/exe`, and the files that the analyst gives with `RunOptions::files` of the library. The command has no option for that yet. It cannot write any of them. `/proc/self/status` is made when it is opened, and says that nobody traces the program ([ADR 0028](adr/0028-files-of-proc-that-the-emulator-makes.md)). Any other path gives `ENOENT`, and is in the report. `memfd_create` makes files in the memory of the emulator, which can be written, mapped and executed.
+* **Files.** The program can open itself, by its path or as `/proc/self/exe`, and the files that the analyst gives with `--file GUEST=HOST`, once for each one, or with `RunOptions::files` of the library. `GUEST` is the path that the program sees and `HOST` the file of this machine, which is read once, before the program starts. All of them together can have the bytes of `--max-size`. The program never learns `HOST`, and cannot write any of them. `/proc/self/status` is made when it is opened, and says that nobody traces the program ([ADR 0028](adr/0028-files-of-proc-that-the-emulator-makes.md)). Any other path gives `ENOENT`, and is in the report. `memfd_create` makes files in the memory of the emulator, which can be written, mapped and executed.
 * **The network.** A program can make a socket, as in a machine that has no network. `connect` and `sendto` fail with `ENETUNREACH`. A TCP `connect` to the machine itself, such as 127.0.0.1, fails with `ECONNREFUSED`, because nobody listens there. The report has where it wanted to go, in the arguments of each call. `Process::network` in `tailjump-linux` has it too, for a program that uses the library without descriptions.
 * **Signals.** A handler is kept and given back, and never called. A program that handles its own `SIGSEGV` or `SIGTRAP` is reported as killed, and on Linux it would go on.
 * **The process** has the number 4242 and one thread. Its input is empty, and its input and outputs are pipes and not a terminal.
@@ -239,18 +242,18 @@ Except for the processor, the emulator takes the value of the kernel where one o
 
 | UPX | Packed samples | Without a difference at the original program | Static programs | Without a difference | Of them, stop at x87 | System calls to the end |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 3.96 | 55 | 55 | 55 | 55 | 2 | 1,397 |
-| 4.2.4 | 113 | 113 | 113 | 113 | 2 | 2,662 |
-| 5.0.0 | 113 | 113 | 113 | 113 | 2 | 3,385 |
-| 5.3.1 | 113 | 113 | 113 | 113 | 2 | 3,391 |
-| Not packed | | | 63 | 63 | 2 | 1,268 |
+| 3.96 | 67 | 67 | 55 | 55 | 2 | 1,385 |
+| 4.2.4 | 125 | 125 | 113 | 113 | 2 | 2,675 |
+| 5.0.0 | 125 | 125 | 113 | 113 | 2 | 3,397 |
+| 5.3.1 | 175 | 175 | 153 | 153 | 2 | 4,538 |
+| Not packed | | | 63 | 63 | 2 | 1,256 |
 
 ```sh
 TAILJUMP_SECCOMP=unconfined ./dev.sh sh -c 'TAILJUMP_KERNEL_DIFF=1 cargo xtask syscall-diff'
 ```
 
-It needs the samples (`./dev.sh samples sh samples/build.sh`) and a process without randomization, which is what the variable is for. The count includes the programs of UPX, which are distributed packed, and the programs that were written for this comparison.
+It needs the samples (`./dev.sh samples sh samples/build.sh`) and a process without randomization, which is what the variable is for. The count includes the programs of UPX, which are distributed packed, and the programs that were written for this comparison. The packed samples include those of Go, Rust and glibc and those of the changed UPX, which are in the row of 5.3.1. Only the ones of C with musl are compared to their end, because the others need what the emulator does not have, such as `rseq`.
 
-`samples/run.sh` runs every static sample both on the processor of the machine and in the emulator, and compares the output and the exit code. They are the same for all: 51 that are not packed, 366 that are, and the 5 programs of UPX. Some programs were written for this: string instructions, the errors of `write`, the initial stack, two tables of system calls, most of them wrong, whose results have to be the same (131 about memory and files, and 237 about the process, the time and the network), a program that writes code and executes it, and two programs in C that use the memory, the text functions and the clocks of the library, compiled with musl and with glibc. A third one prints floating-point numbers, and has to stop at the first instruction of x87. Each program that ends is run twice more, and the two reports have to be the same. Then the script runs every sample, also the dynamic ones, and fails if one ends with a code that is not in the table above. It prints what stops each kind, and the lines that differ if an output is another one. `samples/raw.sh` checks what the report says about the shellcode. The tables leave out the calls that depend on the settings of the kernel or on the levels of its page tables.
+`samples/run.sh` runs every static sample both on the processor of the machine and in the emulator, and compares the output and the exit code. They are the same for all: 57 that are not packed, 422 that are, and the 5 programs of UPX. Those of Go and Rust and the position-independent ones with glibc are left out, because they stop before their end. Some programs were written for this: string instructions, the errors of `write`, the initial stack, two tables of system calls, most of them wrong, whose results have to be the same (131 about memory and files, and 237 about the process, the time and the network), a program that writes code and executes it, and two programs in C that use the memory, the text functions and the clocks of the library, compiled with musl and with glibc. A third one prints floating-point numbers, and has to stop at the first instruction of x87. Each program that ends is run twice more, and the two reports have to be the same. Then the script runs every sample, also the dynamic ones, and fails if one ends with a code that is not in the table above. It prints what stops each kind, and the lines that differ if an output is another one. `samples/raw.sh` checks what the report says about the shellcode. The tables leave out the calls that depend on the settings of the kernel or on the levels of its page tables.
 
 `crates/tailjump-cli/tests/suite/run.rs` has a test for each promise of the [threat model](threat-model.md) about running. The fuzz target `syscall` makes any sequence of system calls with any argument, and checks that each one changes what it says and nothing else.

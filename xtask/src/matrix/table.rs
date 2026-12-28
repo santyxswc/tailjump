@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 
 use super::evidence::{Worth, again, signals};
+use super::kinds::{self, Kind};
 use super::{Cell, Upx};
 use tailjump::UnpackVerdict;
 
@@ -76,7 +77,7 @@ impl Row {
 /// @param names The names of the columns of the key.
 ///
 /// @param key The key of a sample, one text for each column.
-fn grouped<const N: usize>(
+pub fn grouped<const N: usize>(
     out: &mut String,
     cells: &[&Cell],
     names: [&str; N],
@@ -98,36 +99,6 @@ fn grouped<const N: usize>(
         let _ = writeln!(out, "| {} | {}", key.join(" | "), row.text());
     }
     let _ = writeln!(out, "| All |{} {}\n", " |".repeat(N - 1), total.text());
-}
-
-/// @brief Writes the table of the programs that need an interpreter.
-///
-/// @param\[in,out\] out The document.
-///
-/// @param cells All the samples.
-fn others(out: &mut String, cells: &[Cell]) {
-    let mut rows: BTreeMap<[&str; 2], [usize; 5]> = BTreeMap::new();
-    for cell in cells.iter().filter(|cell| !cell.sample.is_static()) {
-        let row = rows
-            .entry([cell.sample.kind, &cell.sample.version])
-            .or_default();
-        row[0] += 1;
-        match cell.found.verdict {
-            UnpackVerdict::Confirmed { .. } => row[1] += 1,
-            UnpackVerdict::NothingGenerated => row[3] += 1,
-            _ => row[2] += 1,
-        }
-        row[4] += usize::from(cell.upx == Upx::Identical);
-    }
-    out.push_str(
-        "| Kind | UPX | Samples | Confirmed | Inconclusive | Nothing generated | `upx -d` |\n\
-         | --- | --- | ---: | ---: | ---: | ---: | ---: |\n",
-    );
-    for ([kind, version], counts) in rows {
-        let counts = counts.map(|count| count.to_string()).join(" | ");
-        let _ = writeln!(out, "| {kind} | {version} | {counts} |");
-    }
-    out.push('\n');
 }
 
 /// @brief Writes the two tables about the evidence.
@@ -180,7 +151,11 @@ fn types(out: &mut String, cells: &[&Cell]) {
     let mut rows: BTreeMap<(&str, &str), (usize, u8)> = BTreeMap::new();
     for cell in cells {
         let kind = cell.found.packer_type.as_deref().unwrap_or("none");
-        let row = rows.entry((&cell.sample.version, kind)).or_default();
+        let version = match &cell.sample.stub {
+            Some(_) => "5.3.1, another stub",
+            None => &cell.sample.version,
+        };
+        let row = rows.entry((version, kind)).or_default();
         row.0 += 1;
         let layers = cell.found.layers.iter().map(|layer| layer.layer).max();
         row.1 = row.1.max(layers.unwrap_or_default());
@@ -213,12 +188,13 @@ pub fn document(cells: &[Cell], manifest: &str) -> String {
         state("same"),
         state("broken")
     );
+    kinds::summary(&mut out, cells);
+    let of = |kind| -> Vec<&Cell> { cells.iter().filter(|cell| cell.kind() == kind).collect() };
+    let (untouched, edited) = (of(Kind::Untouched), of(Kind::Edited));
     let fixed: Vec<&Cell> = cells
         .iter()
         .filter(|cell| cell.sample.is_static())
         .collect();
-    let (edited, untouched): (Vec<&Cell>, Vec<&Cell>) =
-        fixed.iter().partition(|cell| cell.sample.edit.is_some());
     out.push_str("### As UPX made them\n\n");
     grouped(&mut out, &untouched, ["UPX", "Kind", "Method"], |cell| {
         let sample = &cell.sample;
@@ -236,8 +212,7 @@ pub fn document(cells: &[Cell], manifest: &str) -> String {
     grouped(&mut out, &edited, ["UPX", "Kind"], |cell| {
         [cell.sample.version.clone(), cell.sample.kind.to_owned()]
     });
-    out.push_str("### Dynamic programs and libraries\n\n");
-    others(&mut out, cells);
+    kinds::tables(&mut out, cells);
     out.push_str("### What the evidence is worth\n\n");
     about_evidence(&mut out, &fixed);
     out.push_str("### The types that were reported\n\n");
@@ -325,6 +300,6 @@ mod tests {
     fn a_run_without_samples_has_all_the_tables() {
         let text = document(&[], "a.upx-3.96 refused reason\nb same x\n");
         assert!(text.starts_with("UPX refused 1 combinations"));
-        assert_eq!(text.matches("\n### ").count(), 5);
+        assert_eq!(text.matches("\n### ").count(), 8);
     }
 }

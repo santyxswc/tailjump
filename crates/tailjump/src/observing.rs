@@ -551,6 +551,7 @@ const fn ending(outcome: &Outcome) -> (&'static str, Option<u8>, Option<&'static
         Outcome::UnsupportedInstruction { .. } => ("unsupported_instruction", None, None),
         Outcome::UnsupportedSystemCall(_) => ("unsupported_system_call", None, None),
         Outcome::Settled => ("settled", None, None),
+        Outcome::HandedOff => ("handed_off", None, None),
         Outcome::Limit { limit } => {
             let limit = match limit {
                 RunLimit::Instructions => "instructions",

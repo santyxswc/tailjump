@@ -30,17 +30,19 @@ use tailjump_trace::{Branches, Coverage, Detail, Everything, Level, Look, Quiet}
 use tailjump_unpack::evidence::{Evidence, Group};
 use tailjump_unpack::session::AtEntry;
 use tailjump_unpack::{
-    AnalysisLimit, AnalysisLimits, Candidate, Config, Effects, Ending, LayerSummary, Pause,
+    AnalysisLimit, AnalysisLimits, Candidate, Config, Effects, Ending, LayerSummary, Pause, Report,
     Session, Standing, System, Transition, Verdict, Watcher,
 };
-use tailjump_unpack_elf::{ReuseHeader, SynthesizeHeader, strategies};
+use tailjump_unpack_elf::{DynamicStart, ReuseHeader, SynthesizeHeader, strategies};
 
 use crate::execution::{
     Emulation, MissingFiles, NoRun, Outcome, RunLimit, RunOptions, SLICE, UnknownSystemCalls,
     ended, killed, split, unsupported,
 };
 use crate::finding::Hex;
+use crate::linker::{self, Linker};
 use crate::observing::{CoverageSummary, Mappings, Observation, TraceSummary, Watch, Watched};
+use crate::text::FileText;
 
 /// @brief How to unpack a program.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,17 +93,22 @@ pub struct Unpacking {
     /// @brief Whether the start of the original program was found.
     pub verdict: UnpackVerdict,
     /// @brief The rebuilt program. It is made only from a candidate that is
-    /// confirmed, or that was chosen. To accept another one, choose it with
+    /// confirmed, or that was chosen, or when a dynamic program is handed over to
+    /// its dynamic linker. To accept another one, choose it with
     /// [`UnpackOptions::entry`].
     pub file: Option<RebuiltFile>,
     /// @brief Why there is no file.
     pub no_file: Option<String>,
-    /// @brief Whether the verdict is what was asked for: confirmed, or chosen if
-    /// there was an address.
+    /// @brief Whether the verdict is what was asked for: confirmed or handed off,
+    /// or chosen if there was an address.
     #[serde(skip)]
     pub accepted: bool,
+    /// @brief The moment in which the program was about to start a dynamic
+    /// linker, if there was one. The run ends there.
+    pub hand_off: Option<HandOffRecord>,
     /// @brief The kind of packer, from `I` to `VI`, in the taxonomy of
-    /// Ugarte-Pedrero et al. (2015).
+    /// Ugarte-Pedrero et al. (2015). `None` if there is no candidate, or if the
+    /// program was handed over to its dynamic linker.
     pub packer_type: Option<String>,
     /// @brief The moments in which the program may start.
     pub candidates: Vec<CandidateRecord>,
@@ -148,6 +155,13 @@ pub enum UnpackVerdict {
         /// @brief Its address.
         address: Hex,
     },
+    /// @brief The original program is dynamic, and the packer was about to start
+    /// its dynamic linker. The program would start later, at the address that
+    /// `AT_ENTRY` and its own header say. [`Unpacking::hand_off`] has the rest.
+    HandOff {
+        /// @brief Address where the program starts.
+        address: Hex,
+    },
     /// @brief It is the best candidate, and that is not enough.
     Inconclusive {
         /// @brief Number of the candidate.
@@ -160,6 +174,31 @@ pub enum UnpackVerdict {
     },
     /// @brief The program did not execute anything that it had written.
     NothingGenerated,
+}
+
+/// @brief A packer that was about to start the dynamic linker of the original
+/// program.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct HandOffRecord {
+    /// @brief Address where the original program starts. It was not executed.
+    /// `None` if the auxiliary vector does not lead to the header of a dynamic
+    /// program that starts at `AT_ENTRY`. Then there is no verdict about it.
+    pub program_entry: Option<Hex>,
+    /// @brief The path of the dynamic linker that the program asks for.
+    pub interpreter: Option<FileText>,
+    /// @brief `given` if the dynamic linker is a file of
+    /// [`RunOptions::files`], and `stand_in` if it is the one that tailjump puts
+    /// there, which does nothing.
+    pub source: &'static str,
+    /// @brief Address where the dynamic linker starts, where execution was.
+    pub linker_entry: Hex,
+    /// @brief What was added to the addresses of the file of the dynamic linker.
+    pub linker_base: Hex,
+    /// @brief The branch that led there.
+    pub branch: Option<BranchRecord>,
+    /// @brief Instructions executed before.
+    pub instructions: u64,
 }
 
 /// @brief Serializes something as the text that it displays.
@@ -387,6 +426,19 @@ impl System for Linux {
         };
         dispatch_with(cpu, space, &mut self.process, &mut notes).map_break(Stopped::Kernel)
     }
+
+    /// @brief Tells whether a dynamic linker is about to start.
+    ///
+    /// @param cpu The registers.
+    ///
+    /// @param space The memory.
+    ///
+    /// @return Whether execution is at the entry point of a file that is not of
+    /// the program. That code is never the original program, so the run ends
+    /// also if the stack does not describe a dynamic one.
+    fn is_hand_off(&self, cpu: &Cpu, space: &AddressSpace) -> bool {
+        linker::starting(self.process.files(), cpu, space).is_some()
+    }
 }
 
 impl Linux {
@@ -446,6 +498,7 @@ fn outcome(ending: Option<Ending<Stopped>>, machine: &Machine<IcedDecoder>) -> O
         None | Some(Ending::System(Stopped::Time)) => RunLimit::Time,
         Some(Ending::System(Stopped::Kernel(end))) => return ended(end, machine.space()),
         Some(Ending::Lookahead) => return Outcome::Settled,
+        Some(Ending::HandOff { .. }) => return Outcome::HandedOff,
         Some(Ending::Exception(exception)) => return killed(&exception, machine),
         Some(Ending::Unsupported { length, mnemonic }) => {
             return unsupported(machine, length, mnemonic);
@@ -601,6 +654,19 @@ fn rebuild(
             (contents, Some(reason.to_string()))
         }
     };
+    describe(contents, header_error)
+}
+
+/// @brief Describes a rebuilt file.
+///
+/// @param contents The file.
+///
+/// @param header_error Why it does not have its original header, if it does not.
+///
+/// @return The description, with the file.
+///
+/// @retval `Err(String)` It is not a file that can be read again.
+fn describe(contents: Vec<u8>, header_error: Option<String>) -> Result<RebuiltFile, String> {
     let elf = tailjump_elf::parse(&contents).map_err(|error| error.to_string())?;
     let start = Hex(elf.header().e_entry);
     Ok(RebuiltFile {
@@ -614,6 +680,57 @@ fn rebuild(
         header_error,
         warning: "this is the program that was hidden, and it does what its author wanted",
         contents,
+    })
+}
+
+/// @brief Makes the file of a dynamic program that waits for its dynamic linker.
+///
+/// @param entry The moment.
+///
+/// @param limit The most bytes of the file.
+///
+/// @return The file.
+///
+/// @retval `Err(String)` Why there is none. There is no file with a new header:
+/// it would have the dynamic linker in it, and start there.
+fn rebuild_dynamic(
+    entry: &Session<AtEntry<IcedDecoder, Linux>>,
+    limit: u64,
+) -> Result<RebuiltFile, String> {
+    let session = entry.dump().map_err(|error| error.to_string())?;
+    let contents = session
+        .rebuild(&ReuseHeader { limit })
+        .map_err(|error| error.to_string())?;
+    describe(contents, None)
+}
+
+/// @brief Describes the moment in which a dynamic linker was about to start.
+///
+/// @param moment The moment.
+///
+/// @param report What the engine found.
+///
+/// @return The description, or `None` if no dynamic linker was starting.
+fn describe_hand_off(
+    moment: &Session<AtEntry<IcedDecoder, Linux>>,
+    report: &Report<Stopped>,
+) -> Option<HandOffRecord> {
+    let branch = match &report.ending {
+        Some(Ending::HandOff { transfer }) => *transfer,
+        _ => None,
+    };
+    let (cpu, space) = (moment.machine().cpu(), moment.machine().space());
+    let files = moment.system().process.files();
+    let Linker { stand_in, base } = linker::starting(files, cpu, space)?;
+    let program = DynamicStart::read(cpu, space);
+    Some(HandOffRecord {
+        program_entry: program.as_ref().map(|program| Hex(program.entry)),
+        interpreter: program.map(|program| FileText::new(&program.interpreter)),
+        source: if stand_in { "stand_in" } else { "given" },
+        linker_entry: Hex(cpu.rip()),
+        linker_base: Hex(base),
+        branch: branch.map(Into::into),
+        instructions: report.executed,
     })
 }
 
@@ -677,7 +794,7 @@ pub fn unpack_with(
     observation: Observation<'_>,
 ) -> Result<Unpacking, NoRun> {
     let start = Instant::now();
-    let emulation = Emulation::load(file, &options.run)?;
+    let emulation = Emulation::load(file, &options.run)?.with_stand_in();
     let detail = observation.trace.as_ref().map(|trace| trace.detail);
     Ok(match detail {
         Some(Detail::Instructions) => {
@@ -740,6 +857,42 @@ fn add_rebuilt(coverage: &mut Coverage, file: &RebuiltFile, address: u64, name: 
     coverage.add_view(name, &parts, address);
 }
 
+/// @brief Turns the verdict of the engine into the one of the report.
+///
+/// @param found What the engine says.
+///
+/// @param candidates All the candidates.
+///
+/// @param handed_off Where the program starts, if it was handed over to its
+/// dynamic linker. This goes before what the engine says.
+///
+/// @return The verdict.
+fn verdict(found: Verdict, candidates: &[Candidate], handed_off: Option<Hex>) -> UnpackVerdict {
+    if let Some(address) = handed_off {
+        return UnpackVerdict::HandOff { address };
+    }
+    let address = |id| {
+        let candidate = candidates.iter().find(|candidate| candidate.id == id);
+        Hex(candidate.map_or(0, |candidate| candidate.address))
+    };
+    match found {
+        Verdict::Confirmed { candidate } => UnpackVerdict::Confirmed {
+            candidate,
+            address: address(candidate),
+        },
+        Verdict::Chosen { candidate } => UnpackVerdict::Chosen {
+            candidate,
+            address: address(candidate),
+        },
+        Verdict::Inconclusive { candidate, doubt } => UnpackVerdict::Inconclusive {
+            candidate,
+            address: address(candidate),
+            reason: doubt,
+        },
+        Verdict::NothingGenerated => UnpackVerdict::NothingGenerated,
+    }
+}
+
 /// @brief Analyses a program that is in memory, and makes the report.
 ///
 /// @param file Contents of the whole file.
@@ -787,43 +940,37 @@ fn analyse<L: Level>(
 
     let machine = session.machine().clone();
     let process = session.system().process.clone();
+    let hand_off = session.hand_off();
     let (report, entry) = session.conclude();
+    let handed = hand_off
+        .as_ref()
+        .and_then(|moment| describe_hand_off(moment, &report));
     let outcome = outcome(report.ending, &machine);
     let timed = Outcome::Limit {
         limit: RunLimit::Time,
     };
     // What the analyst asked for is never replaced by something else.
-    let accepted = match report.verdict {
-        Verdict::Confirmed { .. } => options.entry.is_none(),
-        Verdict::Chosen { .. } => true,
-        _ => false,
+    let chosen = matches!(report.verdict, Verdict::Chosen { .. });
+    let handed_off = handed
+        .as_ref()
+        .and_then(|record| record.program_entry)
+        .filter(|start| !chosen && options.entry.is_none_or(|entry| entry == start.0));
+    let accepted = handed_off.is_some()
+        || chosen
+        || options.entry.is_none() && matches!(report.verdict, Verdict::Confirmed { .. });
+    let rebuilt = match hand_off.filter(|_| handed_off.is_some()) {
+        Some(moment) => rebuild_dynamic(&moment, options.max_file),
+        None if !accepted && options.entry.is_none() && handed.is_some() => Err(
+            "a dynamic linker was about to start, and the stack does not lead to a dynamic program"
+                .to_owned(),
+        ),
+        None => rebuilt(entry.filter(|_| accepted), options),
     };
-    let rebuilt = rebuilt(entry.filter(|_| accepted), options);
     let (file, no_file) = match rebuilt {
         Ok(file) => (Some(file), None),
         Err(reason) => (None, Some(reason)),
     };
-    let address = |id| {
-        let mut candidates = report.candidates.iter();
-        let found = candidates.find(|candidate| candidate.id == id);
-        Hex(found.map_or(0, |candidate| candidate.address))
-    };
-    let verdict = match report.verdict {
-        Verdict::Confirmed { candidate } => UnpackVerdict::Confirmed {
-            candidate,
-            address: address(candidate),
-        },
-        Verdict::Chosen { candidate } => UnpackVerdict::Chosen {
-            candidate,
-            address: address(candidate),
-        },
-        Verdict::Inconclusive { candidate, doubt } => UnpackVerdict::Inconclusive {
-            candidate,
-            address: address(candidate),
-            reason: doubt,
-        },
-        Verdict::NothingGenerated => UnpackVerdict::NothingGenerated,
-    };
+    let verdict = verdict(report.verdict, &report.candidates, handed_off);
     let instructions = (outcome != timed).then_some(report.executed);
     let Watched {
         trace,
@@ -831,8 +978,9 @@ fn analyse<L: Level>(
         ..
     } = watch.finish(machine.cpu(), &outcome, instructions);
     if let (Some(coverage), Some(file)) = (&mut coverage, &file)
-        && let UnpackVerdict::Confirmed { address, .. } | UnpackVerdict::Chosen { address, .. } =
-            verdict
+        && let UnpackVerdict::Confirmed { address, .. }
+        | UnpackVerdict::Chosen { address, .. }
+        | UnpackVerdict::HandOff { address } = verdict
     {
         let name = rebuilt_name.as_deref().unwrap_or(b"unpacked");
         add_rebuilt(coverage, file, address.0, name);
@@ -847,7 +995,13 @@ fn analyse<L: Level>(
         file,
         no_file,
         accepted,
-        packer_type: report.packer_type.map(|kind| kind.to_string()),
+        hand_off: handed,
+        // The type is about what is executed after a candidate, and the program
+        // is none of them.
+        packer_type: report
+            .packer_type
+            .filter(|_| handed_off.is_none())
+            .map(|kind| kind.to_string()),
         candidates: report.candidates.iter().map(Into::into).collect(),
         dropped_candidates: report.dropped_candidates,
         layers: report.layers.into_iter().map(Into::into).collect(),

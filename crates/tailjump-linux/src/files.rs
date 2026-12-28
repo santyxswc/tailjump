@@ -95,6 +95,40 @@ impl Provider for Given {
     }
 }
 
+/// @brief Something that is there instead of the dynamic linker, for a program
+/// that only wants to start it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct StandIn(Option<ObjectId>);
+
+/// @brief Tells whether a path is of a dynamic linker for x86-64.
+///
+/// @param path The path.
+///
+/// @return Whether its name is one: `ld-linux-x86-64.so.2` of glibc,
+/// `ld-musl-x86_64.so.1`, `ld64-uClibc.so.1` and the like, in any directory, or
+/// `linker64` of Android.
+fn is_dynamic_linker(path: &[u8]) -> bool {
+    let name = path.rsplit(|byte| *byte == b'/').next().unwrap_or_default();
+    let library = name.windows(3).any(|part| part == b".so");
+    name == b"linker64" || library && (name.starts_with(b"ld-") || name.starts_with(b"ld64"))
+}
+
+impl Provider for StandIn {
+    /// @brief Finds the dynamic linker.
+    ///
+    /// @param path The path.
+    ///
+    /// @return What there is instead, if there is something.
+    fn find(&self, path: &[u8]) -> Option<Node> {
+        let object = self.0.filter(|_| is_dynamic_linker(path))?;
+        Some(Node {
+            object,
+            link: None,
+            running: false,
+        })
+    }
+}
+
 /// @brief The paths that the program asked for and do not exist.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct MissingFiles {
@@ -133,6 +167,8 @@ pub struct Files {
     program: Option<Program>,
     /// @brief What the analyst gave.
     given: Given,
+    /// @brief What there is instead of a dynamic linker.
+    stand_in: StandIn,
     /// @brief What was asked for in vain.
     missing: MissingFiles,
 }
@@ -215,6 +251,33 @@ impl Files {
         Ok(self)
     }
 
+    /// @brief Puts a file where a program looks for its dynamic linker. A file
+    /// that was given with the same path goes before it.
+    ///
+    /// @param object The object with its bytes. Somebody has to hold it.
+    ///
+    /// @return The files.
+    #[must_use]
+    pub const fn with_stand_in(mut self, object: ObjectId) -> Self {
+        self.stand_in = StandIn(Some(object));
+        self
+    }
+
+    /// @brief Tells what an object is to the program.
+    ///
+    /// @param object The object.
+    ///
+    /// @return `Some(false)` if it is a file that the analyst gave, `Some(true)`
+    /// if it is what there is instead of a dynamic linker, and `None` if it is
+    /// anything else, such as the program.
+    #[must_use]
+    pub fn is_stand_in(&self, object: ObjectId) -> Option<bool> {
+        if self.given.0.values().any(|it| *it == object) {
+            return Some(false);
+        }
+        (self.stand_in.0 == Some(object)).then_some(true)
+    }
+
     /// @brief Gives what the program asked for and does not exist.
     ///
     /// @return The paths.
@@ -230,7 +293,7 @@ impl Files {
     /// @return Whether it is. The program can read them and not write them.
     pub(crate) fn has(&self, object: ObjectId) -> bool {
         let program = self.program.as_ref().map(|it| it.object);
-        program == Some(object) || self.given.0.values().any(|it| *it == object)
+        program == Some(object) || self.is_stand_in(object).is_some()
     }
 
     /// @brief Gives the path of the program.
@@ -267,7 +330,7 @@ impl Files {
     ///
     /// @return What the first one that has it says.
     fn find(&self, path: &[u8]) -> Option<Node> {
-        let chain: [&dyn Provider; 2] = [&self.program, &self.given];
+        let chain: [&dyn Provider; 3] = [&self.program, &self.given, &self.stand_in];
         chain.iter().find_map(|provider| provider.find(path))
     }
 

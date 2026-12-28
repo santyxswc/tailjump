@@ -37,7 +37,7 @@ The lines are written while they are produced and are never stored. Pages that w
 
 ## Compared with objdump
 
-`samples/disasm.sh` compares the listing with that of `objdump`, from GNU Binutils, on every sample. CI runs it on each change.
+`samples/disasm.sh` compares the listing with that of `objdump`, from GNU Binutils, on every sample, except the packed ones of Go, Rust and glibc. Those are megabytes of compressed data around the same stubs. CI runs it on each change.
 
 ```sh
 ./dev.sh samples sh samples/build.sh
@@ -56,10 +56,10 @@ It fails if:
 * a byte that `tailjump` skipped as zero is not zero in the file;
 * a disagreement is not in one of the categories below;
 * a disagreement of any category is on an instruction that direct branches reach from the entry point;
-* a plain program has a disagreement, except `hello-asm-writable`, whose text is in the same mapping as its code;
+* a plain program has a disagreement, except `hello-asm-writable`, whose text is in the same mapping as its code, and those of Go and Rust, whose linkers leave headers or constants in the first page of the code;
 * the count of any category in the five programs of UPX is not exactly the recorded one;
 * there are more than 20 disagreements in the category `evex_unknown`;
-* fewer than 500 samples or four million lines were compared.
+* fewer than 580 samples or four million lines were compared.
 
 The exact counts are only asserted for the programs of UPX (`upx-3.96` to `upx-5.3.1`, and the last one unpacked), whose checksums are fixed. The other samples are compiled in CI, and a new compiler would change what their compressed data looks like.
 
@@ -89,13 +89,14 @@ Run of 2026-12-27, GNU objdump (GNU Binutils for Debian) 2.44:
 
 | Samples | Files | Same address | Disagreements | Same name | Same operands |
 | --- | --- | --- | --- | --- | --- |
-| plain | 45 | 84,980 | 12 | 84,945 | 94.1 % |
+| plain | 72 | 3,499,402 | 216 | 3,498,253 | 98.8 % |
 | lookalike | 16 | 1,170,143 | 46,043 | 1,077,007 | 94.5 % |
 | mistaken | 3 | 72,753 | 3,084 | 62,742 | 86.3 % |
 | packed | 217 | 2,416,637 | 91,641 | 2,110,622 | 88.6 % |
+| restubbed | 60 | 298,903 | 9,470 | 265,844 | 89.1 % |
 | tampered | 204 | 847,636 | 26,549 | 753,993 | 91.1 % |
 | evasive | 34 | 202,990 | 6,878 | 178,613 | 90.5 % |
-| all | 519 | 4,795,139 | 174,207 | 4,267,922 | 90.7 % |
+| all | 606 | 8,508,464 | 183,881 | 7,947,074 | 94.2 % |
 
 "Same address" counts the lines that both listings have, and "same name" the instructions among them on which both agree. The rest are bytes that neither decodes.
 
@@ -107,19 +108,19 @@ In this table, "checked" means that the reading was compared with a published co
 
 | Category | Count | What happens | Which one is right |
 | --- | --- | --- | --- |
-| `bad_length` | 84,123 | Neither decodes the bytes. tailjump advances one byte and objdump sometimes several | Neither: it is a convention |
-| `rex_alone` | 56,190 | A REX prefix is followed by another prefix. objdump gives it a line of its own | tailjump: the processor ignores a REX that is not just before the opcode, and it is part of the instruction |
-| `lock` | 12,302 | `lock` on an instruction that does not accept it, or without a destination in memory. objdump prints it | tailjump: it is an invalid opcode (checked) |
-| `apx_rex2` | 9,024 | The byte D5 starts a REX2 prefix, of the APX extension | objdump, on a processor with APX. iced-x86 1.22 does not know it. On the others the byte is invalid |
-| `segment_register` | 7,446 | `mov` with a segment register that does not exist, or that loads CS. objdump prints `?` for the first | tailjump: they are invalid opcodes (checked for CS) |
-| `x87_undocumented` | 2,963 | Undocumented copies of x87 instructions, such as `dc d1`. tailjump names them and objdump does not. With `db e5`, `frstpm` of the 287, it is the other way round | Neither: they are not documented |
-| `fwait` | 1,086 | The byte 9B is an instruction. objdump joins it with the x87 instruction or the prefixes next to it | tailjump, for the processor. The assembler does write both as one, as in `fstcw` |
-| `evex_new_bits` | 336 | An EVEX prefix with bits that were fixed until APX gave them a meaning | As in `apx_rex2` |
-| `mpx` | 183 | `0f 1a` and `0f 1b` are instructions of MPX, or `nop` | Both: MPX was withdrawn, and a processor without it executes a `nop` |
-| `control_register` | 153 | `mov` with a control register that does not exist, such as CR1 | tailjump: it is an invalid opcode (checked) |
-| `prefetch_hint` | 150 | Forms of `0f 0d` and `0f 18` that are hints or `nop`. tailjump prints `prefetchit1` for an operand that is not relative to RIP | objdump in that case, where it is a `nop`. Neither changes anything that a program can see |
-| `prefix_alone` | 130 | Prefixes without an instruction, most often more than 14. tailjump shows bytes, and objdump a line of prefixes | tailjump: an instruction has at most 15 bytes |
-| `near_branch_66` | 69 | A near `call`, `jmp` or conditional jump with the prefix 66. tailjump reads an offset of 32 bits and objdump one of 16 | Depends on the processor: Intel ignores the prefix and AMD does not. [ADR 0011](adr/0011-iced-x86-behind-an-adapter.md) chose Intel |
+| `bad_length` | 89,929 | Neither decodes the bytes. tailjump advances one byte and objdump sometimes several | Neither: it is a convention |
+| `rex_alone` | 58,160 | A REX prefix is followed by another prefix. objdump gives it a line of its own | tailjump: the processor ignores a REX that is not just before the opcode, and it is part of the instruction |
+| `lock` | 13,052 | `lock` on an instruction that does not accept it, or without a destination in memory. objdump prints it | tailjump: it is an invalid opcode (checked) |
+| `apx_rex2` | 9,387 | The byte D5 starts a REX2 prefix, of the APX extension | objdump, on a processor with APX. iced-x86 1.22 does not know it. On the others the byte is invalid |
+| `segment_register` | 7,889 | `mov` with a segment register that does not exist, or that loads CS. objdump prints `?` for the first | tailjump: they are invalid opcodes (checked for CS) |
+| `x87_undocumented` | 3,166 | Undocumented copies of x87 instructions, such as `dc d1`. tailjump names them and objdump does not. With `db e5`, `frstpm` of the 287, it is the other way round | Neither: they are not documented |
+| `fwait` | 1,174 | The byte 9B is an instruction. objdump joins it with the x87 instruction or the prefixes next to it | tailjump, for the processor. The assembler does write both as one, as in `fstcw` |
+| `evex_new_bits` | 351 | An EVEX prefix with bits that were fixed until APX gave them a meaning | As in `apx_rex2` |
+| `mpx` | 193 | `0f 1a` and `0f 1b` are instructions of MPX, or `nop` | Both: MPX was withdrawn, and a processor without it executes a `nop` |
+| `control_register` | 165 | `mov` with a control register that does not exist, such as CR1 | tailjump: it is an invalid opcode (checked) |
+| `prefetch_hint` | 158 | Forms of `0f 0d` and `0f 18` that are hints or `nop`. tailjump prints `prefetchit1` for an operand that is not relative to RIP | objdump in that case, where it is a `nop`. Neither changes anything that a program can see |
+| `prefix_alone` | 131 | Prefixes without an instruction, most often more than 14. tailjump shows bytes, and objdump a line of prefixes | tailjump: an instruction has at most 15 bytes |
+| `near_branch_66` | 74 | A near `call`, `jmp` or conditional jump with the prefix 66. tailjump reads an offset of 32 bits and objdump one of 16 | Depends on the processor: Intel ignores the prefix and AMD does not. [ADR 0011](adr/0011-iced-x86-behind-an-adapter.md) chose Intel |
 | `vex_after_prefix` | 29 | A VEX or EVEX instruction after 66, F2, F3, F0 or REX | tailjump: it is an invalid opcode |
 | `evex_bad` | 16 | objdump prints an EVEX instruction with `{bad}` in it | tailjump, which refuses it |
 | `evex_unknown` | 7 | objdump decodes `shlx`, `vmpsadbw`, `vsm4key4`, `vcvtbiasph2bf8s` and `vpshrdw` in EVEX forms that iced-x86 1.22 refuses | Not decided. Most look like extensions that are newer than the library |
@@ -128,7 +129,7 @@ A sample that uses APX is therefore listed wrong. `objdump` is the better tool f
 
 ### Operands
 
-They are measured and do not fail the check. After removing letter case, spaces, `ptr`, a scale of one and a displacement of zero, 90.7 % of the texts are identical. The other 397,033 are:
+They are measured and do not fail the check. After removing letter case, spaces, `ptr`, a scale of one and a displacement of zero, 90.7 % of the texts were identical in the 519 samples of 0.5.0, before those of other compilers and other stubs. The other 397,033 are:
 
 | Difference | Count | tailjump | objdump |
 | --- | --- | --- | --- |
@@ -148,7 +149,7 @@ The groups were made with patterns over the texts, by the first one that fits, a
 
 ### Compared with objdump -d
 
-As a second look, the script runs plain `objdump -d` on the samples that have a `.text` section. Of its 438,922 lines, 428,376 (97.6 %) are in the listing with the same address, length and name. Of the rest, 6,170 differ and 4,376 start at another address. All of the first and 4,334 of the second are in the six samples `blob-code*` and `blob-bss-asm*`, which have noise inside `.text`. The other 42 are in 29 samples, from one to eight in each. In the ones that were looked at, it is the first instruction of a section: `objdump` starts again at each section, and the sweep arrives there from the padding before it, in the middle of an instruction. This is the limitation of the linear sweep in ordinary programs.
+As a second look, the script runs plain `objdump -d` on the samples that have a `.text` section. Of its 2,699,900 lines, 2,689,278 (99.6 %) are in the listing with the same address, length and name. Of the rest, 6,170 differ and 4,452 start at another address. In the samples of 0.5.0, where the second number was 4,376, all of the first and 4,334 of the second are in the six samples `blob-code*` and `blob-bss-asm*`, which have noise inside `.text`. The other 42 are in 29 samples, from one to eight in each. In the ones that were looked at, it is the first instruction of a section: `objdump` starts again at each section, and the sweep arrives there from the padding before it, in the middle of an instruction. This is the limitation of the linear sweep in ordinary programs.
 
 ## What the emulator executes
 
@@ -156,10 +157,10 @@ The same run counts the instructions that direct branches reach from the entry p
 
 | Samples | Instructions | Represented | Not represented, by count |
 | --- | --- | --- | --- |
-| plain | 33,174 | 98.33 % | `movups` 90, `shufps` 90, `movdqu` 75, `movd` 60, `por` 45, `pshufd` 45, `pslld` 45, `psrld` 45, `movaps` 15, `movq` 15, `punpcklqdq` 15, `pxor` 15 |
+| plain | 859,503 | 99.69 % | `aesenc` 666, `vmovdqu` 300, `pslld` 237, `psrld` 237, `mulsd` 120, `cvttsd2si` 90, `popcnt` 90, `pshuflw` 90, `vzeroupper` 90, and others with fewer |
 | packed | 14,953 | 100 % | none |
 
-In the packed samples this is the stub, and not the program inside. Most samples are variants of a few programs, so the same instruction is counted many times. Code that is only reached through a register or a table is not counted.
+Most of what is missing is in the runtime of Go and in glibc, which choose at run time between versions for several processors. In the packed samples this is the stub, and not the program inside. Most samples are variants of a few programs, so the same instruction is counted many times. Code that is only reached through a register or a table is not counted.
 
 ## What this does not prove
 

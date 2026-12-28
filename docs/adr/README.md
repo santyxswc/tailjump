@@ -32,5 +32,7 @@ Decisions that shape tailjump, written in the [MADR](https://adr.github.io/madr/
 | [0026](0026-floating-point-with-integers.md) | Compute floating-point numbers with integers, and only those that programs were seen to use |
 | [0027](0027-what-was-seen-outweighs-what-the-sample-says.md) | Let what was seen outweigh what the sample says about its entry point |
 | [0028](0028-files-of-proc-that-the-emulator-makes.md) | Make a file of `/proc` only when what it says is true in the emulator |
+| [0031](0031-hand-off-to-a-dynamic-linker-is-an-end.md) | End the analysis when a dynamic linker is about to start, and serve a stand-in for it |
+| [0032](0032-samples-from-other-compilers-and-another-stub.md) | Build the samples of other compilers and of a changed UPX in stages of the image |
 
 A record is not edited once accepted, except to fix errors. A decision that changes gets a new record that supersedes the old one.
