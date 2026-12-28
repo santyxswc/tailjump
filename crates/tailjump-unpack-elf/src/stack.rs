@@ -19,6 +19,9 @@ pub(crate) const AT_PHDR: u64 = 3;
 /// @brief `AT_PAGESZ`: the size of a page. Linux always gives it.
 const AT_PAGESZ: u64 = 6;
 
+/// @brief `AT_BASE`: where the dynamic linker is.
+pub(crate) const AT_BASE: u64 = 7;
+
 /// @brief `AT_ENTRY`: where the program starts.
 pub(crate) const AT_ENTRY: u64 = 9;
 

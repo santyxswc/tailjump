@@ -13,9 +13,9 @@ use tailjump_core::exec::Exception;
 use tailjump_core::machine::{Budget, Exhausted};
 use tailjump_unpack::{AnalysisLimits, Config, Ending, Pause, Session, Verdict};
 
-use crate::kernel::Kernel;
+use crate::kernel::{self, Kernel};
 use crate::machine::{analyse, machine};
-use crate::programs::{TARGET, code};
+use crate::programs::{OTHER, TARGET, code};
 
 /// @brief Analyses a program that jumps to some generated code.
 ///
@@ -112,4 +112,59 @@ fn everything_that_is_said_has_a_text() {
         .concat();
     assert_eq!(names, "IIIIIIIVVVI");
     assert_eq!(tailjump_unpack::Layer::IMAGE.to_string(), "0");
+}
+
+#[test]
+fn the_start_of_a_dynamic_linker_is_an_end() {
+    // Some code of its own, and then the file.
+    let program = code()
+        .put(&[0xc3], TARGET)
+        .enter(TARGET)
+        .call(kernel::OPEN, OTHER, 0)
+        .jump(OTHER)
+        .0;
+    let analyse = |linker: u32, entry: Option<u64>| {
+        let mut kernel = Kernel::default();
+        kernel.linker = Some(linker.into());
+        let config = Config {
+            entry,
+            ..Config::default()
+        };
+        let mut session = Session::new(machine(&program, 1000), kernel, config).start();
+        let mut budget = Budget {
+            instructions: 1000,
+            slice: std::num::NonZeroU64::MAX,
+        };
+        assert_eq!(session.run(&mut budget), Pause::Over);
+        session
+    };
+    let session = analyse(OTHER, None);
+    let moment = session.hand_off().expect("it starts");
+    assert_eq!(moment.machine().cpu().rip(), u64::from(OTHER));
+    assert_eq!(moment.system().calls, 1);
+    let dump = moment.dump().expect("small");
+    assert_eq!(dump.dump().start, crate::machine::CODE);
+    let (report, _) = session.conclude();
+    let Some(Ending::HandOff {
+        transfer: Some(transfer),
+    }) = report.ending
+    else {
+        panic!("{:?}", report.ending);
+    };
+    assert_eq!(transfer.to, u64::from(OTHER));
+    // What starts is not a candidate.
+    let addresses: Vec<u64> = report.candidates.iter().map(|it| it.address).collect();
+    assert_eq!(addresses, [u64::from(TARGET)]);
+
+    // It is code that is executed for the first time, and not any other.
+    let session = analyse(OTHER + 2, None);
+    assert!(session.hand_off().is_none());
+    assert_eq!(session.conclude().0.ending, Some(Ending::System(0)));
+    // What the analyst chose is a candidate also there.
+    let session = analyse(OTHER, Some(OTHER.into()));
+    assert!(session.hand_off().is_none());
+    assert!(matches!(
+        session.conclude().0.verdict,
+        Verdict::Chosen { .. }
+    ));
 }

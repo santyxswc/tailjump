@@ -1,0 +1,14 @@
+# @file samples.Dockerfile.dockerignore
+# @brief What the build of the samples image receives of the repository.
+# @author Santiago Caicedo
+# @date 2026-12-27
+# @since 0.6.0
+# @copyright Apache-2.0
+*
+!builder/install-tool.sh
+!builder/tools.lock
+!samples/src/hello.c
+!samples/src/table.c
+!samples/src/hello.rs
+!samples/src/hello.go
+!samples/src/upx

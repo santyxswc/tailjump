@@ -30,8 +30,8 @@ const DEFAULT_MAX_INSTRUCTIONS: u64 = 10_000_000;
 /// @brief Default of `--max-instructions` in `run`: 500 million.
 const DEFAULT_RUN_INSTRUCTIONS: u64 = 500_000_000;
 
-/// @brief Default of `--lookahead`: 50 million.
-const DEFAULT_LOOKAHEAD: u64 = 50_000_000;
+/// @brief Default of `--lookahead`: 200 million.
+const DEFAULT_LOOKAHEAD: u64 = 200_000_000;
 
 /// @brief Default of `--timeout`: a minute.
 const DEFAULT_TIMEOUT: u64 = 60;
@@ -237,6 +237,14 @@ pub struct EmulationOptions {
     /// @brief Whether the environment starts empty.
     #[arg(long, help = "Start without the default environment")]
     pub clear_env: bool,
+    /// @brief The files that the program can open.
+    #[arg(
+        long = "file",
+        value_name = "GUEST=HOST",
+        value_parser = given_file,
+        help = "Let the program read the file HOST of this machine as GUEST, for example its dynamic linker"
+    )]
+    pub files: Vec<GivenFile>,
     /// @brief The options for bare code.
     #[command(flatten)]
     pub raw: RawOptions,
@@ -306,6 +314,33 @@ pub fn address(text: &str) -> Result<u64, ParseIntError> {
     match text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
         Some(digits) => u64::from_str_radix(digits, 16),
         None => text.parse(),
+    }
+}
+
+/// @brief A file of this machine that the program can read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GivenFile {
+    /// @brief The path that the program sees.
+    pub guest: String,
+    /// @brief The path in this machine. The program never sees it.
+    pub host: PathBuf,
+}
+
+/// @brief Reads a file of the command line.
+///
+/// @param text The argument.
+///
+/// @return The two paths. The first one ends at the first `=`.
+///
+/// @retval `Err(&str)` One is missing, or the first one is not absolute.
+fn given_file(text: &str) -> Result<GivenFile, &'static str> {
+    match text.split_once('=') {
+        Some((guest, host)) if guest.starts_with('/') && !host.is_empty() => Ok(GivenFile {
+            guest: guest.to_owned(),
+            host: host.into(),
+        }),
+        Some((_, host)) if !host.is_empty() => Err("the path for the program is not absolute"),
+        _ => Err("it is not GUEST=HOST"),
     }
 }
 

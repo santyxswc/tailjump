@@ -52,7 +52,7 @@ const ENVIRONMENT: [(&str, &str); 3] = [
 const ARGUMENTS: [&str; 3] = ["one", "two words", ""];
 
 /// @brief Fewest packed samples for a run to mean something.
-const LEAST_PACKED: usize = 200;
+const LEAST_PACKED: usize = 400;
 
 /// @brief Fewest programs that run to their end.
 const LEAST: usize = 400;
@@ -373,8 +373,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
             let (native, end, findings) = both(target.map_err(failed)?, false)?;
             unpacked.add(&sample, sample.method.clone(), &native, &end, findings);
         }
-        let (native, end, findings) = both([0; 3], sample.stops())?;
-        whole.add(&sample, sample.program(), &native, &end, findings);
+        // The others need what the emulator does not have, such as `rseq` in
+        // glibc. samples/run.sh says what stops each one.
+        if sample.toolchain() == "C, musl" {
+            let (native, end, findings) = both([0; 3], sample.stops())?;
+            whole.add(&sample, sample.program(), &native, &end, findings);
+        }
         fs::remove_file(&path).map_err(|error| format!("{}: {error}", path.display()))?;
     }
     println!("packed programs, up to the original one");

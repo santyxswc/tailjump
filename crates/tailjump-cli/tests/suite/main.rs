@@ -14,6 +14,8 @@ mod errors;
 mod hostile;
 mod mutation;
 mod observing;
+#[path = "../../../tailjump/tests/suite/packer.rs"]
+mod packer;
 mod random;
 mod report;
 mod run;

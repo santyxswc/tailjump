@@ -10,6 +10,8 @@
 #                     packed files;
 #          mistaken   a program that is not packed and shares both signs;
 #          packed     the output of UPX;
+#          restubbed  the output of UPX compiled with another stub, from the
+#                     changes in src/upx;
 #          tampered   the output of UPX with an edit that hides it;
 #          evasive    the output of UPX with an edit that removes one sign;
 #          refused    UPX did not pack that program, so there is no file;
@@ -28,6 +30,10 @@ out=out
 manifest=$out/MANIFEST
 tools=/tmp/tailjump-tools
 upx_versions='3.96 4.2.4 5.0.0 5.3.1'
+# UPX 5.3.1 with a change in its source: see src/upx.
+upx_changed='5.3.1+marks 5.3.1+constants 5.3.1+xor 5.3.1+order 5.3.1+all'
+# Programs that the image already has, because they need another compiler.
+others='hello-glibc-static hello-glibc-static-pie hello-glibc-dynamic table-glibc-static hello-rust-static hello-rust-static-pie hello-rust-dynamic hello-go-static hello-go-dynamic'
 # Options of UPX. The first one is what it chooses by itself.
 methods='default best lzma nrv2b nrv2d nrv2e'
 # Edits that tamper knows, each applied alone. The last sample has all of them, in
@@ -97,7 +103,8 @@ add_program() {
 }
 
 # Packs a program with one UPX release and one method. A refusal is recorded
-# and is not an error.
+# and is not an error. The result has the state in $made.
+made=packed
 pack() {
     packed=$1.upx-$2
     option=
@@ -130,7 +137,7 @@ pack() {
         record "$packed" broken "upx $2 $3"
         return
     fi
-    record "$packed" packed "upx $2 $3"
+    record "$packed" "$made" "upx $2 $3"
 }
 
 # Copies a packed file and applies edits to the copy: the packed file, a name
@@ -386,6 +393,24 @@ add_program blob-code lookalike 'C, static, noise in the code before the entry p
 add_program blob-code-bss lookalike 'C, static, noise in the code before the entry point and zeroed memory'
 add_program blob-bss-asm mistaken 'nasm, static, noise in the code and a segment without contents'
 
+for program in $others; do
+    cp "/opt/programs/$program" "$out/$program"
+done
+add_program hello-glibc-static plain 'C, static, glibc'
+add_program hello-glibc-static-pie plain 'C, static, position independent, glibc'
+add_program hello-glibc-dynamic plain 'C, dynamically linked, glibc'
+add_program table-glibc-static plain 'C, static, glibc, large'
+add_program hello-rust-static plain 'Rust, static, glibc'
+add_program hello-rust-static-pie plain 'Rust, static, position independent, glibc'
+add_program hello-rust-dynamic plain 'Rust, dynamically linked, glibc'
+add_program hello-go-static plain 'Go, static'
+add_program hello-go-dynamic plain 'Go, position independent, with a dynamic linker'
+
+# The dynamic linkers of the samples, for whoever runs them in another image or
+# gives them to tailjump.
+mkdir "$out/linkers"
+cp -L /lib/ld-musl-x86_64.so.1 /lib64/ld-linux-x86-64.so.2 "$out/linkers/"
+
 # The releases of UPX are packed with UPX. They are the only programs here that
 # were not written for this repository, and the image already has them.
 for version in $upx_versions; do
@@ -403,6 +428,25 @@ for program in hello-asm hello-static hello-static-pie hello-dynamic \
     bss-static blob-static blob-joined-bss; do
     for version in $upx_versions; do
         for method in $methods; do
+            pack "$program" "$version" "$method"
+        done
+    done
+done
+
+# These are large, and two methods are enough.
+for program in $others; do
+    for version in $upx_versions; do
+        for method in default lzma; do
+            pack "$program" "$version" "$method"
+        done
+    done
+done
+
+made=restubbed
+for program in hello-static hello-static-pie hello-dynamic table-static table-static-pie \
+    table-dynamic hello-go-static; do
+    for version in $upx_changed; do
+        for method in default lzma; do
             pack "$program" "$version" "$method"
         done
     done

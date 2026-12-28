@@ -72,6 +72,23 @@
         },
         {
           "type": "object",
+          "description": "The original program is dynamic, and its dynamic linker was about to start.",
+          "properties": {
+            "kind": {
+              "const": "hand_off"
+            },
+            "address": {
+              "$ref": "#/$defs/hex",
+              "description": "Address where the program starts."
+            }
+          },
+          "required": [
+            "kind",
+            "address"
+          ]
+        },
+        {
+          "type": "object",
           "description": "There is one, without enough evidence.",
           "properties": {
             "kind": {
@@ -166,6 +183,78 @@
       ],
       "description": "Why there is no file."
     },
+    "hand_off": {
+      "description": "The start of a dynamic linker, or null. The run ends there.",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "description": "Where the dynamic linker and the program start.",
+          "properties": {
+            "program_entry": {
+              "description": "Address where the original program starts, or null if the stack does not lead to a dynamic program. It was not executed.",
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/hex"
+                }
+              ]
+            },
+            "interpreter": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The path of the dynamic linker that the program asks for, escaped."
+            },
+            "source": {
+              "description": "given if the file was given, and stand_in if it is the one of tailjump, which does nothing.",
+              "enum": [
+                "given",
+                "stand_in"
+              ]
+            },
+            "linker_entry": {
+              "$ref": "#/$defs/hex",
+              "description": "Address where the dynamic linker starts, where execution was."
+            },
+            "linker_base": {
+              "$ref": "#/$defs/hex",
+              "description": "What was added to the addresses of the file of the dynamic linker."
+            },
+            "branch": {
+              "description": "The branch that led there, or null.",
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/branch"
+                }
+              ]
+            },
+            "instructions": {
+              "type": "integer",
+              "description": "Instructions executed before.",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "program_entry",
+            "interpreter",
+            "source",
+            "linker_entry",
+            "linker_base",
+            "branch",
+            "instructions"
+          ]
+        }
+      ]
+    },
     "packer_type": {
       "type": [
         "string",
@@ -250,26 +339,7 @@
                 "type": "null"
               },
               {
-                "type": "object",
-                "description": "The branch.",
-                "properties": {
-                  "kind": {
-                    "enum": [
-                      "jump",
-                      "conditional",
-                      "call",
-                      "return"
-                    ]
-                  },
-                  "from": {
-                    "$ref": "#/$defs/hex",
-                    "description": "Its address."
-                  }
-                },
-                "required": [
-                  "kind",
-                  "from"
-                ]
+                "$ref": "#/$defs/branch"
               }
             ]
           },
@@ -478,6 +548,7 @@
     "verdict",
     "file",
     "no_file",
+    "hand_off",
     "packer_type",
     "candidates",
     "dropped_candidates",
@@ -495,6 +566,28 @@
       "type": "string",
       "pattern": "^0x[0-9a-f]+$",
       "description": "A number of 64 bits in hexadecimal, without leading zeros."
+    },
+    "branch": {
+      "type": "object",
+      "description": "The branch.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "jump",
+            "conditional",
+            "call",
+            "return"
+          ]
+        },
+        "from": {
+          "$ref": "#/$defs/hex",
+          "description": "Its address."
+        }
+      },
+      "required": [
+        "kind",
+        "from"
+      ]
     },
     "outcome": {
       "description": "How the run ended.",
@@ -677,6 +770,18 @@
           "properties": {
             "kind": {
               "const": "settled"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "description": "The program was about to start the dynamic linker of the original one. Only an analysis ends in this way.",
+          "properties": {
+            "kind": {
+              "const": "handed_off"
             }
           },
           "required": [

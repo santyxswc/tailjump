@@ -36,6 +36,7 @@ use tailjump_trace::{Branches, Detail, Everything, Level, Quiet};
 use crate::behaviour::SystemCalls;
 use crate::disassembly::{Encoding, SEGMENT_ROOM};
 use crate::finding::Hex;
+use crate::linker;
 use crate::observing::{CoverageSummary, Mappings, Observation, TraceSummary, Watch, Watched};
 use crate::rejected::Rejected;
 use crate::text::FileText;
@@ -250,6 +251,10 @@ pub enum Outcome {
     /// the analysis ended. The program had not. Only
     /// [`unpack()`](crate::unpack()) ends like this.
     Settled,
+    /// @brief The program was about to start the dynamic linker of the original
+    /// one, so the analysis ended. Only [`unpack()`](crate::unpack()) ends like
+    /// this.
+    HandedOff,
     /// @brief A limit was reached. The program had not ended.
     Limit {
         /// @brief Which one.
@@ -567,6 +572,17 @@ impl Emulation {
                 .with_strict_calls(options.strict_syscalls),
             image,
         })
+    }
+
+    /// @brief Puts something where the program looks for a dynamic linker, for
+    /// an analysis that ends when it starts.
+    ///
+    /// @return The same program.
+    pub fn with_stand_in(mut self) -> Self {
+        let files = self.process.files().clone();
+        let files = linker::with_stand_in(self.machine.space_mut(), files);
+        self.process = self.process.with_files(files);
+        self
     }
 
     /// @brief Runs to the end.

@@ -447,6 +447,18 @@
           "required": [
             "kind"
           ]
+        },
+        {
+          "type": "object",
+          "description": "The program was about to start the dynamic linker of the original one. Only an analysis ends in this way.",
+          "properties": {
+            "kind": {
+              "const": "handed_off"
+            }
+          },
+          "required": [
+            "kind"
+          ]
         }
       ]
     },

@@ -155,6 +155,11 @@ while read -r sample state _; do
     case $state in
         refused | broken | same) continue ;;
     esac
+    # Packed, the programs of other compilers are megabytes of compressed data
+    # around the stubs that the other samples have.
+    case $sample in
+        hello-go-*.upx-* | hello-rust-*.upx-* | *-glibc-*.upx-*) continue ;;
+    esac
     compare "$sample" "$state"
     files=$((files + 1))
 done <"$manifest"
@@ -173,7 +178,7 @@ awk -F'\t' '
     END {
         printf "%-10s %5s %12s %13s %10s %11s %9s\n", "state", "files", "same address", \
             "disagreements", "same name", "unsupported", "operands"
-        n = split("plain lookalike mistaken packed tampered evasive", states, " ")
+        n = split("plain lookalike mistaken packed restubbed tampered evasive", states, " ")
         for (i = 1; i <= n; i++) row(states[i], files[states[i]], states[i])
         row("all", every, "")
         printf "\nobjdump -d on the samples with sections: %d of %d lines are in our listing, %d differ, %d start elsewhere\n", \
@@ -207,15 +212,16 @@ if [ -s "$work/bad" ]; then
     fail "$(wc -l <"$work/bad") disagreements without a category, or in code that the entry point reaches"
 fi
 # Compiled code has none at all. In hello-asm-writable the text of the program
-# is in the same mapping as its code.
-odd=$(awk -F'\t' '$1 == "plain" && $3 == "exception" && $2 !~ /^hello-asm-writable/ { print $2 }' "$work/records" | sort -u | tr '\n' ' ')
+# is in the same mapping as its code. The linkers of Go and Rust leave the headers
+# or the end of the constants in the first page of the code.
+odd=$(awk -F'\t' '$1 == "plain" && $3 == "exception" && $2 !~ /^hello-(asm-writable|go-|rust-)/ { print $2 }' "$work/records" | sort -u | tr '\n' ' ')
 [ -z "$odd" ] || fail "disagreements in plain programs: $odd"
 unknown=$(awk -F'\t' '$3 == "exception" && $4 == "evex_unknown" { n += $5 } END { print n + 0 }' "$work/records")
 [ "$unknown" -le "$most_unknown" ] || fail "$unknown unknown EVEX encodings, more than $most_unknown"
 found=$(exceptions_of_fixed)
 [ "$found" = "$fixed_exceptions" ] || fail "the programs of UPX give $found"
 # An empty or partial comparison must not pass.
-[ "$files" -ge 500 ] || fail "only $files samples"
+[ "$files" -ge 580 ] || fail "only $files samples"
 common=$(awk -F'\t' '$3 == "count" && $4 == "common" { n += $5 } END { print n + 0 }' "$work/records")
 [ "$common" -gt 4000000 ] || fail "only $common lines compared"
 

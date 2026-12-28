@@ -13,7 +13,7 @@ use alloc::collections::BTreeSet;
 use core::fmt;
 
 use crate::candidate::{Candidate, Standing};
-use crate::evidence::{Group, OVERTAKEN};
+use crate::evidence::{AMBIGUOUS, Group, OVERTAKEN};
 use crate::tracker::Tracker;
 
 /// @brief Why the best candidate is not confirmed.
@@ -25,8 +25,8 @@ pub enum Doubt {
     LittleEvidence,
     /// @brief Another candidate has the same score.
     Tie,
-    /// @brief What was seen later contradicts its evidence: execution went on to
-    /// another place where a program could start, and did not come back.
+    /// @brief There is another place where a program could start. Execution went
+    /// on to it for good, or came from it, and nothing says which one it is.
     Contradicted,
     /// @brief The snapshot of that moment was dropped, so it cannot be dumped.
     NoSnapshot,
@@ -45,7 +45,7 @@ impl fmt::Display for Doubt {
             Self::LittleEvidence => "there are no two independent pieces of evidence with one about how a program starts",
             Self::Tie => "another candidate has the same score",
             Self::Contradicted => {
-                "execution went on for good to another place where a program could start"
+                "execution went from one place where a program could start to another, and nothing says which one it is"
             }
             Self::NoSnapshot => "the state of the program at that moment was not kept",
             Self::Unfinished => "the analysis is not over",
@@ -136,7 +136,7 @@ pub(crate) fn decide(candidates: &mut [Candidate]) -> Verdict {
         } else if candidate
             .evidence
             .iter()
-            .any(|evidence| evidence.signal == OVERTAKEN)
+            .any(|evidence| [OVERTAKEN, AMBIGUOUS].contains(&evidence.signal))
         {
             Some(Doubt::Contradicted)
         } else if !candidate.snapshot {

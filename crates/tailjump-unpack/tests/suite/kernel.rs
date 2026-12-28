@@ -47,6 +47,8 @@ pub struct Kernel {
     shared: Option<ObjectId>,
     /// @brief How many calls were made.
     pub calls: u32,
+    /// @brief Where a dynamic linker starts, if there is one.
+    pub linker: Option<u64>,
 }
 
 impl Kernel {
@@ -164,5 +166,16 @@ impl System for Kernel {
         } else {
             ControlFlow::Break(u64::MAX)
         }
+    }
+
+    /// @brief Tells whether the dynamic linker starts.
+    ///
+    /// @param cpu The registers.
+    ///
+    /// @param _space Not used.
+    ///
+    /// @return Whether RIP is there.
+    fn is_hand_off(&self, cpu: &Cpu, _space: &AddressSpace) -> bool {
+        self.linker == Some(cpu.rip())
     }
 }

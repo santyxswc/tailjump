@@ -15,6 +15,7 @@ use std::path::Path;
 
 use tailjump::escape_data;
 
+use crate::args::GivenFile;
 use crate::exit::Exit;
 use crate::output;
 
@@ -92,4 +93,43 @@ pub fn open(path: &Path, limit: u64) -> Result<(String, Vec<u8>), Exit> {
             Err(Exit::LimitExceeded)
         }
     }
+}
+
+/// @brief The path that the program sees and the bytes of each file.
+type Contents = Vec<(Vec<u8>, Vec<u8>)>;
+
+/// @brief Reads the files that the analyst lets the program open. Each one is
+/// read once, before the program starts, and nothing else of this machine is
+/// opened later.
+///
+/// @param files The files.
+///
+/// @param limit Largest number of bytes that all of them can have together, from
+/// `--max-size`.
+///
+/// @return The path that the program sees and the contents of each one.
+///
+/// @retval `Err(Exit)` One was not read. The error has been reported.
+pub fn open_given(files: &[GivenFile], limit: u64) -> Result<Contents, Exit> {
+    let mut rest = limit;
+    let mut given = Vec::new();
+    for GivenFile { guest, host } in files {
+        let contents = match read(host, rest) {
+            Ok(contents) => contents,
+            Err(InputError::Io(error)) => {
+                let name = escape_data(host.as_os_str().as_encoded_bytes());
+                output::complain(&format!("cannot read {name}: {error}"));
+                return Err(Exit::Failure);
+            }
+            Err(InputError::TooLarge) => {
+                output::complain(&format!(
+                    "the files of --file have more than {limit} bytes, the limit set by --max-size"
+                ));
+                return Err(Exit::LimitExceeded);
+            }
+        };
+        rest = rest.saturating_sub(u64::try_from(contents.len()).unwrap_or(u64::MAX));
+        given.push((guest.clone().into_bytes(), contents));
+    }
+    Ok(given)
 }

@@ -16,33 +16,26 @@
 //! belongs in a container.
 
 mod evidence;
+mod kinds;
+mod native;
 mod own;
 mod table;
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 use tailjump::{UnpackOptions, UnpackVerdict, Unpacking, unpack};
 use tailjump_elf::{Header, Segment, SegmentKind, parse};
 
 use self::evidence::Worth;
+use self::native::Native;
 use crate::kernel_diff::runner::WorkDir;
 use crate::kernel_diff::{GUARD, permitted};
 use crate::samples::{Sample, packed};
 
 pub use table::replace;
-
-/// @brief Fewest static samples for a run to mean something. There were 370.
-const LEAST: usize = 300;
-
-/// @brief What the last recorded run gave, in thousandths of the static samples
-/// that were right in everything: those that nobody edited, and those that were
-/// edited and still run. A change that makes it worse fails, and one that
-/// changes what is measured has to say so in `docs/unpacking.md`.
-const RECORDED: [(bool, usize); 2] = [(false, 1000), (true, 1000)];
 
 /// @brief The document with the results.
 const DOCUMENT: &str = "docs/unpacking.md";
@@ -81,11 +74,16 @@ struct Cell {
 }
 
 impl Cell {
-    /// @brief Tells whether the verdict is confirmed.
+    /// @brief Tells whether the verdict is the one that gives a file without
+    /// asking: confirmed, or handed off if the program is dynamic.
     ///
     /// @return `true` if it is.
     fn is_confirmed(&self) -> bool {
-        matches!(self.found.verdict, UnpackVerdict::Confirmed { .. })
+        match self.found.verdict {
+            UnpackVerdict::Confirmed { .. } => self.sample.is_static(),
+            UnpackVerdict::HandOff { .. } => self.sample.kind == "dynamic",
+            _ => false,
+        }
     }
 
     /// @brief Tells whether everything is right.
@@ -158,7 +156,8 @@ fn loaded(file: &[u8]) -> Result<(Header, Loaded<'_>), String> {
 /// @retval `Err(String)` The original is not a program.
 fn compare(found: &Unpacking, original: &[u8]) -> Result<(bool, bool), String> {
     let (header, segments) = loaded(original)?;
-    let (UnpackVerdict::Confirmed { address, .. }, Some(file)) = (&found.verdict, &found.file)
+    let (UnpackVerdict::Confirmed { address, .. } | UnpackVerdict::HandOff { address }, Some(file)) =
+        (&found.verdict, &found.file)
     else {
         return Ok((false, false));
     };
@@ -174,26 +173,6 @@ fn compare(found: &Unpacking, original: &[u8]) -> Result<(bool, bool), String> {
     Ok((start, same))
 }
 
-/// @brief Runs a program on this processor.
-///
-/// @param work Where it is written.
-///
-/// @param file The program.
-///
-/// @return Its exit code, `None` if a signal ended it, and its output.
-///
-/// @retval `Err(String)` It cannot be executed.
-fn execute(work: &WorkDir, file: &[u8]) -> Result<(Option<i32>, Vec<u8>), String> {
-    // Both have the same name, because a program can print it.
-    let path = work.path().join("program");
-    work.write_executable("program", file)?;
-    // Only the programs of UPX take the argument into account.
-    let output = Command::new(&path).arg("--version").env_clear().output();
-    fs::remove_file(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let output = output.map_err(|error| error.to_string())?;
-    Ok((output.status.code(), output.stdout))
-}
-
 /// @brief Unpacks a sample and looks at the result.
 ///
 /// @param sample The sample.
@@ -204,7 +183,7 @@ fn execute(work: &WorkDir, file: &[u8]) -> Result<(Option<i32>, Vec<u8>), String
 ///
 /// @param upx What UPX did with it.
 ///
-/// @param work Where the programs are executed.
+/// @param native Where the programs are executed.
 ///
 /// @return The results.
 ///
@@ -215,17 +194,19 @@ fn measure(
     file: &[u8],
     original: &[u8],
     upx: Upx,
-    work: &WorkDir,
+    native: &Native<'_>,
 ) -> Result<Cell, String> {
     let begin = Instant::now();
     let found = unpack(file, &UnpackOptions::default()).map_err(|error| error.to_string())?;
     let elapsed = begin.elapsed();
     let (start, segments) = compare(&found, original)?;
     let runs = match &found.file {
-        Some(rebuilt) if sample.is_static() => {
-            let expected = execute(work, original)?;
+        Some(rebuilt) if sample.kind != "library" => {
+            let expected = native.execute(original)?;
             expected.0 == Some(0)
-                && execute(work, &rebuilt.contents).is_ok_and(|result| result == expected)
+                && native
+                    .execute(&rebuilt.contents)
+                    .is_ok_and(|result| result == expected)
         }
         _ => false,
     };
@@ -261,41 +242,6 @@ fn upx_results(text: &str) -> Result<BTreeMap<String, Upx>, String> {
         results.insert(result.0.to_owned(), result.1);
     }
     Ok(results)
-}
-
-/// @brief Decides whether a run is as good as the recorded one.
-///
-/// @param cells The results.
-///
-/// @return Nothing.
-///
-/// @retval `Err(String)` There are too few samples, or a result is worse.
-fn verdict(cells: &[Cell]) -> Result<(), String> {
-    let cells: Vec<&Cell> = cells
-        .iter()
-        .filter(|cell| cell.sample.is_static())
-        .collect();
-    if cells.len() < LEAST {
-        return Err(format!("only {} samples, build them all", cells.len()));
-    }
-    for (edited, recorded) in RECORDED {
-        let group = cells
-            .iter()
-            .filter(|cell| cell.sample.edit.is_some() == edited);
-        let (mut right, mut all) = (0, 0);
-        for cell in group {
-            all += 1;
-            right += usize::from(cell.is_right());
-        }
-        let name = if edited { "edited" } else { "untouched" };
-        println!("{name} samples that are right: {right} of {all}");
-        if right * 1000 < recorded * all || all == 0 {
-            return Err(format!(
-                "{right} of {all} {name} samples are right, and {recorded} of 1000 were"
-            ));
-        }
-    }
-    Ok(())
 }
 
 /// @brief Reads the arguments.
@@ -344,6 +290,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
         .map_err(|error| format!("{error}: run ./dev.sh samples sh samples/upx.sh before"))?;
     let results = upx_results(&String::from_utf8_lossy(&results))?;
     let work = WorkDir::create()?;
+    let linkers = directory.join("linkers");
+    let native = Native {
+        work: &work,
+        linkers: &linkers,
+    };
     let mut cells = Vec::new();
     for sample in manifest.lines().filter_map(packed) {
         let name = sample.name.clone();
@@ -353,17 +304,17 @@ pub fn run(args: &[String]) -> Result<(), String> {
         let original = read(&original.unwrap_or_else(|| format!("upx-d/{name}")))?;
         let upx = results.get(&name).copied();
         let upx = upx.ok_or_else(|| format!("{name} is not in upx-d/RESULTS"))?;
-        let cell = measure(sample, &file, &original, upx, &work);
+        let cell = measure(sample, &file, &original, upx, &native);
         cells.push(cell.map_err(|error| format!("{name}: {error}"))?);
     }
-    let (honest, lying) = own::measure(directory, &work)?;
+    let (honest, lying) = own::measure(directory, &native)?;
     let text = table::document(&cells, &manifest);
     let text = format!("{text}\n{}", own::document(&honest, &lying));
     println!("{text}");
     println!("{}", table::speed(&cells));
     let wrong = cells
         .iter()
-        .filter(|cell| cell.sample.is_static() && !cell.is_right());
+        .filter(|cell| cell.sample.kind != "library" && !cell.is_right());
     for cell in wrong {
         println!("WRONG {}", cell.problem());
     }
@@ -377,7 +328,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         let new = table::replace("matrix", &old, &text)?;
         fs::write(DOCUMENT, new).map_err(|error| format!("{DOCUMENT}: {error}"))?;
     }
-    verdict(&cells)?;
+    kinds::verdict(&cells)?;
     own::check(&honest, &lying)
 }
 
@@ -406,7 +357,7 @@ mod tests {
 
     #[test]
     fn a_run_without_samples_fails() {
-        assert!(verdict(&[]).is_err());
+        assert!(kinds::verdict(&[]).is_err());
     }
 
     /// @brief A program of one segment.

@@ -17,14 +17,17 @@
 pub struct Sample {
     /// @brief Its file name.
     pub name: String,
-    /// @brief `packed`, `tampered` or `evasive`, or `plain`, `lookalike` or
-    /// `mistaken` if it is not packed.
+    /// @brief `packed`, `restubbed`, `tampered` or `evasive`, or `plain`,
+    /// `lookalike` or `mistaken` if it is not packed.
     pub state: String,
     /// @brief File name of the program before it was packed. `None` if it is not
     /// packed, and for UPX itself, which is distributed packed.
     pub original: Option<String>,
     /// @brief Version of UPX, or `none`.
     pub version: String,
+    /// @brief What was changed in the source of UPX, or `None` if it is a
+    /// release.
+    pub stub: Option<String>,
     /// @brief `static`, `static-pie`, `dynamic` or `library`.
     pub kind: &'static str,
     /// @brief The method of compression in the name, or `default`. It is
@@ -40,6 +43,23 @@ impl Sample {
     /// @return `true` for a static program.
     pub fn is_static(&self) -> bool {
         matches!(self.kind, "static" | "static-pie")
+    }
+
+    /// @brief Tells what made the program, from its name.
+    ///
+    /// @return The language and the C library: `C, musl` is the one of the image
+    /// of the samples, and `C, glibc`, `Rust, glibc` and `Go` come from others.
+    pub fn toolchain(&self) -> &'static str {
+        let name = self.original.as_ref().unwrap_or(&self.name);
+        if name.starts_with("hello-go-") {
+            "Go"
+        } else if name.starts_with("hello-rust-") {
+            "Rust, glibc"
+        } else if name.contains("-glibc-") {
+            "C, glibc"
+        } else {
+            "C, musl"
+        }
     }
 }
 
@@ -76,6 +96,7 @@ pub fn without_interpreter(line: &str) -> Option<Sample> {
             state: state.to_owned(),
             original: None,
             version: "none".to_owned(),
+            stub: None,
             kind: kind(name),
             method: state.to_owned(),
             edit: None,
@@ -94,7 +115,7 @@ pub fn without_interpreter(line: &str) -> Option<Sample> {
 pub fn packed(line: &str) -> Option<Sample> {
     let mut fields = line.split_whitespace();
     let (name, state) = (fields.next()?, fields.next()?);
-    if !matches!(state, "packed" | "tampered" | "evasive") {
+    if !matches!(state, "packed" | "restubbed" | "tampered" | "evasive") {
         return None;
     }
     if let Some(version) = name.strip_prefix("upx-") {
@@ -103,6 +124,7 @@ pub fn packed(line: &str) -> Option<Sample> {
             state: state.to_owned(),
             original: None,
             version: version.to_owned(),
+            stub: None,
             kind: "static",
             method: "itself".to_owned(),
             edit: None,
@@ -115,8 +137,16 @@ pub fn packed(line: &str) -> Option<Sample> {
         .take_while(|letter| letter.is_ascii_digit() || *letter == '.')
         .collect();
     let version = version.trim_end_matches('.');
-    // A method after a dash, and an edit after a dot. Both can be missing.
+    // The change of the stub after a plus sign, a method after a dash, and an edit
+    // after a dot. All of them can be missing.
     let rest = packer.get(version.len()..)?;
+    let (stub, rest) = match rest.strip_prefix('+') {
+        Some(rest) => {
+            let (stub, _) = rest.split_once(['-', '.']).unwrap_or((rest, ""));
+            (Some(stub.to_owned()), rest.get(stub.len()..)?)
+        }
+        None => (None, rest),
+    };
     let (method, edit) = match rest.split_once('.') {
         Some((method, edit)) => (method, Some(edit.to_owned())),
         None => (rest, None),
@@ -126,6 +156,7 @@ pub fn packed(line: &str) -> Option<Sample> {
         state: state.to_owned(),
         original: Some(original.to_owned()),
         version: version.to_owned(),
+        stub,
         kind,
         method: method.strip_prefix('-').unwrap_or("default").to_owned(),
         edit,
@@ -190,6 +221,55 @@ mod tests {
             "",
         ] {
             assert_eq!(found(line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn what_made_a_sample_is_in_its_name() {
+        let found = |line| {
+            let sample = packed(line)?;
+            let toolchain = sample.toolchain();
+            Some((sample.version, sample.stub, sample.method, toolchain))
+        };
+        for (line, stub, method, toolchain) in [
+            (
+                "hello-static.upx-5.3.1+marks restubbed x",
+                Some("marks"),
+                "default",
+                "C, musl",
+            ),
+            (
+                "hello-go-static.upx-5.3.1+all-lzma restubbed x",
+                Some("all"),
+                "lzma",
+                "Go",
+            ),
+            (
+                "hello-rust-dynamic.upx-5.3.1-lzma packed x",
+                None,
+                "lzma",
+                "Rust, glibc",
+            ),
+            (
+                "table-glibc-static.upx-5.3.1 packed x",
+                None,
+                "default",
+                "C, glibc",
+            ),
+            (
+                "hello-glibc-static-pie.upx-5.3.1 packed x",
+                None,
+                "default",
+                "C, glibc",
+            ),
+        ] {
+            let expected = (
+                "5.3.1".to_owned(),
+                stub.map(str::to_owned),
+                method.to_owned(),
+                toolchain,
+            );
+            assert_eq!(found(line), Some(expected), "{line}");
         }
     }
 

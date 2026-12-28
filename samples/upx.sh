@@ -33,10 +33,11 @@ mkdir upx-d
 
 while read -r name state _; do
     case $state in
-        packed | tampered | evasive) ;;
+        packed | restubbed | tampered | evasive) ;;
         *) continue ;;
     esac
-    # The version is what follows "upx-", up to a letter or a dash.
+    # The version is what follows "upx-", up to a letter or a dash. What another
+    # stub packed is given to the release that it comes from.
     version=$(printf '%s\n' "$name" | sed 's/^\(.*\.\)\{0,1\}upx-\([0-9.]*[0-9]\).*/\2/')
     [ -x "/opt/upx/$version/upx" ] || die "$name: there is no release $version"
     result=refused

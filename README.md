@@ -93,7 +93,7 @@ candidates
        +2  last_transition: it is the last time that execution enters a layer, and it never goes back to older code
 ```
 
-That is part of the output. The sample was edited so that `upx -d` refuses it. The new file has the same segments as the program before it was packed, and runs. On the 370 static samples, from four releases of UPX and with eleven ways to hide them, alone and together, [the entry point and the segments are always right](docs/unpacking.md); dynamic programs and libraries are not unpacked yet. The output of unpacking malware is malware, so the file is private and cannot be executed until you say so.
+That is part of the output. The sample was edited so that `upx -d` refuses it. The new file has the same segments as the program before it was packed, and runs. On 576 samples in C, Rust and Go, static and dynamic, from four releases of UPX, with eleven ways to hide them and with five stubs that no release has, [the entry point and the segments are right](docs/unpacking.md). `upx -d` unpacks 339 of them. Libraries are not unpacked yet. The output of unpacking malware is malware, so the file is private and cannot be executed until you say so.
 
 `run --raw` takes shellcode, and the report says what it wants. This one was written for the tests, and connects to an address reserved for documentation:
 
@@ -160,7 +160,7 @@ Unpacking does not rely on the packer's metadata. The emulator follows every byt
 
 ## Limitations today
 
-Many. `run` has the [instructions and system calls of this list](docs/support/x86-64-linux.md), so dynamically linked programs do not start, and those that use x87, or most operations with floating-point numbers, stop there. `disasm` is a linear sweep, so data inside code is shown as instructions. `unpack` has only been measured on UPX and on [a packer written to deceive it](docs/toypack.md), and it only unpacks static programs. A packer that knows how it decides [can still make it wrong](docs/unpacking.md#who-can-forge-each-signal). What 1.0 will and will not cover is in [ADR 0001](docs/adr/0001-scope-of-1-0.md). In short: 64-bit static ELF files for Linux on x86-64; no Windows or macOS samples, no 32-bit code, no threads, no x87 or AVX.
+Many. `run` has the [instructions and system calls of this list](docs/support/x86-64-linux.md), so dynamically linked programs do not start, and those that use x87, or most operations with floating-point numbers, stop there. `disasm` is a linear sweep, so data inside code is shown as instructions. `unpack` has only been measured on UPX and on [a packer written to deceive it](docs/toypack.md), and it does not unpack libraries. Dynamic programs are unpacked but never started. A packer that knows how it decides [can still make it wrong](docs/unpacking.md#who-can-forge-each-signal). What 1.0 will and will not cover is in [ADR 0001](docs/adr/0001-scope-of-1-0.md). In short: 64-bit static ELF files for Linux on x86-64; no Windows or macOS samples, no 32-bit code, no threads, no x87 or AVX.
 
 tailjump is an emulator with declared limits, not a malware sandbox. That a sample unpacks says nothing about whether it is benign.
 

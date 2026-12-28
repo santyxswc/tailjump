@@ -13,6 +13,7 @@ use std::fs;
 
 use crate::mutation::mutate;
 use crate::observing::{free, text};
+use crate::packer::{LINKER, Packer};
 use crate::random::Random;
 use crate::support::{command, complaint, json, program, program_with, stdout, write};
 
@@ -180,4 +181,56 @@ fn mutated_files_unpack_to_a_documented_end() {
     }
     println!("exit codes: {codes:?}");
     assert!([0, 3, 8].iter().all(|code| codes[*code] > 20), "{codes:?}");
+}
+
+#[test]
+fn a_dynamic_program_is_handed_to_its_linker() {
+    let packer = Packer::honest();
+    let path = write("unpack-dynamic", &packer.pack());
+    let out = free("unpack-dynamic.out");
+    let output = command("unpack", &path, &["--clear-env", "-o", text(&out)]);
+    assert_eq!(output.stderr, b"");
+    let shown = stdout(output, 0);
+    for line in [
+        "verdict      handed off, the dynamic program starts at 0x500140",
+        "outcome      it was about to start the dynamic linker of the original program",
+        "linker       /lib64/ld-linux-x86-64.so.2",
+        "source       a stand-in that does nothing, because no file was given",
+        "entry        0x500140",
+        "header       the original one",
+    ] {
+        assert!(shown.lines().any(|shown| shown == line), "{line}: {shown}");
+    }
+    assert_eq!(fs::read(&out).expect("it was written"), packer.program);
+
+    // Any file with an entry point will do. This one starts in the first page.
+    let linker = write("unpack-dynamic.linker", &packed());
+    let name = String::from_utf8_lossy(LINKER);
+    let given = format!("{}={}", name.trim_end_matches('\0'), linker.display());
+    let mut packer = packer;
+    packer.jump = 0x100;
+    let path = write("unpack-dynamic-given", &packer.pack());
+    let output = command("unpack", &path, &["--clear-env", "--file", &given]);
+    let shown = stdout(output, 0);
+    assert!(
+        shown.contains("source       the file that was given\n"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn a_linker_without_a_program_gives_no_file() {
+    let mut packer = Packer::honest();
+    packer.entry += 1;
+    let path = write("unpack-unclear", &packer.pack());
+    let out = free("unpack-unclear.out");
+    let output = command("unpack", &path, &["--clear-env", "-o", text(&out)]);
+    let errors = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(errors.contains("the stack does not lead to a dynamic program"));
+    let shown = stdout(output, 8);
+    assert!(
+        shown.contains("for a program that was not recognized\n"),
+        "{shown}"
+    );
+    assert!(!out.exists());
 }

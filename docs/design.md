@@ -79,7 +79,7 @@ A sample decides how much it writes, how many layers it makes and how many times
 | Snapshots | `snapshots`, 4 at once | The worst one is dropped |
 | Snapshots in total | `captures`, 1024 | No more are taken, and it is counted |
 | Pages that the snapshots hold | The limit of pages of the memory | Snapshots are dropped, except the best one |
-| Instructions without news | `lookahead`, 50 million | The run ends, and it counts as complete |
+| Instructions without news | `lookahead`, 200 million | The run ends, and it counts as complete |
 | Bytes of the dump | `dump_bytes`, 256 MiB | The dump is an error |
 | Size of the file | `limit` of the rebuilder | The rebuilding is an error |
 

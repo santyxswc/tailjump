@@ -15,6 +15,8 @@
 //! * [`strategies()`] adds evidence that only a Linux program leaves: the stack
 //!   that the kernel makes, the auxiliary vector, the ELF header in memory and
 //!   the first instructions.
+//! * [`DynamicStart`] recognizes a dynamic program that is in memory and waits
+//!   for its dynamic linker.
 //! * [`ReuseHeader`] and [`SynthesizeHeader`] make a file from the dump.
 //!
 //! The dump is as hostile as the sample. The crate does not use the standard
@@ -36,12 +38,14 @@
 
 extern crate alloc;
 
+mod dynamic;
 mod image;
 mod memory;
 mod rebuild;
 mod stack;
 pub mod strategies;
 
+pub use dynamic::DynamicStart;
 pub use rebuild::{RebuildError, ReuseHeader, SynthesizeHeader};
 pub use stack::StartStack;
 pub use strategies::strategies;

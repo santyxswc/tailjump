@@ -1,0 +1,43 @@
+# @file order.patch
+# @brief A change in the source of UPX 5.3.1, for the samples.
+# @details Puts the pieces of the second stage in another order, with every
+#          NRV decoder, used or not.
+#          The lines of UPX that are here have its license, which is the GNU
+#          General Public License, version 2 or later, with exceptions.
+# @author Santiago Caicedo
+# @date 2026-12-27
+# @since 0.6.0
+--- a/src/p_lx_elf.cpp
++++ b/src/p_lx_elf.cpp
+@@ -1830,16 +1830,12 @@
+         char sec[200]; memset(sec, 0, sizeof(sec));  // debug convenience
+         int len = 0;
+         unsigned m_decompr = methods_used | (1u << (0xFF & ph_forced_method(ph.method)));
+-        len += snprintf(sec, sizeof(sec), "%s", ".text,EXP_HEAD");
+-        if (((1u<<M_NRV2B_LE32)|(1u<<M_NRV2B_8)|(1u<<M_NRV2B_LE16)) & m_decompr) {
+-            len += snprintf(&sec[len], sizeof(sec) - len, ",%s", "NRV2B");
+-        }
+-        if (((1u<<M_NRV2D_LE32)|(1u<<M_NRV2D_8)|(1u<<M_NRV2D_LE16)) & m_decompr) {
+-            len += snprintf(&sec[len], sizeof(sec) - len, ",%s", "NRV2D");
+-        }
+-        if (((1u<<M_NRV2E_LE32)|(1u<<M_NRV2E_8)|(1u<<M_NRV2E_LE16)) & m_decompr) {
+-            len += snprintf(&sec[len], sizeof(sec) - len, ",%s", "NRV2E");
++        len += snprintf(sec, sizeof(sec), "%s", ".text");
++        if (hasLoaderSection("SYSCALLS")) {
++            len += snprintf(&sec[len], sizeof(sec) - len, ",%s", "SYSCALLS");
+         }
++        // Every decoder, used or not, and the last one first.
++        len += snprintf(&sec[len], sizeof(sec) - len, ",%s", "EXP_HEAD,NRV2E,NRV2D,NRV2B");
+         if (((1u<<M_LZMA)) & m_decompr) {
+             len += snprintf(&sec[len], sizeof(sec) - len, ",%s",
+                 "LZMA_DAISY,LZMA_ELF00,LZMA_DEC20,LZMA_DEC30");
+@@ -1852,9 +1848,6 @@
+             (this->e_machine==Elf64_Ehdr::EM_PPC64)
+                 ? "HUMF_L"
+                 : "HUMF_L,UMF_LINUX");
+-        if (hasLoaderSection("SYSCALLS")) {
+-            len += snprintf(&sec[len], sizeof(sec) - len, ",%s", "SYSCALLS");
+-        }
+         if (hasLoaderSection("STRCON")) {
+             len += snprintf(&sec[len], sizeof(sec) - len, ",%s", "STRCON");
+         }

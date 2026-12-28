@@ -21,3 +21,5 @@ upx-3.96 3.96 ac75f5172c1c530d1b5ce7215ca9e94586c07b675a26af3b97f8421b8b8d413d h
 upx-4.2.4 4.2.4 75cab4e57ab72fb4585ee45ff36388d280c7afd72aa03e8d4b9c3cbddb474193 https://github.com/upx/upx/releases/download/v4.2.4/upx-4.2.4-amd64_linux.tar.xz
 upx-5.0.0 5.0.0 b32abf118d721358a50f1aa60eacdbf3298df379c431c3a86f139173ab8289a1 https://github.com/upx/upx/releases/download/v5.0.0/upx-5.0.0-amd64_linux.tar.xz
 upx-5.3.1 5.3.1 a559745c9de96101f77cab4a71c396556181b748fcade73e51cc5a6268dcecad https://github.com/upx/upx/releases/download/v5.3.1/upx-5.3.1-amd64_linux.tar.xz
+upx-source 5.3.1 ece4a0cbbe9b6584de2e39d0d887b3ecdfd1648d5ad8e20266485a76de09c28a https://github.com/upx/upx/releases/download/v5.3.1/upx-5.3.1-src.tar.xz
+upx-stubtools 20221212 509e06639118a79d8e79489a400e134c6d3ca36bad2c6ec29648d7c1e5b81afa https://github.com/upx/upx-stubtools/releases/download/v20221212/bin-upx-20221212.tar.xz

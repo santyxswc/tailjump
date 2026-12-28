@@ -76,6 +76,22 @@ pub trait System: Clone {
         space: &mut AddressSpace,
         effects: &mut Effects,
     ) -> ControlFlow<Self::End>;
+
+    /// @brief Tells whether the program is about to start somebody else, who
+    /// will start the original one: a dynamic linker.
+    ///
+    /// It is asked when execution arrives at code that it had not executed. The
+    /// run ends there, with [`Ending::HandOff`].
+    ///
+    /// @param cpu The registers. RIP is where it arrives.
+    ///
+    /// @param space The memory.
+    ///
+    /// @return Whether it is. A system without dynamic linkers says no.
+    fn is_hand_off(&self, cpu: &Cpu, space: &AddressSpace) -> bool {
+        let _ = (cpu, space);
+        false
+    }
 }
 
 /// @brief What a system call did to the memory on behalf of the program.
@@ -177,6 +193,12 @@ pub enum Ending<E> {
     /// @brief Nothing new happened for [`AnalysisLimits::lookahead`]
     /// instructions after a candidate.
     Lookahead,
+    /// @brief The program was about to start a dynamic linker, as
+    /// [`System::is_hand_off`] says. [`Session::hand_off`] gives that moment.
+    HandOff {
+        /// @brief The branch that led there, if it was one.
+        transfer: Option<Transfer>,
+    },
     /// @brief The processor raised an exception.
     Exception(Exception),
     /// @brief The emulator does not have an instruction.
@@ -492,8 +514,8 @@ impl<D: Decoder + Clone, S: System> Running<D, S> {
     ///
     /// @return Nothing. The machine can execute it.
     ///
-    /// @retval `Err(AnalysisLimit)` The analysis cannot continue.
-    fn attend(&mut self, address: u64, length: usize) -> Result<(), AnalysisLimit> {
+    /// @retval `Err(Ending)` The analysis does not continue.
+    fn attend(&mut self, address: u64, length: usize) -> Result<(), Ending<S::End>> {
         let mut arrived = false;
         loop {
             let visit = if arrived {
@@ -505,17 +527,24 @@ impl<D: Decoder + Clone, S: System> Running<D, S> {
             match visit {
                 Visit::Done => break,
                 Visit::Returned => {}
-                Visit::TooDeep => return Err(AnalysisLimit::Layers),
+                Visit::TooDeep => return Err(Ending::Limit(AnalysisLimit::Layers)),
                 Visit::Unknown(unknown) => {
                     if self.tracker.resolve(space, unknown).is_err() {
-                        self.make_room()?;
+                        self.make_room().map_err(Ending::Limit)?;
                     }
                 }
-                Visit::Full => self.make_room()?,
+                Visit::Full => self.make_room().map_err(Ending::Limit)?,
                 Visit::Arrival(arrival) => {
                     arrived = true;
+                    // An address that the analyst chose is always a candidate.
+                    if self.config.entry != Some(arrival.address)
+                        && self.system.is_hand_off(self.machine.cpu(), space)
+                    {
+                        let transfer = arrival.transfer;
+                        return Err(Ending::HandOff { transfer });
+                    }
                     if self.is_candidate(&arrival) {
-                        self.add(&arrival)?;
+                        self.add(&arrival).map_err(Ending::Limit)?;
                     }
                 }
             }
@@ -648,7 +677,7 @@ impl<D: Decoder + Clone, S: System> Running<D, S> {
             match exit {
                 Exit::Hook(_) => match stop {
                     Some(Stop::Visit { address, length }) => {
-                        self.attend(address, length).map_err(Ending::Limit)?;
+                        self.attend(address, length)?;
                     }
                     Some(Stop::Full) => self.make_room().map_err(Ending::Limit)?,
                     None => {}
@@ -759,6 +788,42 @@ impl<D: Decoder + Clone, S: System> Session<Running<D, S>> {
     #[must_use]
     pub const fn system(&self) -> &S {
         &self.state.system
+    }
+
+    /// @brief Gives the moment in which the program was about to start a dynamic
+    /// linker.
+    ///
+    /// @return The session at that moment, or `None` if the run did not end with
+    /// [`Ending::HandOff`]. RIP is the start of the dynamic linker and not of
+    /// the program.
+    #[must_use]
+    pub fn hand_off(&self) -> Option<Session<AtEntry<D, S>>> {
+        let Running {
+            machine,
+            system,
+            config,
+            tracker,
+            start,
+            ending: Some(Ending::HandOff { transfer }),
+            ..
+        } = &self.state
+        else {
+            return None;
+        };
+        Some(Session {
+            state: AtEntry {
+                snapshot: Snapshot {
+                    // It is none of them.
+                    candidate: 0,
+                    machine: machine.clone(),
+                    system: system.clone(),
+                    tracker: tracker.clone(),
+                },
+                transfer: *transfer,
+                start: *start,
+                limit: config.limits.dump_bytes,
+            },
+        })
     }
 
     /// @brief Decides where the program starts, and goes back to that moment.
