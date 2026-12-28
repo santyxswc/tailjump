@@ -208,7 +208,9 @@ impl Generator<'_> {
             | Mnemonic::Btr
             | Mnemonic::Bts
             | Mnemonic::Pshufd
+            | Mnemonic::Pslld
             | Mnemonic::Pslldq
+            | Mnemonic::Psrld
             | Mnemonic::Psrldq
             | Mnemonic::Ret
             | Mnemonic::Rol

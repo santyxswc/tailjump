@@ -14,6 +14,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use tailjump_core::cpu::Cpu;
+use tailjump_core::machine::TransferKind;
 use tailjump_core::mem::{Access, AddressSpace};
 
 use crate::candidate::Candidate;
@@ -35,6 +36,20 @@ pub enum Group {
     Declared,
     /// @brief The instructions that are there.
     Code,
+}
+
+impl Group {
+    /// @brief Tells whether it can say that a program starts.
+    ///
+    /// The order of execution and what happened to the memory say that the packer
+    /// is over. Each function of the program that is executed later has that
+    /// too, so they do not confirm anything without another group.
+    ///
+    /// @return `false` for [`Group::Flow`] and [`Group::Memory`].
+    #[must_use]
+    pub const fn is_about_starting(self) -> bool {
+        !matches!(self, Self::Flow | Self::Memory)
+    }
 }
 
 /// @brief A kind of evidence. It is data: whoever adds a strategy defines its
@@ -86,6 +101,28 @@ pub const TRAMPOLINE: Signal = Signal {
     group: Group::Flow,
     weight: -2,
     meaning: "it jumps to the next candidate after a few instructions and is not executed again",
+};
+
+/// @brief The program was not complete when execution arrived.
+///
+/// Its weight is more than everything else together. What the program says of
+/// itself can be a lie, and this was seen.
+pub const INCOMPLETE: Signal = Signal {
+    name: "incomplete",
+    group: Group::Flow,
+    weight: -10,
+    meaning: "code that was written later took over from here, and nothing older was executed again",
+};
+
+/// @brief Execution went on to a better place to start.
+///
+/// It weighs nothing, and a candidate that has it is never confirmed
+/// ([`Doubt::Contradicted`](crate::Doubt::Contradicted)).
+pub const OVERTAKEN: Signal = Signal {
+    name: "overtaken",
+    group: Group::Flow,
+    weight: 0,
+    meaning: "execution left it for another place where a program could start, and nothing older was executed again",
 };
 
 /// @brief A piece of evidence that was found.
@@ -242,7 +279,8 @@ impl OepStrategy for WriterGone {
     }
 }
 
-/// @brief Finds [`LAST_TRANSITION`] and [`TRAMPOLINE`].
+/// @brief Finds [`LAST_TRANSITION`], [`TRAMPOLINE`], [`INCOMPLETE`] and
+/// [`OVERTAKEN`].
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Transitions;
 
@@ -250,11 +288,78 @@ impl Transitions {
     /// @brief Instructions after which a run that was interrupted says as much
     /// as one that was not.
     const ENOUGH: u64 = 10_000;
+
+    /// @brief Finds the last time that execution went to a place where a program
+    /// can start, and was not followed by older code.
+    ///
+    /// That is another layer, or one where the state is that of a start. A
+    /// program can be in several layers whose functions go from one to the other,
+    /// and none of them is a start. So these do not count, if the code was there
+    /// when the last place that counts was reached:
+    ///
+    /// * a call, or going on to the next instruction. A call leaves an address
+    ///   where the arguments of the program should be;
+    /// * any arrival, if that last place had the state of a start and this one
+    ///   does not: it is a part of the program that started;
+    /// * going on to the next instruction with the state still untouched.
+    ///
+    /// @param candidates The candidates, in order.
+    ///
+    /// @return The candidate, or `None` if there is none.
+    fn last(candidates: &[Candidate]) -> Option<&Candidate> {
+        let stay = candidates
+            .iter()
+            .filter(|candidate| !candidate.returned && !candidate.is_trampoline());
+        stay.fold(None, |last: Option<&Candidate>, candidate| {
+            let starts = candidate.has(Group::Start);
+            let kind = candidate.transfer.map(|transfer| transfer.kind);
+            let inside = last.is_some_and(|last| {
+                candidate.written.is_some_and(|written| written < last.id)
+                    && match kind {
+                        None => !starts || last.has(Group::Start),
+                        Some(TransferKind::Call) => !starts,
+                        Some(_) => !starts && last.has(Group::Start),
+                    }
+            });
+            if inside || !(candidate.enters || starts) {
+                last
+            } else {
+                Some(candidate)
+            }
+        })
+    }
+
+    /// @brief Looks for what the last transition says against a candidate that
+    /// is before it.
+    ///
+    /// @param candidate The candidate.
+    ///
+    /// @param last Where execution went for good.
+    ///
+    /// @return The signal, or `None` if nothing speaks against it.
+    fn against(candidate: &Candidate, last: &Candidate) -> Option<Signal> {
+        if last.id <= candidate.id {
+            return None;
+        }
+        let called = last
+            .transfer
+            .is_some_and(|transfer| transfer.kind == TransferKind::Call);
+        let later = last.written.is_some_and(|written| written >= candidate.id);
+        if later && !called && !candidate.returned {
+            return Some(INCOMPLETE);
+        }
+        let starts = last.has(Group::Start);
+        // The start of a program can be a jump to the rest of it.
+        let jumps = candidate.is_trampoline()
+            && candidate.layer == last.layer
+            && (candidate.has(Group::Start) || !starts);
+        (!jumps && (starts || !called)).then_some(OVERTAKEN)
+    }
 }
 
 impl OepStrategy for Transitions {
-    /// @brief Looks for the last candidate that enters a layer and that is not
-    /// followed by older code.
+    /// @brief Compares the candidate with the last one that enters a layer and is
+    /// not followed by older code.
     ///
     /// @param candidate The candidate.
     ///
@@ -265,13 +370,12 @@ impl OepStrategy for Transitions {
         if candidate.is_trampoline() {
             found.push(TRAMPOLINE);
         }
-        let last = trace.candidates.iter().rev().find(|candidate| {
-            candidate.enters && !candidate.returned && !candidate.is_trampoline()
-        });
+        let Some(last) = Self::last(trace.candidates) else {
+            return;
+        };
+        found.extend(Self::against(candidate, last));
         let stretch = trace.executed.saturating_sub(candidate.executed);
-        if last.is_some_and(|last| last.id == candidate.id)
-            && (trace.complete || stretch >= Self::ENOUGH)
-        {
+        if last.id == candidate.id && (trace.complete || stretch >= Self::ENOUGH) {
             found.push(LAST_TRANSITION);
         }
     }

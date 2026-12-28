@@ -50,8 +50,10 @@ Integers have 8 to 64 bits, and the vectors of SSE2 have integers too. A floatin
 | `jmp` | `jmp` |
 | `lea` | `lea` |
 | `leave` | `leave` |
+| `lfence` | `lfence` |
 | `lods` | `lods` |
 | `loop` | `loop` |
+| `mfence` | `mfence` |
 | `mov` | `mov` |
 | `movd` | `movd` |
 | `movdqa` | `movdqa` |
@@ -75,7 +77,9 @@ Integers have 8 to 64 bits, and the vectors of SSE2 have integers too. A floatin
 | `pop` | `pop` |
 | `por` | `por` |
 | `pshufd` | `pshufd` |
+| `pslld` | `pslld` |
 | `pslldq` | `pslldq` |
+| `psrld` | `psrld` |
 | `psrldq` | `psrldq` |
 | `psubb` | `psubb` |
 | `punpckhbw` | `punpckhbw` |
@@ -95,6 +99,7 @@ Integers have 8 to 64 bits, and the vectors of SSE2 have integers too. A floatin
 | `sbb` | `sbb` |
 | `scas` | `scas` |
 | `setcc` | `seto`, `setno`, `setb`, `setae`, `sete`, `setne`, `setbe`, `seta`, `sets`, `setns`, `setp`, `setnp`, `setl`, `setge`, `setle`, `setg` |
+| `sfence` | `sfence` |
 | `shl` | `shl` |
 | `shld` | `shld` |
 | `shr` | `shr` |
@@ -119,7 +124,7 @@ Any other one returns `ENOSYS` and is in the report, or ends the run with `--str
 | ---: | --- | --- |
 | 0 | `read` | files; the standard input is empty |
 | 1 | `write` | the two outputs, which are captured, and memfds |
-| 2 | `open` | the program, `/proc/self/exe` and the files that were given, to read; nothing else exists |
+| 2 | `open` | the program, `/proc/self/exe`, `/proc/self/status` and the files that were given, to read; nothing else exists |
 | 3 | `close` | any descriptor |
 | 4 | `stat` | the files that `open` finds |
 | 5 | `fstat` | the standard streams are pipes; the dates of a file are always the same |
@@ -140,7 +145,7 @@ Any other one returns `ENOSYS` and is in the report, or ends the run with `--str
 | 35 | `nanosleep` | it returns at once, and the virtual clock moves |
 | 39 | `getpid` | the process is always 4242 |
 | 41 | `socket` | local sockets, TCP and UDP, which reach nothing |
-| 42 | `connect` | nothing can be reached |
+| 42 | `connect` | nothing can be reached; TCP to 127.0.0.0/8 is refused, as where nobody listens |
 | 44 | `sendto` | nothing can be reached |
 | 59 | `execve` | ends the run: the report has the path and the arguments of the program that was asked for, and nothing is executed |
 | 60 | `exit` | ends the program, which has one thread |
@@ -149,6 +154,7 @@ Any other one returns `ENOSYS` and is in the report, or ends the run with `--str
 | 89 | `readlink` | `/proc/self/exe`, which gives the path of the program |
 | 96 | `gettimeofday` | the virtual clock; the time zone is UTC |
 | 97 | `getrlimit` | usual limits |
+| 101 | `ptrace` | only `PTRACE_TRACEME`, which works once; the parent never does anything with it |
 | 102 | `getuid` | always 1000 |
 | 104 | `getgid` | always 1000 |
 | 107 | `geteuid` | always 1000 |

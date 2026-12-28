@@ -15,6 +15,7 @@ mod kernel_diff;
 mod layers;
 mod load_diff;
 mod matrix;
+mod redpills;
 mod samples;
 mod support;
 mod syscall_diff;
@@ -45,7 +46,11 @@ const USAGE: &str = "usage: cargo xtask <subcommand> [arguments]
       kernel and in the emulator, and compare them to their end
   matrix [--samples DIR] [--write-doc]
       unpack every packed sample of DIR, samples/out by default, and compare the
-      result with the original; fails if it is worse than what is recorded";
+      result with the original; do the same with what the packer of
+      testing/toypack makes. Fails if it is worse than what is recorded
+  redpills [--write-doc]
+      run the programs of samples/redpills on this processor and in the emulator,
+      and fail if one of them finds out something else than what is recorded";
 
 /// @brief A subcommand: takes the arguments after its name.
 type Subcommand = fn(&[String]) -> Result<(), String>;
@@ -65,6 +70,7 @@ fn subcommand(name: &str) -> Option<Subcommand> {
         "difftest" => Some(difftest::run),
         "syscall-diff" => Some(syscall_diff::run),
         "matrix" => Some(matrix::run),
+        "redpills" => Some(redpills::run),
         _ => None,
     }
 }

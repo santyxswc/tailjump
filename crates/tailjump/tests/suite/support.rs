@@ -27,7 +27,7 @@ fn the_list_has_what_the_emulator_executes() {
         .iter()
         .map(|call| (call.number, call.name))
         .collect();
-    assert_eq!(calls.len(), 51);
+    assert_eq!(calls.len(), 52);
     assert!(calls.is_sorted());
     assert!(calls.contains(&(60, "exit")), "{calls:?}");
 

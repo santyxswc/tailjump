@@ -63,14 +63,14 @@ On AuthenticAMD, family 25, model 80, stepping 0, AMD Ryzen 7 5700G with Radeon 
 
 | Compared | Cases | Agree | Masked | Explained | Not supported | Unexplained |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `native` and `emulator`, one instruction | 900000 | 892007 | 36 | 4226 | 3731 | 0 |
-| `native` and `unicorn`, one instruction | 900000 | 774804 | 73653 | 51534 | 9 | 0 |
-| `unicorn` and `emulator`, one instruction | 900000 | 767127 | 73653 | 55480 | 3740 | 0 |
-| `native` and `emulator`, sequences | 747050 | 747010 | 23 | 17 | 0 | 0 |
-| `native` and `unicorn`, sequences | 747050 | 643903 | 65213 | 37926 | 8 | 0 |
-| `unicorn` and `emulator`, sequences | 747050 | 643894 | 65213 | 37935 | 8 | 0 |
+| `native` and `emulator`, one instruction | 950000 | 941849 | 36 | 4384 | 3731 | 0 |
+| `native` and `unicorn`, one instruction | 950000 | 823420 | 73653 | 52918 | 9 | 0 |
+| `unicorn` and `emulator`, one instruction | 950000 | 815585 | 73653 | 57022 | 3740 | 0 |
+| `native` and `emulator`, sequences | 750467 | 750438 | 12 | 17 | 0 | 0 |
+| `native` and `unicorn`, sequences | 750467 | 653329 | 60247 | 36890 | 1 | 0 |
+| `unicorn` and `emulator`, sequences | 750467 | 653312 | 60247 | 36907 | 1 | 0 |
 
-There were 100000 sequences with 747050 steps, and 73279 were executed to the end.
+There were 100000 sequences with 750467 steps, and 73996 were executed to the end.
 
 The emulator and the processor, by instruction:
 
@@ -107,8 +107,10 @@ The emulator and the processor, by instruction:
 | `jmp` | 10000 | 9700 | 0 | 300 | 0 | 0 |
 | `lea` | 10000 | 9972 | 0 | 28 | 0 | 0 |
 | `leave` | 10000 | 9968 | 0 | 32 | 0 | 0 |
+| `lfence` | 10000 | 9967 | 0 | 33 | 0 | 0 |
 | `lods` | 10000 | 9970 | 0 | 30 | 0 | 0 |
 | `loop` | 10000 | 6092 | 0 | 177 | 3731 | 0 |
+| `mfence` | 10000 | 9971 | 0 | 29 | 0 | 0 |
 | `mov` | 10000 | 9966 | 0 | 34 | 0 | 0 |
 | `movd` | 10000 | 9971 | 0 | 29 | 0 | 0 |
 | `movdqa` | 10000 | 9963 | 0 | 37 | 0 | 0 |
@@ -132,7 +134,9 @@ The emulator and the processor, by instruction:
 | `pop` | 10000 | 9976 | 0 | 24 | 0 | 0 |
 | `por` | 10000 | 9957 | 0 | 43 | 0 | 0 |
 | `pshufd` | 10000 | 9977 | 0 | 23 | 0 | 0 |
+| `pslld` | 10000 | 9968 | 0 | 32 | 0 | 0 |
 | `pslldq` | 10000 | 9962 | 0 | 38 | 0 | 0 |
+| `psrld` | 10000 | 9971 | 0 | 29 | 0 | 0 |
 | `psrldq` | 10000 | 9957 | 0 | 43 | 0 | 0 |
 | `psubb` | 10000 | 9965 | 0 | 35 | 0 | 0 |
 | `punpckhbw` | 10000 | 9962 | 0 | 38 | 0 | 0 |
@@ -151,6 +155,7 @@ The emulator and the processor, by instruction:
 | `sbb` | 10000 | 9968 | 0 | 32 | 0 | 0 |
 | `scas` | 10000 | 9964 | 0 | 36 | 0 | 0 |
 | `setcc` | 10000 | 9971 | 0 | 29 | 0 | 0 |
+| `sfence` | 10000 | 9965 | 0 | 35 | 0 | 0 |
 | `shl` | 10000 | 9962 | 0 | 38 | 0 | 0 |
 | `shld` | 10000 | 9927 | 36 | 37 | 0 | 0 |
 | `shr` | 10000 | 9966 | 0 | 34 | 0 | 0 |

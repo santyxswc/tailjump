@@ -65,8 +65,8 @@ fn every_mnemonic_is_listed_once() {
     let mut names: Vec<&str> = Mnemonic::ALL.iter().map(|m| m.name()).collect();
     // Entries with the same name are together, so this leaves one of each.
     names.dedup();
-    assert_eq!(names.len(), 92);
-    assert_eq!(written.len(), 89 + 3 * Condition::ALL.len());
+    assert_eq!(names.len(), 97);
+    assert_eq!(written.len(), 94 + 3 * Condition::ALL.len());
 }
 
 #[test]

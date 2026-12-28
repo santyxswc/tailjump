@@ -18,6 +18,7 @@ tailjump-core = { path = "../crates/tailjump-core" }
 tailjump-decode-iced = { path = "../crates/tailjump-decode-iced" }
 tailjump-elf = { path = "../crates/tailjump-elf" }
 tailjump-linux = { path = "../crates/tailjump-linux" }
+toypack = { path = "../testing/toypack" }
 
 [lints]
 workspace = true

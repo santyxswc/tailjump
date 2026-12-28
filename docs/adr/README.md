@@ -30,5 +30,7 @@ Decisions that shape tailjump, written in the [MADR](https://adr.github.io/madr/
 | [0024](0024-raw-code-as-a-process-without-an-elf-file.md) | Run bare code as a process that Linux started, without what comes from an ELF file |
 | [0025](0025-describe-system-calls-and-end-at-execve.md) | Describe each system call from memory when it is made, and end the run at `execve` |
 | [0026](0026-floating-point-with-integers.md) | Compute floating-point numbers with integers, and only those that programs were seen to use |
+| [0027](0027-what-was-seen-outweighs-what-the-sample-says.md) | Let what was seen outweigh what the sample says about its entry point |
+| [0028](0028-files-of-proc-that-the-emulator-makes.md) | Make a file of `/proc` only when what it says is true in the emulator |
 
 A record is not edited once accepted, except to fix errors. A decision that changes gets a new record that supersedes the old one.

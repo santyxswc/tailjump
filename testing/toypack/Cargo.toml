@@ -1,0 +1,16 @@
+[package]
+name = "toypack"
+description = "A packer to test the unpacker of tailjump with something that is not UPX"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+tailjump-elf = { workspace = true }
+
+[lints]
+workspace = true

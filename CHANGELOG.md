@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `toypack`, a packer of this repository to measure the unpacker with: one to three encrypted layers, a decoy, and a loader that can lie about where the program starts. It is a tool for the tests and is not published. `docs/toypack.md` has its format.
+- `cargo xtask matrix` also unpacks what `toypack` packs. The 132 combinations without lies are right, and they were before the unpacker was changed. `docs/unpacking.md` has the results, and who can forge each piece of evidence.
+- `cargo xtask redpills` and `docs/anti-emulation.md`: 35 techniques that a sample can use to find out that it is emulated, each one a program that runs on a real processor and in the emulator, with the result and what closing the gap would cost.
+- `lfence`, `mfence`, `sfence`, `pslld` and `psrld`. The first ones are next to almost every `rdtsc`.
+- `/proc/self/status`, which says that nobody traces the program, and `ptrace(PTRACE_TRACEME)`, which works once as in Linux.
+- In `tailjump-unpack`, the signals `incomplete` and `overtaken`, the reason `Doubt::Contradicted`, `Candidate::written`, `Candidate::has` and `Group::is_about_starting`.
+
+### Changed
+
+- A packer that lies about the entry point is believed less. What the unpacker saw outweighs what the sample says: a step that runs before the program is written is never the program, and two places that look like a start give an inconclusive verdict. Of 640 files packed with lies, 60 get a wrong answer that is confirmed, and 289 did before. The answers on the 370 static samples of UPX are the same.
+- The order of execution and the state of the memory do not confirm an entry point alone any more. One piece of evidence has to be about how a program starts.
+- `connect` to the machine itself with TCP fails with `ECONNREFUSED`, and not with `ENETUNREACH`.
+
 ## [0.5.0] - 2026-12-28
 
 tailjump now runs static C programs to their end, with the output and the system calls of the kernel. It announces one processor, a first-generation AMD Athlon 64, and is held to it. It can write a trace and the coverage of what ran, its report says what each system call asks for, and it takes shellcode. It does not have x87, so a program that prints a floating-point number stops there. Signals are not delivered to a program, and dynamic programs do not start.

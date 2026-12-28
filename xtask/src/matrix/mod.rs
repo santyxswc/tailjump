@@ -16,6 +16,7 @@
 //! belongs in a container.
 
 mod evidence;
+mod own;
 mod table;
 
 use std::collections::BTreeMap;
@@ -27,9 +28,12 @@ use std::time::{Duration, Instant};
 use tailjump::{UnpackOptions, UnpackVerdict, Unpacking, unpack};
 use tailjump_elf::{Header, Segment, SegmentKind, parse};
 
+use self::evidence::Worth;
 use crate::kernel_diff::runner::WorkDir;
 use crate::kernel_diff::{GUARD, permitted};
 use crate::samples::{Sample, packed};
+
+pub use table::replace;
 
 /// @brief Fewest static samples for a run to mean something. There were 370.
 const LEAST: usize = 300;
@@ -352,7 +356,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
         let cell = measure(sample, &file, &original, upx, &work);
         cells.push(cell.map_err(|error| format!("{name}: {error}"))?);
     }
+    let (honest, lying) = own::measure(directory, &work)?;
     let text = table::document(&cells, &manifest);
+    let text = format!("{text}\n{}", own::document(&honest, &lying));
     println!("{text}");
     println!("{}", table::speed(&cells));
     let wrong = cells
@@ -361,12 +367,18 @@ pub fn run(args: &[String]) -> Result<(), String> {
     for cell in wrong {
         println!("WRONG {}", cell.problem());
     }
+    let lost = honest.iter().filter(|cell| !cell.is_right());
+    let deceived = lying.iter().filter(|cell| cell.worth == Worth::Wrong);
+    for cell in lost.chain(deceived) {
+        println!("WRONG {}", cell.text());
+    }
     if write {
         let old = fs::read_to_string(DOCUMENT).map_err(|error| format!("{DOCUMENT}: {error}"))?;
-        let new = table::replace(&old, &text)?;
+        let new = table::replace("matrix", &old, &text)?;
         fs::write(DOCUMENT, new).map_err(|error| format!("{DOCUMENT}: {error}"))?;
     }
-    verdict(&cells)
+    verdict(&cells)?;
+    own::check(&honest, &lying)
 }
 
 #[cfg(test)]

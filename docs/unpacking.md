@@ -6,7 +6,7 @@ This page says how `tailjump unpack` finds the start of the original program, wh
 tailjump unpack packed-program -o original
 ```
 
-**In short:** the 370 static samples of UPX 3.96, 4.2.4, 5.0.0 and 5.3.1 are unpacked with the right OEP and the same segments as the original, also the 196 that were edited after packing. `upx -d` unpacks 41 of those 196. The 72 dynamic programs and the 13 libraries are not unpacked, and none of them gets a wrong answer that is confirmed. All of this is one packer, and programs that were written or chosen for these tests. It says nothing about other packers.
+**In short:** the 370 static samples of UPX 3.96, 4.2.4, 5.0.0 and 5.3.1 are unpacked with the right OEP and the same segments as the original, also the 196 that were edited after packing. `upx -d` unpacks 41 of those 196. The 72 dynamic programs and the 13 libraries are not unpacked, and none of them gets a wrong answer that is confirmed. The [packer of this repository](toypack.md), which is not like UPX, is unpacked too, in its 132 combinations. When it lies about where the program starts, 60 of 640 files get a wrong answer that is confirmed, and [this page says which](#who-can-forge-each-signal). All of this is two packers, one of them our own, and programs that were written or chosen for these tests. It says nothing about other packers.
 
 ## The method
 
@@ -23,18 +23,20 @@ The program goes on after the OEP only to collect evidence. The answer does not 
 
 | Signal | Group | Weight | Found when |
 | --- | --- | --- | --- |
-| `header_entry` | declared | 3 | An ELF header in memory says that the program starts there |
+| `header_entry` | declared | 3 | An ELF header in memory says that the program starts there, and the stack is that of a start |
 | `auxiliary_entry` | declared | 3 | `AT_ENTRY` has the address, and the analysis did not start there |
 | `start_stack` | start | 2 | RSP points to the arguments, the environment and the auxiliary vector |
-| `last_transition` | flow | 2 | It is the last time that execution enters a layer, and nothing older is executed after it |
+| `last_transition` | flow | 2 | It is the last time that execution enters a layer or a place with the state of a start, and nothing older is executed after it. Layers that call each other count as one |
 | `start_code` | code | 1 | The code starts as `_start` does |
 | `sealed` | memory | 0 | The code cannot be written where it is executed |
 | `writer_gone` | memory | 1 | The code that wrote it is not in memory any more |
 | `trampoline` | flow | −2 | It jumps to the next candidate after 16 instructions or fewer, and is not executed again |
+| `incomplete` | flow | −10 | Execution ended up in code that was written after it arrived here |
+| `overtaken` | flow | 0 | Execution left it for good, to another place where a program could start. It cannot be confirmed |
 
-The verdict is `Confirmed` if the best candidate has evidence for it of two groups, no other has the same score, and its snapshot is there. Otherwise it is `Inconclusive` with the reason, or `NothingGenerated`.
+The verdict is `Confirmed` if the best candidate has evidence for it of two groups, one of them is `declared`, `start` or `code`, it is not `overtaken`, no other has the same score, and its snapshot is there. `flow` and `memory` only say that the packer is over, which is true of any function that runs late. Otherwise it is `Inconclusive` with the reason, or `NothingGenerated`.
 
-The weights were chosen before trying the engine on any real packer. The samples of UPX changed one. `sealed` had a weight of 1, and with `last_transition` it was enough for a verdict. In the 48 dynamic samples of UPX 5 the stub looks for the dynamic linker, does not find it and exits. Its second stage was then protected code in the last layer, and it was confirmed as if it were the program. Now `sealed` is in the report and counts nothing. No sample that was right depended on it. The rest of the weights are as they were, and [below](#what-the-evidence-is-worth) is what each signal is worth.
+The weights were chosen before trying the engine on any real packer, except that of `incomplete`, which is more than all the others together ([ADR 0027](adr/0027-what-was-seen-outweighs-what-the-sample-says.md)). The samples of UPX changed one. `sealed` had a weight of 1, and with `last_transition` it was enough for a verdict. In the 48 dynamic samples of UPX 5 the stub looks for the dynamic linker, does not find it and exits. Its second stage was then protected code in the last layer, and it was confirmed as if it were the program. Now `sealed` is in the report and counts nothing. No sample that was right depended on it. The rest of the weights are as they were, and [below](#what-the-evidence-is-worth) is what each signal is worth.
 
 ## The kind of packer
 
@@ -178,7 +180,9 @@ UPX refused 49 combinations of program, release and method. 43 files were equal 
 | --- | --- | ---: | ---: | ---: |
 | `auxiliary_entry` | declared | 0 | 370 | 0 |
 | `header_entry` | declared | 0 | 370 | 0 |
-| `last_transition` | flow | 0 | 318 | 52 |
+| `incomplete` | flow | 107 | 0 | 0 |
+| `last_transition` | flow | 0 | 368 | 2 |
+| `overtaken` | flow | 531 | 0 | 0 |
 | `sealed` | memory | 640 | 370 | 4278 |
 | `start_code` | code | 0 | 313 | 3 |
 | `start_stack` | start | 0 | 370 | 50 |
@@ -188,11 +192,11 @@ UPX refused 49 combinations of program, release and method. 43 files were equal 
 | Without | Right | Inconclusive | Wrong |
 | --- | ---: | ---: | ---: |
 | nothing | 370 | 0 | 0 |
-| declared: what the ELF header and `AT_ENTRY` say | 364 | 4 | 2 |
+| declared: what the ELF header and `AT_ENTRY` say | 368 | 2 | 0 |
 | start: the stack | 370 | 0 | 0 |
 | memory | 370 | 0 | 0 |
 | code | 370 | 0 | 0 |
-| declared and start | 318 | 0 | 52 |
+| declared and start | 311 | 59 | 0 |
 
 ### The types that were reported
 
@@ -203,6 +207,69 @@ UPX refused 49 combinations of program, release and method. 43 files were equal 
 | 5.0.0 | II | 107 | 2 |
 | 5.3.1 | III | 107 | 2 |
 
+### Packed by toypack
+
+| Layers | Decoy | Pages | Kind | Samples | Entry point | Segments | Runs | Deepest layer | Type |
+| ---: | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 1 | no | shared | static | 7 | 7 | 7 | 7 | 3 | II |
+| 1 | no | shared | static-pie | 4 | 4 | 4 | 4 | 3 | II |
+| 1 | no | separate | static | 7 | 7 | 7 | 7 | 3 | II |
+| 1 | no | separate | static-pie | 4 | 4 | 4 | 4 | 3 | II |
+| 1 | yes | shared | static | 7 | 7 | 7 | 7 | 3 | III |
+| 1 | yes | shared | static-pie | 4 | 4 | 4 | 4 | 3 | III |
+| 1 | yes | separate | static | 7 | 7 | 7 | 7 | 3 | III |
+| 1 | yes | separate | static-pie | 4 | 4 | 4 | 4 | 3 | III |
+| 2 | no | shared | static | 7 | 7 | 7 | 7 | 4 | II |
+| 2 | no | shared | static-pie | 4 | 4 | 4 | 4 | 4 | II |
+| 2 | no | separate | static | 7 | 7 | 7 | 7 | 4 | II |
+| 2 | no | separate | static-pie | 4 | 4 | 4 | 4 | 4 | II |
+| 2 | yes | shared | static | 7 | 7 | 7 | 7 | 4 | III |
+| 2 | yes | shared | static-pie | 4 | 4 | 4 | 4 | 4 | III |
+| 2 | yes | separate | static | 7 | 7 | 7 | 7 | 4 | III |
+| 2 | yes | separate | static-pie | 4 | 4 | 4 | 4 | 4 | III |
+| 3 | no | shared | static | 7 | 7 | 7 | 7 | 5 | II |
+| 3 | no | shared | static-pie | 4 | 4 | 4 | 4 | 5 | II |
+| 3 | no | separate | static | 7 | 7 | 7 | 7 | 5 | II |
+| 3 | no | separate | static-pie | 4 | 4 | 4 | 4 | 5 | II |
+| 3 | yes | shared | static | 7 | 7 | 7 | 7 | 5 | III |
+| 3 | yes | shared | static-pie | 4 | 4 | 4 | 4 | 5 | III |
+| 3 | yes | separate | static | 7 | 7 | 7 | 7 | 5 | III |
+| 3 | yes | separate | static-pie | 4 | 4 | 4 | 4 | 5 | III |
+| All | | | | 132 | 132 | 132 | 132 | | |
+
+### Packed by toypack, with lies
+
+| The step that lies | How the program starts | Samples | Right | Inconclusive | Wrong |
+| --- | --- | ---: | ---: | ---: | ---: |
+| before it is written | as UPX leaves it | 80 | 80 | 0 | 0 |
+| before it is written | without header and `AT_ENTRY` | 80 | 80 | 0 | 0 |
+| before it is written | the same, written by two layers | 80 | 80 | 0 | 0 |
+| before it is written | without header, `AT_ENTRY` and `AT_PAGESZ` | 80 | 64 | 16 | 0 |
+| after it is complete | as UPX leaves it | 80 | 80 | 0 | 0 |
+| after it is complete | without header and `AT_ENTRY` | 80 | 50 | 30 | 0 |
+| after it is complete | the same, written by two layers | 80 | 50 | 30 | 0 |
+| after it is complete | without header, `AT_ENTRY` and `AT_PAGESZ` | 80 | 0 | 20 | 60 |
+| All | | 640 | 484 | 96 | 60 |
+
+| Lies | Samples | Right | Inconclusive | Wrong |
+| --- | ---: | ---: | ---: | ---: |
+| none | 40 | 34 | 6 | 0 |
+| `AT_ENTRY` | 40 | 34 | 6 | 0 |
+| code | 40 | 34 | 1 | 5 |
+| header | 40 | 34 | 6 | 0 |
+| stack | 40 | 34 | 1 | 5 |
+| `AT_ENTRY`, code | 40 | 34 | 1 | 5 |
+| `AT_ENTRY`, stack | 40 | 24 | 11 | 5 |
+| header, `AT_ENTRY` | 40 | 34 | 6 | 0 |
+| header, code | 40 | 34 | 1 | 5 |
+| header, stack | 40 | 24 | 11 | 5 |
+| stack, code | 40 | 34 | 1 | 5 |
+| `AT_ENTRY`, stack, code | 40 | 24 | 11 | 5 |
+| header, `AT_ENTRY`, code | 40 | 34 | 1 | 5 |
+| header, `AT_ENTRY`, stack | 40 | 24 | 11 | 5 |
+| header, stack, code | 40 | 24 | 11 | 5 |
+| header, `AT_ENTRY`, stack, code | 40 | 24 | 11 | 5 |
+
 <!-- generated by cargo xtask matrix --write-doc: end -->
 
 ### How to read the evidence
@@ -211,13 +278,60 @@ The first table counts the candidates of the static samples by what they are. Th
 
 * `start_stack` was never at a step of the packer. When the trampoline starts, the stack still has data of the stub, so it tells a trampoline from an OEP. This was not known before measuring it. It is still there at some candidates after the OEP, until the program touches the stack, and those have nothing else.
 * `sealed` was at every candidate, so it tells nothing.
-* `last_transition` is at the OEP of 318 samples. In the other 52 it is at a later candidate, which is a function of the program.
-    * In 50 of those 52, the program itself is in two layers. They are the `table` samples and the programs of UPX, of 3.96 and 4.2.4. The first stage decompresses the code, and the second one corrects the addresses of its calls, which it writes again. So the program goes from one layer to the other each time that it executes a corrected call, 106 times in `table`. The last of those times is the last transition.
-    * The other two are the programs of UPX 5.0.0 and 5.3.1, which begin with a jump. The OEP looks like a trampoline, and the next candidate takes the signal.
-* The best 64 candidates are kept. Those 50 programs in two layers have more, and the ones that are lost include the three steps of the packer. That is why the first column has 640 and not 790.
+* `last_transition` is at the OEP of 368 samples. In the other two, the programs of UPX 5.0.0 and 5.3.1, it is at the next candidate: they begin with a jump, and the OEP looks like a trampoline. In 0.5.0 it was in the wrong place in 52. In 50 of those the program is in two layers, because the second stage of UPX 3.96 and 4.2.4 writes the addresses of its calls again, and execution goes from one layer to the other all the time. Those layers count as one now ([ADR 0027](adr/0027-what-was-seen-outweighs-what-the-sample-says.md)).
+* `incomplete` and `overtaken` are at 638 of the 640 steps of the packer, and at no OEP.
+* The best 64 candidates are kept. The programs in two layers have more, and the ones that are lost include the three steps of the packer. That is why the first column has 640 and not 790.
 * `trampoline` is wrong twice, in two programs of UPX that begin with a jump. The other evidence outweighs it.
 
-The second table decides again without some evidence, with the same rule and the same candidates. `AT_ENTRY` and the ELF header are what a packer can lie about most easily. Without them, two samples are wrong, the ones of UPX that begin with a jump. Without the stack too, 52 are, the same in which `last_transition` is somewhere else: a function of the program gets 3 points, from two groups, and the OEP less. So `last_transition` is only good evidence for a program that is in one layer, and against a packer that lies about `AT_ENTRY`, the header and the stack the verdict can be wrong and confirmed. When the programs stopped shortly after the OEP this could not be seen. The weights are as they were: with all the evidence, no answer changed. It is only an estimate, because the snapshots of the run could have been others.
+The second table decides again without some evidence, with the same rule and the same candidates. It is an estimate: `last_transition` looks at the stack too, and here it is the one of the whole run. So the engine was also run once without the strategies themselves, on the same 370 samples:
+
+| Without | Right | Inconclusive | Wrong |
+| --- | ---: | ---: | ---: |
+| the stack and `AT_ENTRY` | 323 | 47 | 0 |
+| those and the header | 262 | 108 | 0 |
+
+In 0.5.0 the last row of the estimate, without the header, `AT_ENTRY` and the stack, had 52 wrong answers. Now taking evidence away costs answers, and gives none that is false.
+
+### The results on a packer that is not UPX
+
+[`toypack`](toypack.md) is the packer of this repository. It has up to three encrypted layers and a loader, and nothing in common with UPX. `upx -d` is not in its tables because there is nothing of UPX in these files, and a tool that reads the format of a packer has nothing to read. The four releases refused the three files that were tried.
+
+**Without lies, the 132 combinations are right**, and they were with the engine of 0.5.0, before anything was changed: 11 programs, with one to three layers, with and without a decoy, and with each layer in the page of the previous one or in another. Two of the programs generate code of their own after they start.
+
+**With lies**, a step of the packer says that it is the program. There are 16 combinations of four lies, told by two different steps, and the real program is left in four ways: with its header and `AT_ENTRY` in place, without them, without them and written by two layers, and without `AT_PAGESZ` too. That makes 128 ways to pack 5 programs:
+
+| Engine | Right | Inconclusive | Wrong |
+| --- | ---: | ---: | ---: |
+| 0.5.0 | 274 | 77 | 289 |
+| now | 484 | 96 | 60 |
+
+The 60 have one thing in common. The program is complete in memory when the step that lies is executed, and nothing is left of what a Linux program has when it starts, not even a valid stack. Then what was seen is a jump from generated code to other code that was already there, which is what programs do all the time.
+
+When the header of the original is not in memory, no tool can give it back: the rebuilt file has a new one.
+
+### Who can forge each signal
+
+Everything in the memory of a sample was written by the sample, so none of this is proof. What changes is what a lie costs.
+
+| Signal | Who can forge it, and how | What limits it |
+| --- | --- | --- |
+| `header_entry` | Any step, with one write in the header | It needs the stack of a start |
+| `auxiliary_entry` | Any step, with one write in the stack. The kernel puts there the entry of the packed file, which never counts | The same |
+| `start_stack` | Any step, by putting RSP back where the kernel left it. A program can also lose it, if the packer breaks the auxiliary vector | If the real program has it too, the two contradict each other |
+| `start_code` | Any step, with one instruction | It weighs 1 |
+| `last_transition` | It cannot be written. The step has to run last, or the rest of the program has to look like a part of it | The program itself moves it away, unless it has no sign of a start |
+| `writer_gone` | Any step, by unmapping the previous one | It weighs 1, and confirms nothing without a group about the start |
+| `trampoline` | A packer avoids it with 17 instructions, and can cause it by jumping early | It is only against a candidate |
+| `incomplete` | It cannot be caused in the real program unless something is written after it starts, and then executed for good. A step avoids it only if everything was written before it | |
+| `overtaken` | A program can cause it by jumping, later, to something that looks like a start | It takes away an answer and never gives one |
+
+**What can still be forged**, and gives a wrong answer that is confirmed:
+
+* a program that is complete, has no sign of a start, and is reached from a step that has them. Those are the 60;
+* a step that only goes on to the real start, with the stack untouched and in 16 instructions or fewer, or without any jump. That address is a start that works, but it is not the original one;
+* a program that was changed to jump, when it ends, to code that was generated then and that lies.
+
+**What makes the answer inconclusive** is cheaper: two places that look like a start are enough. All the candidates are in the report, and `--oep` takes the one that the analyst chooses.
 
 ### Why dynamic programs and libraries are not unpacked
 
@@ -236,7 +350,7 @@ Both need a dynamic linker in the emulator, and are left for a later version.
 ./dev.sh sh -c 'TAILJUMP_KERNEL_DIFF=1 cargo run --release --locked -p xtask -- matrix'
 ```
 
-It takes about two minutes. It fails if fewer samples are right than what is recorded in `xtask/src/matrix/mod.rs`, and CI runs it. It executes the rebuilt programs, so it asks for the variable and refuses to run as root.
+It takes some minutes, and most of them are for the files of toypack. It fails if fewer samples are right, or more are wrong, than what is recorded in `xtask/src/matrix/mod.rs` and `own.rs`, and CI runs it. It executes the rebuilt programs, so it asks for the variable and refuses to run as root.
 
 ## The report in JSON
 
@@ -318,12 +432,12 @@ So the cost is spread: between 5 and 11 nanoseconds in each instruction, and 20 
 
 * **A program that is unpacked in pieces while it runs** (types V and VI). There is no moment in which all of it is in memory. The dump has what was there when it started, or when the last piece did.
 * **A last layer that works for a long time.** If it executes more than 50 million instructions without a call into new code and without returning to older code, it looks like the program. Only the evidence about how a program starts says otherwise.
-* **A program in two layers.** If the packer writes a part of the program again, such as the addresses of its calls, execution goes from one layer to the other all the time, and `last_transition` is at a function and not at the OEP. The other evidence outweighs it in all the samples, and [it would not without it](#how-to-read-the-evidence).
+* **A program that jumps to code that it wrote, and never comes back.** It is what a packer does, so its true entry point gets `incomplete`, and the verdict is inconclusive. If it calls that code, as a just-in-time compiler does, nothing changes.
 * **Calls back to the packer.** If the program calls code of layer 0 after it starts, as when imports are resolved late, the candidate loses `last_transition`.
 * **Short programs that begin with a jump.** An OEP that jumps at once to a function that is new looks like a trampoline. The evidence about ELF outweighs it.
 * **A trampoline that is not a candidate.** One in the layer of the program that is reached with a direct and near jump is not told apart from it. It is still erased if it led to the program.
-* **A sample that knows the evidence.** Each signal can be imitated: a false ELF header, a stack with the right shape. Imitating several of them at a false address gives a wrong answer that is confirmed. The report has all the candidates for this reason.
+* **A sample that knows the evidence.** Each signal can be imitated, and [the table above](#who-can-forge-each-signal) says how. Most lies end in an inconclusive verdict. A program without any sign of a start, after a step that has them, gives a wrong answer that is confirmed.
 * **Two candidates with the same score.** The verdict is inconclusive, and both are in the report.
 * **What was never in memory** is not in the file: the section table, the symbols, and the parts of the file that are not in a `PT_LOAD`.
 * **Dynamic programs and libraries**, as [above](#why-dynamic-programs-and-libraries-are-not-unpacked).
-* **Other packers.** Only UPX and the programs of this repository were tried.
+* **Other packers.** Only UPX and the packer and the programs of this repository were tried.

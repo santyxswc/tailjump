@@ -750,6 +750,9 @@ fn no_operands(cases: &mut Vec<Case>) {
         case("48 90", nop, W64, &[]),
         case("f2 90", nop, W64, &[]),
         case("0f 1f 00", nop, W64, &[]),
+        case("0f ae e8", Mnemonic::Lfence, W64, &[]),
+        case("0f ae f0", Mnemonic::Mfence, W64, &[]),
+        case("0f ae f8", Mnemonic::Sfence, W64, &[]),
         case("0f 1f 80 00 00 00 00", nop, W64, &[]),
         case("66 2e 0f 1f 84 00 00 00 00 00", nop, W64, &[]),
     ]);
@@ -1059,6 +1062,8 @@ fn vectors(cases: &mut Vec<Case>) {
         ("66 0f 62", Mnemonic::Punpckldq),
         ("66 0f 6c", Mnemonic::Punpcklqdq),
         ("66 0f 61", Mnemonic::Punpcklwd),
+        ("66 0f f2", Mnemonic::Pslld),
+        ("66 0f d2", Mnemonic::Psrld),
         ("66 0f ef", Mnemonic::Pxor),
         ("0f 57", Mnemonic::Pxor),
         ("66 0f 57", Mnemonic::Pxor),
@@ -1071,6 +1076,8 @@ fn vectors(cases: &mut Vec<Case>) {
     cases.extend([
         case("66 0f 70 ca e4", Mnemonic::Pshufd, W128, &[one, two, order]),
         case("0f c6 0b e4", Mnemonic::Shufps, W128, &[one, mem, order]),
+        case("66 0f 72 f1 e4", Mnemonic::Pslld, W128, &[one, order]),
+        case("66 0f 72 d1 e4", Mnemonic::Psrld, W128, &[one, order]),
         case("66 0f 73 f9 e4", Mnemonic::Pslldq, W128, &[one, order]),
         case("66 0f 73 d9 e4", Mnemonic::Psrldq, W128, &[one, order]),
     ]);
@@ -1145,6 +1152,7 @@ pub fn unsupported() -> Vec<(Vec<u8>, &'static str)> {
         ("0f ae 13", "ldmxcsr"),
         ("66 0f d4 c1", "paddq"),
         ("66 0f 73 d1 08", "psrlq"),
+        ("0f f2 c1", "pslld"),
         // The same names with MMX registers.
         ("0f ef c1", "pxor"),
         ("0f 6e c1", "movd"),

@@ -133,7 +133,7 @@ Emulating x86-64 is not new: Unicorn, Qiling, blink and mwemu do it. Repairing a
 
 - **The analyzer is treated as software that processes hostile input.** No `unsafe` of its own, deterministic runs, a limit on every resource, and no path by which the code that handles the sample can open a file or a socket on the host.
 - **Fidelity is measured.** Every supported instruction is compared with the real CPU and with a second emulator, on random states, and the differences that remain are published.
-- **Two tables say where it fails.** One lists what it unpacks and what it does not, across UPX versions, compression methods, tampered headers and a packer written for the purpose. The other lists the techniques by which a sample can tell it is being emulated, and which of them work.
+- **Two tables say where it fails.** One lists what it unpacks and what it does not, across UPX versions, compression methods, tampered headers and a packer written for the purpose. The other lists the techniques by which a sample can tell it is being emulated, and which of them work. Both exist: [what is unpacked and how it fails](docs/unpacking.md), and [what finds the emulator](docs/anti-emulation.md).
 
 Unpacking does not rely on the packer's metadata. The emulator follows every byte the sample writes and later executes, so a header that makes `upx -d` give up changes nothing.
 
@@ -160,7 +160,7 @@ Unpacking does not rely on the packer's metadata. The emulator follows every byt
 
 ## Limitations today
 
-Many. `run` has the [instructions and system calls of this list](docs/support/x86-64-linux.md), so dynamically linked programs do not start, and those that use x87, or most operations with floating-point numbers, stop there. `disasm` is a linear sweep, so data inside code is shown as instructions. `unpack` has only been measured on UPX and on programs written for it, and it only unpacks static programs. What 1.0 will and will not cover is in [ADR 0001](docs/adr/0001-scope-of-1-0.md). In short: 64-bit static ELF files for Linux on x86-64; no Windows or macOS samples, no 32-bit code, no threads, no x87 or AVX.
+Many. `run` has the [instructions and system calls of this list](docs/support/x86-64-linux.md), so dynamically linked programs do not start, and those that use x87, or most operations with floating-point numbers, stop there. `disasm` is a linear sweep, so data inside code is shown as instructions. `unpack` has only been measured on UPX and on [a packer written to deceive it](docs/toypack.md), and it only unpacks static programs. A packer that knows how it decides [can still make it wrong](docs/unpacking.md#who-can-forge-each-signal). What 1.0 will and will not cover is in [ADR 0001](docs/adr/0001-scope-of-1-0.md). In short: 64-bit static ELF files for Linux on x86-64; no Windows or macOS samples, no 32-bit code, no threads, no x87 or AVX.
 
 tailjump is an emulator with declared limits, not a malware sandbox. That a sample unpacks says nothing about whether it is benign.
 

@@ -228,6 +228,31 @@ for program in strings errors stack calls process; do
     [ "$(printf '%s\n' "$output" | head -n 1)" = "$first" ] || die "$program prints $output"
 done
 
+# A program that generates code, at a fixed address and without one.
+nasm -f elf64 -o "$tools/generates.o" src/generates.asm
+ld -o "$out/conformance/generates" "$tools/generates.o"
+ld -pie --no-dynamic-linker -o "$out/conformance/generates-pie" "$tools/generates.o"
+for program in generates generates-pie; do
+    output=$("$out/conformance/$program") || die "$program fails"
+    [ "$output" = 'hello from tailjump' ] || die "$program prints $output"
+done
+
+# The stubs of the packer in testing/toypack. `cargo xtask matrix` packs with
+# them (docs/toypack.md).
+mkdir "$out/toypack"
+for stub in layer loader; do
+    nasm -f bin -i ../testing/toypack/stub/ -o "$out/toypack/$stub.bin" "../testing/toypack/stub/$stub.asm"
+done
+
+# The programs that find out whether they are emulated. `cargo xtask redpills`
+# runs them here and in the emulator (docs/anti-emulation.md).
+mkdir "$out/redpills"
+for source in redpills/*.c; do
+    program=${source#redpills/}
+    # shellcheck disable=SC2086 # the flags are separate words
+    gcc $cflags -D_GNU_SOURCE $static -o "$out/redpills/${program%.c}" "$source"
+done
+
 # The programs that unpack themselves, for the unpacking engine
 # (docs/unpacking.md). Next to each one there is the program that it hides, as it
 # has to be in memory, and a list with its address and its entry point.

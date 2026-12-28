@@ -112,6 +112,7 @@ depends-on = [
     "tailjump-decode-iced",
     "tailjump-elf",
     "tailjump-linux",
+    "toypack",
 ]
 external = ["proc-macro2", "serde_json", "syn"]
 
@@ -135,6 +136,12 @@ external = ["libc"]
 layer = "tool"
 depends-on = ["difftest"]
 external = ["unicorn-engine"]
+
+# The packer that the unpacker is measured with (docs/toypack.md).
+[workspace.metadata.layers.toypack]
+layer = "tool"
+depends-on = ["tailjump-elf"]
+external = []
 
 [profile.dev]
 debug = "line-tables-only"

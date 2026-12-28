@@ -34,10 +34,10 @@ pub const MEMORY: u64 = 0x10_0000;
 pub const OUTPUT_LIMIT: usize = 0x5000;
 
 /// @brief The numbers of the system calls that there are, and one that is not.
-pub const NUMBERS: [u64; 52] = [
+pub const NUMBERS: [u64; 53] = [
     0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 20, 25, 26, 35, 39, 41, 42, 44, 59,
-    60, 63, 77, 89, 96, 97, 102, 104, 107, 108, 110, 158, 186, 201, 218, 228, 230, 231, 257, 267,
-    273, 302, 318, 319, 322, 5000,
+    60, 63, 77, 89, 96, 97, 101, 102, 104, 107, 108, 110, 158, 186, 201, 218, 228, 230, 231, 257,
+    267, 273, 302, 318, 319, 322, 5000,
 ];
 
 /// @brief `writev`, which writes to the outputs as `write` does.
@@ -45,6 +45,10 @@ const WRITEV: u64 = 20;
 
 /// @brief `mremap`. With some flags it is a call that there is not.
 const MREMAP: u64 = 25;
+
+/// @brief `ptrace`. With another request than `PTRACE_TRACEME`, which is 0, it
+/// is a call that there is not.
+const PTRACE: u64 = 101;
 
 /// @brief What each page of the memory is: `Some` with its permissions, or
 /// nothing.
@@ -59,8 +63,9 @@ const PAGES: [Option<Permissions>; 6] = [
 ];
 
 /// @brief The paths at the start of the last page, [`PATH_ROOM`] bytes each.
-pub const PATHS: [&[u8]; 6] = [
+pub const PATHS: [&[u8]; 7] = [
     b"/proc/self/exe",
+    b"/proc/self/status",
     b"/bin/program",
     b"notes",
     b"/etc/passwd",
@@ -265,6 +270,25 @@ fn everything(process: &Process) -> Vec<(Stream, u8)> {
         .collect()
 }
 
+/// @brief Says whether there is a system call with these arguments.
+///
+/// @param number The number.
+///
+/// @param first The first argument.
+///
+/// @param not_counted Whether the process did not count it as unknown, which is
+/// believed for `mremap`.
+///
+/// @return Whether there is.
+fn is_known(number: u64, first: u64, not_counted: bool) -> bool {
+    match number {
+        5000 => false,
+        MREMAP => not_counted,
+        PTRACE => first == 0,
+        _ => NUMBERS.contains(&number),
+    }
+}
+
 impl Session {
     /// @brief Starts a process with two files: its program and `/bin/notes`.
     ///
@@ -358,9 +382,8 @@ impl Session {
         assert!(self.process.files().missing().first().len() <= MissingFiles::KEPT);
         assert!(self.process.network().first().len() <= NetworkRequests::KEPT);
         let number = number % (1 << 32);
-        let known = number != 5000 && NUMBERS.contains(&number);
         let calls = self.process.unknown_calls();
-        let known = known && (number != MREMAP || calls.total() == unknown);
+        let known = is_known(number, arguments[0], calls.total() == unknown);
         assert_eq!(calls.total(), unknown + u64::from(!known));
         assert!(calls.first().len() <= UnknownCalls::KEPT);
 

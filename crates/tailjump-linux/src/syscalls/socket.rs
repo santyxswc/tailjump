@@ -9,8 +9,9 @@
 
 //! @brief The system calls socket, connect and sendto.
 //!
-//! They answer as a machine whose network interfaces are all down: a socket can
-//! be made, and nothing can be reached from it. What the program asks for goes
+//! They answer as a machine whose network interfaces are all down but the one
+//! that leads to itself, where nobody listens: a socket can be made, and nothing
+//! can be reached from it. What the program asks for goes
 //! to [`Process::network`](crate::process::Process::network).
 
 use alloc::vec;
@@ -31,7 +32,7 @@ pub const SOCKET: SystemCall = SystemCall {
 /// @brief The entry of `connect`.
 pub const CONNECT: SystemCall = SystemCall {
     number: 42,
-    support: "nothing can be reached",
+    support: "nothing can be reached; TCP to 127.0.0.0/8 is refused, as where nobody listens",
     run: connect,
 };
 
@@ -181,6 +182,14 @@ fn unreachable_because(socket: Socket, bytes: &[u8]) -> Errno {
             _ => Errno::Enoent,
         },
         _ if socket.family == UNIX => Errno::Einval,
+        // An IPv4 address of this machine: 127.0.0.0/8 and 0.0.0.0.
+        Some(INET)
+            if socket.stream
+                && matches!(bytes.get(4..8), Some([127, ..] | [0, 0, 0, 0]))
+                && socket.family == INET =>
+        {
+            Errno::Econnrefused
+        }
         Some(family) if family == socket.family => Errno::Enetunreach,
         _ => Errno::Eafnosupport,
     }

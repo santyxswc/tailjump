@@ -26,7 +26,7 @@ use crate::evidence::Evidence;
 use crate::layer::{Layer, LayerRegion, LayerSummary, Transition};
 use crate::limits::{AnalysisLimit, AnalysisLimits};
 use crate::shadow::{
-    EXECUTED, FRESH, Frames, Full, LAYER, LAYERS, PAGE_BYTES, Place, Shadow, Shadows, split,
+    EXECUTED, FRESH, Frames, Full, LAYER, LAYERS, PAGE_BYTES, Place, Shadow, Shadows, Writer, split,
 };
 use crate::verdict::Doubt;
 
@@ -540,7 +540,7 @@ impl Tracker {
         &mut self,
         arrival: &Arrival,
         executed: u64,
-        writer: Option<u64>,
+        writer: Option<Writer>,
         most: usize,
         judge: impl FnOnce(&Candidate) -> (Vec<Evidence>, i32),
     ) -> Result<u16, AnalysisLimit> {
@@ -564,7 +564,8 @@ impl Tracker {
             transfer: arrival.transfer,
             executed,
             enters,
-            writer,
+            writer: writer.map(|writer| writer.instruction),
+            written: writer.map(|writer| writer.epoch),
             returned: false,
             left: None,
             evidence: Vec::new(),
@@ -763,7 +764,12 @@ impl Tracker {
             if let Some(number) = number {
                 shadow.address = Some(number << 12);
             }
-            lost = shadow.write(span.offset, span.length, layer, instruction, &self.frames);
+            lost = shadow.write(
+                (span.offset, span.length),
+                layer,
+                (instruction, self.epoch),
+                &self.frames,
+            );
         }
         if lost != 0
             && let Some(counters) = self.counters.get_mut(usize::from(lost))
@@ -803,8 +809,8 @@ impl Tracker {
     ///
     /// @param layer The layer.
     ///
-    /// @return Its address, or `None` if nobody was seen writing.
-    pub fn writer(&self, space: &AddressSpace, address: u64, layer: u8) -> Option<u64> {
+    /// @return The instruction, or `None` if nobody was seen writing.
+    pub fn writer(&self, space: &AddressSpace, address: u64, layer: u8) -> Option<Writer> {
         let version = space.page_at(address).ok()?;
         self.shadows.of(version.page)?.writer(layer)
     }

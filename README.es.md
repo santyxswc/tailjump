@@ -133,7 +133,7 @@ Emular x86-64 no es nuevo: lo hacen Unicorn, Qiling, blink y mwemu. Reparar un a
 
 - **El analizador se trata como software que procesa entradas hostiles.** Sin `unsafe` propio, con ejecuciones deterministas, con un límite para cada recurso y sin ningún camino por el que el código que maneja la muestra pueda abrir un archivo o un socket en la máquina real.
 - **La fidelidad se mide.** Cada instrucción soportada se compara con la CPU real y con un segundo emulador, sobre estados aleatorios, y las diferencias que queden se publican.
-- **Dos tablas dicen dónde falla.** Una lista qué desempaqueta y qué no, entre versiones de UPX, métodos de compresión, cabeceras alteradas y un packer escrito para la ocasión. La otra lista las técnicas con las que una muestra puede saber que la están emulando, y cuáles funcionan.
+- **Dos tablas dicen dónde falla.** Una lista qué desempaqueta y qué no, entre versiones de UPX, métodos de compresión, cabeceras alteradas y un packer escrito para la ocasión. La otra lista las técnicas con las que una muestra puede saber que la están emulando, y cuáles funcionan. Las dos existen: [qué se desempaqueta y cómo falla](docs/unpacking.md) y [qué descubre al emulador](docs/anti-emulation.md), en inglés.
 
 El desempaquetado no depende de los metadatos del packer. El emulador sigue cada byte que la muestra escribe y después ejecuta, así que una cabecera que hace rendirse a `upx -d` no cambia nada.
 
@@ -160,7 +160,7 @@ El desempaquetado no depende de los metadatos del packer. El emulador sigue cada
 
 ## Limitaciones hoy
 
-Muchas. `run` tiene las [instrucciones y syscalls de esta lista](docs/support/x86-64-linux.md), así que los programas enlazados dinámicamente no arrancan, y los que usan x87, o la mayoría de las operaciones con números de coma flotante, se detienen ahí. `disasm` es un barrido lineal, así que los datos que haya dentro del código aparecen como instrucciones. `unpack` solo se ha medido con UPX y con programas escritos para probarlo, y solo desempaqueta programas estáticos. Lo que la 1.0 cubrirá y lo que no está en el [ADR 0001](docs/adr/0001-scope-of-1-0.md). En resumen: archivos ELF estáticos de 64 bits para Linux en x86-64; sin muestras de Windows ni de macOS, sin código de 32 bits, sin hilos y sin x87 ni AVX.
+Muchas. `run` tiene las [instrucciones y syscalls de esta lista](docs/support/x86-64-linux.md), así que los programas enlazados dinámicamente no arrancan, y los que usan x87, o la mayoría de las operaciones con números de coma flotante, se detienen ahí. `disasm` es un barrido lineal, así que los datos que haya dentro del código aparecen como instrucciones. `unpack` solo se ha medido con UPX y con [un packer escrito para engañarlo](docs/toypack.md), y solo desempaqueta programas estáticos. Un packer que sepa cómo decide [todavía puede hacer que se equivoque](docs/unpacking.md#who-can-forge-each-signal). Lo que la 1.0 cubrirá y lo que no está en el [ADR 0001](docs/adr/0001-scope-of-1-0.md). En resumen: archivos ELF estáticos de 64 bits para Linux en x86-64; sin muestras de Windows ni de macOS, sin código de 32 bits, sin hilos y sin x87 ni AVX.
 
 tailjump es un emulador con límites declarados, no un sandbox de malware. Que una muestra se desempaquete no dice nada de si es benigna.
 

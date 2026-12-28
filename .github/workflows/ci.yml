@@ -313,6 +313,13 @@ jobs:
             ./dev.sh sh -c 'TAILJUMP_KERNEL_DIFF=1 cargo run --release --locked -p xtask -- matrix'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # What finds the emulator and what does not. It fails if a result is not the
+      # recorded one, also if it is better.
+      - name: Look for the emulator from inside
+        run: |
+          ./dev.sh sh -c 'TAILJUMP_KERNEL_DIFF=1 cargo run --release --locked -p xtask -- redpills' |
+            tee -a "$GITHUB_STEP_SUMMARY"
+
   dependencies:
     name: Dependencies
     runs-on: ubuntu-24.04

@@ -51,6 +51,9 @@ const BLOCK: u64 = 4096;
 fn stat(context: &mut Context<'_>, arguments: &[u64; 6]) -> Answer {
     let [path, address, ..] = *arguments;
     let path = open::path(context, path)?;
+    if open::made(context, &path).is_some() {
+        return write(context, address, &Status::MADE);
+    }
     let object = context.process.files.look_up(&path)?.object;
     let size = context.space.object_size(object)?;
     write(context, address, &Status::file(object, size))
@@ -66,6 +69,9 @@ fn stat(context: &mut Context<'_>, arguments: &[u64; 6]) -> Answer {
 fn lstat(context: &mut Context<'_>, arguments: &[u64; 6]) -> Answer {
     let [name, address, ..] = *arguments;
     let path = open::path(context, name)?;
+    if open::made(context, &path).is_some() {
+        return write(context, address, &Status::MADE);
+    }
     if context.process.files.look_up(&path)?.link.is_none() {
         return stat(context, arguments);
     }
@@ -104,7 +110,12 @@ fn fstat(context: &mut Context<'_>, arguments: &[u64; 6]) -> Answer {
             mode: 0o140_777,
             ..pipe(1004)
         },
-        Descriptor::File(OpenFile { object, mode, .. }) => {
+        Descriptor::File(OpenFile {
+            object,
+            mode,
+            holds,
+            ..
+        }) => {
             let file = Status::file(*object, context.space.object_size(*object)?);
             if *mode == Mode::ReadWrite {
                 Status {
@@ -113,6 +124,8 @@ fn fstat(context: &mut Context<'_>, arguments: &[u64; 6]) -> Answer {
                     links: 0,
                     ..file
                 }
+            } else if *holds {
+                Status::MADE
             } else {
                 file
             }
@@ -136,6 +149,15 @@ struct Status {
 }
 
 impl Status {
+    /// @brief A file of `/proc`, which has no size.
+    const MADE: Self = Self {
+        device: PROC,
+        inode: 1006,
+        mode: 0o100_444,
+        links: 1,
+        size: 0,
+    };
+
     /// @brief Describes a file that was given to the process.
     ///
     /// @param object Its bytes.

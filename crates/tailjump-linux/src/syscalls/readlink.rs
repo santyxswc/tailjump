@@ -96,6 +96,10 @@ fn check(size: u64) -> Result<(), Errno> {
 ///
 /// @return The bytes written, or why none was.
 fn give(context: &mut Context<'_>, path: &[u8], buffer: u64, size: u64) -> Answer {
+    // It is a file and not a link.
+    if open::made(context, path).is_some() {
+        return Err(Errno::Einval.into());
+    }
     let link = context.process.files.look_up(path)?.link;
     let link = link.ok_or(Errno::Einval)?;
     let fits = usize::try_from(size & 0xffff_ffff).unwrap_or(usize::MAX);

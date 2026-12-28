@@ -157,6 +157,8 @@ TAILJUMP_SECCOMP=unconfined ./dev.sh sh -c \
 
 `matrix` unpacks every packed sample, compares the result with the original program and runs it. It fails if fewer samples are right than what `RECORDED` says in `xtask/src/matrix/mod.rs`. If a change makes the numbers better, or adds samples, write the tables of [docs/unpacking.md](docs/unpacking.md) again with `matrix --write-doc`. A number that gets worse is recorded only with its explanation there.
 
+It also packs some samples with [`toypack`](docs/toypack.md), the packer of this repository, with and without lies about where the program starts. To add a way to pack, add an option to `testing/toypack` and its combinations to `xtask/src/matrix/own.rs`. The engine is never changed to make a variant pass: first find out why it fails, and write it down.
+
 After adding an instruction or a system call, write the list of `docs/support` again. CI fails if it is out of date:
 
 ```sh
@@ -174,6 +176,21 @@ After a change to the run loop, the memory or the decoder, compare its speed wit
 ```sh
 ./dev.sh cargo run --release --locked -p tailjump --example run_speed
 ```
+
+### Programs that look for the emulator
+
+`samples/redpills` has one C program for each technique of [docs/anti-emulation.md](docs/anti-emulation.md). To add one:
+
+1. Write `samples/redpills/NAME.c` with one technique. It ends with one of the functions of `redpill.h`: `real()`, `emulated(why)`, or `unknown(why)` if it could not find out. `samples/build.sh` finds it.
+2. It has to say `real` on real processors, also in the machines of the CI, which are virtual. If it measures time, noise and pauses can only make it say `real`: compare with a limit on one side, and add the program to the table of [docs/anti-emulation.md](docs/anti-emulation.md#what-real-means-on-a-real-processor).
+3. Add its row to `xtask/src/redpills/rows.rs`, with the result that was measured and what closing the gap would cost.
+4. Write the table again:
+
+```sh
+./dev.sh sh -c 'TAILJUMP_KERNEL_DIFF=1 cargo run --release --locked -p xtask -- redpills --write-doc'
+```
+
+It fails if a result is not the recorded one, also when the emulator is better than it was. A technique that starts to find the emulator is never removed from the table.
 
 ## Commits and pull requests
 

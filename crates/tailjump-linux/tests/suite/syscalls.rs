@@ -99,6 +99,7 @@ fn the_table_has_a_name_for_each_number_and_no_number_twice() {
         (89, "readlink"),
         (96, "gettimeofday"),
         (97, "getrlimit"),
+        (101, "ptrace"),
         (102, "getuid"),
         (104, "getgid"),
         (107, "geteuid"),
@@ -241,6 +242,25 @@ fn a_strict_process_ends_at_an_unknown_call() {
     let end = linux.try_call(0xffff_ffff_0000_0039, &[]);
     assert!(matches!(end, Err(End::Unknown(call)) if call.number == 57));
     assert_eq!(linux.process.unknown_calls().total(), 1);
+}
+
+#[test]
+fn the_random_calls_have_every_number_of_the_table() {
+    let table = TABLE.iter().map(|call| u64::from(call.number));
+    assert_eq!(table.chain([5000]).collect::<Vec<_>>(), NUMBERS);
+}
+
+#[test]
+fn ptrace_is_only_known_with_the_request_that_there_is() {
+    // Found by the fuzz target `syscall`, whose model did not have the call.
+    let mut session = Session::new(false);
+    for request in [0, 0, 16, 1 << 32] {
+        let flow = session.check(101, [request, 0, 0, 0, 0, 0]);
+        assert_eq!(flow, ControlFlow::Continue(()), "{request:#x}");
+    }
+    let mut strict = Session::new(true);
+    assert!(strict.check(101, [0; 6]).is_continue());
+    assert!(strict.check(101, [16, 0, 0, 0, 0, 0]).is_break());
 }
 
 #[test]

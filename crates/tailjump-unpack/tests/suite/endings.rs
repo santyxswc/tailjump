@@ -100,6 +100,7 @@ fn everything_that_is_said_has_a_text() {
         tailjump_unpack::AnalysisLimit::Candidates.to_string(),
         tailjump_unpack::Doubt::LittleEvidence.to_string(),
         tailjump_unpack::Doubt::Tie.to_string(),
+        tailjump_unpack::Doubt::Contradicted.to_string(),
         tailjump_unpack::Doubt::NoSnapshot.to_string(),
         tailjump_unpack::Doubt::Unfinished.to_string(),
         tailjump_unpack::DumpTooLarge { limit: 5 }.to_string(),

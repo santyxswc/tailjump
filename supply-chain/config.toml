@@ -34,6 +34,9 @@ criteria = "safe-to-run"
 [policy.oracle-unicorn]
 criteria = "safe-to-run"
 
+[policy.toypack]
+criteria = "safe-to-run"
+
 [[exemptions.aho-corasick]]
 version = "1.1.5"
 criteria = "safe-to-run"

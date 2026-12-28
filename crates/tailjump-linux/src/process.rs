@@ -243,6 +243,8 @@ pub struct Process {
     pub(crate) limits: ResourceLimits,
     /// @brief What it asked of the network.
     pub(crate) network: NetworkRequests,
+    /// @brief Whether it asked to be traced by its parent.
+    pub(crate) traced: bool,
 }
 
 impl Process {
@@ -275,6 +277,7 @@ impl Process {
             signals: Signals::default(),
             limits: ResourceLimits::default(),
             network: NetworkRequests::default(),
+            traced: false,
         }
     }
 

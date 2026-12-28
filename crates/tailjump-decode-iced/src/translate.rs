@@ -138,8 +138,10 @@ fn vector(code: Code) -> Option<(Mnemonic, Width)> {
         Code::Pmovmskb_r32_xmm | Code::Pmovmskb_r64_xmm => Mnemonic::Pmovmskb,
         Code::Por_xmm_xmmm128 | Code::Orps_xmm_xmmm128 | Code::Orpd_xmm_xmmm128 => Mnemonic::Por,
         Code::Pshufd_xmm_xmmm128_imm8 => Mnemonic::Pshufd,
+        Code::Pslld_xmm_imm8 | Code::Pslld_xmm_xmmm128 => Mnemonic::Pslld,
         Code::Pslldq_xmm_imm8 => Mnemonic::Pslldq,
         Code::Psubb_xmm_xmmm128 => Mnemonic::Psubb,
+        Code::Psrld_xmm_imm8 | Code::Psrld_xmm_xmmm128 => Mnemonic::Psrld,
         Code::Psrldq_xmm_imm8 => Mnemonic::Psrldq,
         Code::Punpckhbw_xmm_xmmm128 => Mnemonic::Punpckhbw,
         Code::Punpckhdq_xmm_xmmm128 => Mnemonic::Punpckhdq,
@@ -210,8 +212,10 @@ fn mnemonic(mnemonic: Iced) -> Option<Mnemonic> {
         Iced::Jmp => Mnemonic::Jmp,
         Iced::Lea => Mnemonic::Lea,
         Iced::Leave => Mnemonic::Leave,
+        Iced::Lfence => Mnemonic::Lfence,
         Iced::Lodsb | Iced::Lodsw | Iced::Lodsd | Iced::Lodsq => Mnemonic::Lods,
         Iced::Loop => Mnemonic::Loop,
+        Iced::Mfence => Mnemonic::Mfence,
         Iced::Mov => Mnemonic::Mov,
         Iced::Movsb | Iced::Movsw | Iced::Movsd | Iced::Movsq => Mnemonic::Movs,
         Iced::Movsx | Iced::Movsxd => Mnemonic::Movsx,
@@ -229,6 +233,7 @@ fn mnemonic(mnemonic: Iced) -> Option<Mnemonic> {
         Iced::Ror => Mnemonic::Ror,
         Iced::Sar => Mnemonic::Sar,
         Iced::Sbb => Mnemonic::Sbb,
+        Iced::Sfence => Mnemonic::Sfence,
         Iced::Scasb | Iced::Scasw | Iced::Scasd | Iced::Scasq => Mnemonic::Scas,
         Iced::Shl | Iced::Sal => Mnemonic::Shl,
         Iced::Shld => Mnemonic::Shld,
@@ -417,7 +422,9 @@ fn immediate(instruction: &Instruction, index: u32, mnemonic: Mnemonic) -> Optio
             | Mnemonic::Btr
             | Mnemonic::Bts
             | Mnemonic::Pshufd
+            | Mnemonic::Pslld
             | Mnemonic::Pslldq
+            | Mnemonic::Psrld
             | Mnemonic::Psrldq
             | Mnemonic::Ret
             | Mnemonic::Rol

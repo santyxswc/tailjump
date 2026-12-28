@@ -53,6 +53,7 @@ pub mod exec;
 pub mod files;
 mod limits;
 pub mod network;
+mod proc;
 pub mod process;
 pub mod random;
 pub mod raw;

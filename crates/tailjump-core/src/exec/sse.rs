@@ -201,6 +201,30 @@ impl Executor<'_> {
         Ok(Flow::Next)
     }
 
+    /// @brief A shift of each element, by a constant or by the lower half of a
+    /// vector.
+    ///
+    /// @param operation The operation.
+    ///
+    /// @return Where execution goes.
+    ///
+    /// @retval `Err(StepError)` It was not executed.
+    pub(super) fn shift_elements(
+        &mut self,
+        operation: fn(u128, u64) -> u128,
+    ) -> Result<Flow, StepError> {
+        let [Operand::Xmm(to), from] = self.inst.operands() else {
+            return Err(self.unsupported());
+        };
+        let by = match from {
+            Operand::Imm(by) => by.cast_unsigned(),
+            _ => super::packed::low(self.read_vector(from, true)?),
+        };
+        let result = operation(self.cpu.xmm(*to), by);
+        self.cpu.set_xmm(*to, result);
+        Ok(Flow::Next)
+    }
+
     /// @brief A shift of a vector by a constant.
     ///
     /// @param operation The operation.
