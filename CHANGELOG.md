@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-28
+
 ### Added
 
 - `docs/evaluation.md`: tailjump next to `upx -d`, upx-recovery-tool, upx-unpacker and Qiling, on the same samples and with the same judge, with the reason of each kind of failure and what the others do better. `sh samples/compare/run.sh` repeats it, in an image apart that has the tools pinned, and a workflow does it once a week.
@@ -18,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `docs/labbook.md`: every group of the results as solved, not solved with its cause, or out of scope. `cargo xtask labbook` makes it from the tables, and fails if a gap has no cause.
 - `demo/demo.sh`, two demonstrations that print their commands: a file that `upx -d` refuses, and a YARA rule before and after. The CI repeats them and compares what they print.
 - `cargo xtask links` checks the links between the documents, without network.
+- Each of the twelve fuzz targets had over 25 hours of processor time before this version, counted by the ledger, without a failure.
 - The ten crates are on crates.io, from 0.7.0 on: `cargo install tailjump-cli --locked`. The registry accepts new versions only from the publishing workflow.
 
 ### Changed
@@ -171,7 +174,8 @@ The first release. tailjump inspects x86-64 ELF files for Linux. It does not emu
 - `tailjump`, the library behind the command.
 - A static binary for Linux on x86-64 and on arm64. Each archive has a CycloneDX bill of materials and signed provenance, and the build is reproducible.
 
-[Unreleased]: https://github.com/santyxswc/tailjump/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/santyxswc/tailjump/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/santyxswc/tailjump/compare/v0.7.0...v1.0.0
 [0.7.0]: https://github.com/santyxswc/tailjump/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/santyxswc/tailjump/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/santyxswc/tailjump/compare/v0.4.0...v0.5.0

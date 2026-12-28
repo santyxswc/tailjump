@@ -190,7 +190,7 @@ The proofs are next to the code, in `proofs.rs`, and only Kani compiles them. Th
 
 Every change to that code runs each target for a minute. Once a week each one has half an hour in four processes, and starts from what the other campaigns found, which is kept in the cache of the CI. What breaks a target is uploaded, and gets a test.
 
-**The hours are counted and not promised.** Each campaign writes the processor time that the kernel counted for each target, with its executions and whether it failed, and adds it to those of the campaigns before. The table is in the summary of the [last campaign](https://github.com/santyxswc/tailjump/actions/workflows/fuzz.yml), and its lines are the artifact `fuzz-ledger`, which has the commit of each one. Version 1.0 asks for 24 hours for each target without an open failure. A campaign can be started by hand with a longer time, five and a half hours at most, because a job ends after six:
+**The hours are counted and not promised.** Each campaign writes the processor time that the kernel counted for each target, with its executions and whether it failed, and adds it to those of the campaigns before. The table is in the summary of the [last campaign](https://github.com/santyxswc/tailjump/actions/workflows/fuzz.yml), and its lines are the artifact `fuzz-ledger`, which has the commit of each one. Version 1.0 asked for 24 hours for each target without an open failure, and when it was released each of the twelve had between 25.3 and 25.7, in two campaigns (runs 52313586885 and 52374165943), with no failure. A campaign can be started by hand with a longer time, five and a half hours at most, because a job ends after six:
 
 ```sh
 gh workflow run fuzz.yml --ref main -f seconds=19800 -f workers=4

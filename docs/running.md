@@ -34,12 +34,12 @@ What `samples/run.sh` finds in each kind of sample:
 | The same, packed with UPX 3.96, 4.2.4, 5.0.0 or 5.3.1 | It unpacks itself, and exits with the same code and output as on a real processor. [`tailjump unpack`](unpacking.md) rebuilds it | |
 | C with glibc, static | The same. They ask for `rseq`, which does not exist here, and go on without it. With `--strict-syscalls` they stop there. With `LANG=C.UTF-8` they stop at `pminub`, exit code 6 | `rseq`, `pminub` |
 | The programs of UPX themselves, packed by their authors | The same. Since 4.2.4 they calculate their progress with floating-point numbers | |
-| `float.c`, which prints a floating-point number | Stops at the first instruction of x87, exit code 6: `fld` with musl, and `fnstcw` with glibc | x87, which 1.0 will not have |
+| `float.c`, which prints a floating-point number | Stops at the first instruction of x87, exit code 6: `fld` with musl, and `fnstcw` with glibc | x87, which 1.0 does not have |
 | Dynamically linked | Does not start, exit code 6 | The interpreter |
 | The same, packed with UPX | Exits with code 127, which is what the stub does when it cannot open the interpreter. [`tailjump unpack`](unpacking.md#how-a-dynamic-program-is-unpacked) rebuilds it | The interpreter |
 | C with glibc, static and position-independent | Stops at `paddq`, exit code 6, while it relocates itself | That instruction |
 | Rust with the standard library, static | Its runtime calls `poll` before `main`, gets `ENOSYS` and aborts. `tgkill` does not exist here either, so it ends in a privileged instruction, killed by `SIGSEGV`. The position-independent one stops before, at `paddq` | `poll`, and what comes later was not seen |
-| Go, static | Stops at `addsd`, exit code 6, after 26,639 instructions and 18 system calls, when it has asked for the memory of its heap. Its scheduler comes later, and needs threads | `addsd`, `sched_getaffinity`, and `clone` and `futex`, which 1.0 will not have |
+| Go, static | Stops at `addsd`, exit code 6, after 26,639 instructions and 18 system calls, when it has asked for the memory of its heap. Its scheduler comes later, and needs threads | `addsd`, `sched_getaffinity`, and `clone` and `futex`, which 1.0 does not have |
 | Shared libraries, run as if they were programs | Killed by `SIGSEGV`, or by `SIGTRAP` if they are packed. They are not meant to be started | |
 
 The programs of glibc are few. It is less evidence than the one about musl. What stops a program does not matter for unpacking it: those of Rust and Go [are unpacked](unpacking.md#programs-in-go-in-rust-and-with-glibc) like the others.
