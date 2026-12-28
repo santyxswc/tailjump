@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-28
+
+tailjump now unpacks dynamically linked programs up to the hand-off to their dynamic linker, and static programs of Go, Rust and glibc. It is measured against a packer of its own that lies about the entry point, against UPX with a changed stub, and against 35 techniques that find an emulator.
+
 ### Added
 
 - `toypack`, a packer of this repository to measure the unpacker with: one to three encrypted layers, a decoy, and a loader that can lie about where the program starts. It is a tool for the tests and is not published. `docs/toypack.md` has its format.
@@ -122,7 +126,8 @@ The first release. tailjump inspects x86-64 ELF files for Linux. It does not emu
 - `tailjump`, the library behind the command.
 - A static binary for Linux on x86-64 and on arm64. Each archive has a CycloneDX bill of materials and signed provenance, and the build is reproducible.
 
-[Unreleased]: https://github.com/santyxswc/tailjump/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/santyxswc/tailjump/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/santyxswc/tailjump/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/santyxswc/tailjump/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/santyxswc/tailjump/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/santyxswc/tailjump/compare/v0.2.0...v0.3.0
