@@ -166,7 +166,7 @@ dependencies = [
 
 [[package]]
 name = "tailjump"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "serde",
  "tailjump-core",
@@ -180,11 +180,11 @@ dependencies = [
 
 [[package]]
 name = "tailjump-core"
-version = "0.6.0"
+version = "0.7.0"
 
 [[package]]
 name = "tailjump-decode-iced"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "iced-x86",
  "tailjump-core",
@@ -192,7 +192,7 @@ dependencies = [
 
 [[package]]
 name = "tailjump-elf"
-version = "0.6.0"
+version = "0.7.0"
 
 [[package]]
 name = "tailjump-fuzz"
@@ -211,7 +211,7 @@ dependencies = [
 
 [[package]]
 name = "tailjump-linux"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "tailjump-core",
  "tailjump-elf",
@@ -219,21 +219,21 @@ dependencies = [
 
 [[package]]
 name = "tailjump-trace"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "tailjump-core",
 ]
 
 [[package]]
 name = "tailjump-unpack"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "tailjump-core",
 ]
 
 [[package]]
 name = "tailjump-unpack-elf"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "tailjump-core",
  "tailjump-elf",
