@@ -119,7 +119,7 @@ The [threat model](threat-model.md) has what each boundary protects, and the tes
 
 ## Where another system would fit
 
-1.0 only analyzes Linux programs, and only runs on Linux. [ADR 0008](adr/0008-one-platform-now-seams-for-the-others.md) says why some doors were left open. This is what is there today, and how each thing was looked at.
+1.0 only analyzes Linux programs, and only runs on Linux. [ADR 0008](adr/0008-one-platform-now-seams-for-the-others.md) says why some doors were left open, and [ADR 0041](adr/0041-no-platform-trait-before-a-second-platform.md) which ones they are. This is what is there today, and how each thing was looked at.
 
 **What does not know ELF or Linux:**
 
@@ -139,7 +139,7 @@ The first one finds nothing, and the second one finds comments.
 
 **What is not as open as it looks:**
 
-* **There is no `Platform`.** ADR 0008 decided to have a trait with that name, to bundle the loader, the system, the evidence and the rebuilder, with two implementations: ELF files and shellcode. It was not written. `tailjump` names the crates of Linux directly, and shellcode is a different way to start the same simulated Linux. So the seam is between crates and not inside `tailjump`, and a second system would have to change that crate.
+* **There is no `Platform`.** ADR 0008 wanted a trait with that name, to bundle the loader, the system, the evidence and the rebuilder. [ADR 0041](adr/0041-no-platform-trait-before-a-second-platform.md) leaves it for the day when there is a second platform, because with one implementation its shape would be a guess. `tailjump` names the crates of Linux directly, and shellcode is a different way to start the same simulated Linux. So the seam is between crates and not inside `tailjump`, and a second system would have to change that crate.
 * **The engine asks about dynamic linkers.** `System::is_hand_off` exists because of Linux. A system without them does not have to implement it.
 * **The memory behaves as that of Linux where systems differ**, as when a change of permissions fails in the middle of a range.
 * **The processor only has 64-bit mode**, and says that it is one model, an AMD Athlon 64 of the first generation, whatever the system is ([ADR 0021](adr/0021-cpuid-as-a-contract.md)).

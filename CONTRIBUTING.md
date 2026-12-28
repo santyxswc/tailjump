@@ -57,7 +57,7 @@ Every link between the documents has to lead somewhere. The check needs no netwo
 ./dev.sh cargo xtask links
 ```
 
-[`docs/labbook.md`](docs/labbook.md) is made from the tables of `docs/unpacking.md` and `docs/anti-emulation.md`. After they change, write it again with `./dev.sh cargo xtask labbook --write-doc`. A group that is not all right needs its cause in `xtask/src/labbook/causes.rs`.
+[`docs/labbook.md`](docs/labbook.md) is made from the tables of `docs/unpacking.md` and `docs/anti-emulation.md`. After they change, write it again with `./dev.sh cargo xtask labbook --write-doc`. The CI writes all of these again from its own run, and fails if one is different. A group that is not all right needs its cause in `xtask/src/labbook/causes.rs`.
 
 [`demo/unpack.txt`](demo/README.md) is what the demonstration prints. If a change of the report changes it, make it again.
 

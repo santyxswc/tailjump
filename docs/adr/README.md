@@ -11,7 +11,7 @@ Decisions that shape tailjump, written in the [MADR](https://adr.github.io/madr/
 | [0005](0005-reference-cpus-are-test-only.md) | Check fidelity against two reference CPUs that never leave the tests |
 | [0006](0006-own-elf-parser-that-accepts-what-the-kernel-loads.md) | Parse ELF with an own parser that accepts what the Linux kernel loads |
 | [0007](0007-documentation-tags-inside-rustdoc.md) | Document code with explicit tags inside rustdoc comments |
-| [0008](0008-one-platform-now-seams-for-the-others.md) | Support Linux only in 1.0 and keep the seams open for other platforms |
+| [0008](0008-one-platform-now-seams-for-the-others.md) | Support Linux only in 1.0 and keep the seams open for other platforms. Superseded in part by [0041](0041-no-platform-trait-before-a-second-platform.md) |
 | [0009](0009-development-tools-in-containers-without-network.md) | Run every development tool in a container without network access |
 | [0010](0010-memory-as-objects-and-mappings.md) | Model memory as objects and the mappings that point at them |
 | [0011](0011-iced-x86-behind-an-adapter.md) | Decode with iced-x86, behind an adapter that also writes the text |
@@ -41,5 +41,6 @@ Decisions that shape tailjump, written in the [MADR](https://adr.github.io/madr/
 | [0038](0038-count-the-fuzzing-that-was-done.md) | Count the processor time of the fuzzing that was done, and do not promise it |
 | [0039](0039-the-least-number-of-cases-is-for-each-encoding.md) | Ask for a least number of cases for each encoding, and not for each instruction |
 | [0040](0040-a-demonstration-that-is-text.md) | Show the tool with a script and its output as text |
+| [0041](0041-no-platform-trait-before-a-second-platform.md) | Keep the boundary between crates as the seam, and write no `Platform` trait before there is a second platform |
 
-A record is not edited once accepted, except to fix errors. A decision that changes gets a new record that supersedes the old one.
+A record is not edited once accepted, except to fix errors. A decision that changes gets a new record that supersedes the old one, and the status of the old one says so.

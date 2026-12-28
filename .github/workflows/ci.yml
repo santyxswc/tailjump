@@ -418,18 +418,27 @@ jobs:
           ./dev.sh cargo test --locked -p tailjump-unpack-elf --test suite samples
           -- --ignored
       # The result of the project: each packed sample against the program that it
-      # was before. It fails if fewer are right than what is recorded.
+      # was before. It fails if fewer are right than what is recorded. This step
+      # and the next ones write their tables in docs/, and the last one compares.
       - name: Unpack each packed sample and compare it with the original
         run: |
-          ./dev.sh sh -c 'TAILJUMP_KERNEL_DIFF=1 cargo run --release --locked -p xtask -- matrix' |
+          ./dev.sh sh -c 'TAILJUMP_KERNEL_DIFF=1 cargo run --release --locked -p xtask -- matrix --write-doc' |
             tee -a "$GITHUB_STEP_SUMMARY"
 
       # What finds the emulator and what does not. It fails if a result is not the
       # recorded one, also if it is better.
       - name: Look for the emulator from inside
         run: |
-          ./dev.sh sh -c 'TAILJUMP_KERNEL_DIFF=1 cargo run --release --locked -p xtask -- redpills' |
+          ./dev.sh sh -c 'TAILJUMP_KERNEL_DIFF=1 cargo run --release --locked -p xtask -- redpills --write-doc' |
             tee -a "$GITHUB_STEP_SUMMARY"
+      # None of these tables has a time or the name of a processor. Those of
+      # docs/performance.md and the record of docs/fidelity.md do, so they are
+      # not written here.
+      - name: Check that the tables in docs are those of this run
+        run: |
+          ./dev.sh cargo xtask labbook --write-doc
+          ./dev.sh cargo xtask support
+          git diff --exit-code -- docs/
 
   samples-bench:
     name: Measure the speed

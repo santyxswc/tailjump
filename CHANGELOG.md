@@ -21,7 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- The README, in both languages, says what 1.0 does, what it was tried against and what it does not do.
+- The README, in both languages, says what tailjump does, what it was tried against and what it does not do.
 
 ## [0.7.0] - 2026-12-28
 

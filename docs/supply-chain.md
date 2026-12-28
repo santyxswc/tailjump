@@ -54,7 +54,7 @@ The release workflow runs these checks on the published files after every releas
 
 ### The container image
 
-From 0.7.0, `ghcr.io/santyxswc/tailjump` has an image for each version, for amd64 and arm64. It is made from the archives of the release, and nothing is compiled for it. [ADR 0034](adr/0034-an-image-made-from-the-released-archives.md) has the reasons.
+`ghcr.io/santyxswc/tailjump` has an image for each version since ADR 0034, for amd64 and arm64. It is made from the archives of the release, and nothing is compiled for it. [ADR 0034](adr/0034-an-image-made-from-the-released-archives.md) has the reasons.
 
 A tag can be moved, and a digest cannot. The notes of the release have the digest. This passes only if the release workflow of this repository made that image, from that tag:
 
@@ -179,7 +179,7 @@ The [published result](https://scorecard.dev/viewer/?uri=github.com/santyxswc/ta
 | Code-Review, Contributors | Low, and accurate: one person maintains the project, and nobody else approves the changes |
 | Maintained | Low until the repository is 90 days old |
 | CII-Best-Practices | The project has the passing badge of OpenSSF Best Practices, [project 18891](https://www.bestpractices.dev/projects/18891). The answers are kept in `.bestpractices.json` |
-| Packaging | The container image is published by the release workflow, from 0.7.0 |
+| Packaging | The container image is published by the release workflow |
 
 ### Unicorn
 

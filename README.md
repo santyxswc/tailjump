@@ -8,7 +8,7 @@ An x86-64 user-mode emulator and a generic ELF unpacker, written in Rust. A pack
 
 The name is the reverse-engineering term for the last jump of a packer's stub: the one that hands control to the program it was hiding.
 
-> **Status: 1.0, with a narrow scope.** It unpacks 64-bit Linux programs, static and dynamic, and runs static ones and shellcode in the emulator. [What 1.0 covers and what it does not](docs/adr/0001-scope-of-1-0.md) was written down before the first version. It was measured on UPX, also with changed headers and changed stubs, and on one packer written to deceive it. It was not measured on real malware or on other packers. The command line, its exit codes and its JSON reports follow [Semantic Versioning](https://semver.org).
+> **Status: it works, within a narrow scope.** It unpacks 64-bit Linux programs, static and dynamic, and runs static ones and shellcode in the emulator. [What is in scope and what is not](docs/adr/0001-scope-of-1-0.md) was written down before the first version, and [what does not work](#limitations-today) is below. It was measured on UPX, also with changed headers and changed stubs, and on one packer written to deceive it. It was not measured on real malware or on other packers. The command line, its exit codes and its JSON reports follow [Semantic Versioning](https://semver.org).
 
 This file was packed with UPX and then edited, so `upx -d` refuses it:
 
@@ -81,8 +81,8 @@ The other commands:
 Each [release](https://github.com/santyxswc/tailjump/releases) has a static binary for Linux on x86-64 and on arm64. It needs no installation and no libraries. With the [GitHub CLI](https://cli.github.com), logged in:
 
 ```sh
-archive=tailjump-1.0.0-x86_64-unknown-linux-musl.tar.gz   # or aarch64
-gh release download v1.0.0 --repo santyxswc/tailjump --pattern "$archive" --pattern SHA256SUMS
+archive=tailjump-0.7.0-x86_64-unknown-linux-musl.tar.gz   # or aarch64
+gh release download v0.7.0 --repo santyxswc/tailjump --pattern "$archive" --pattern SHA256SUMS
 sha256sum --check --ignore-missing SHA256SUMS
 gh attestation verify "$archive" --repo santyxswc/tailjump \
   --signer-workflow santyxswc/tailjump/.github/workflows/build-release.yml
@@ -94,7 +94,7 @@ tar -xzf "$archive"
 There is also a container image for both, with the same programs, their licenses and nothing else: no shell, no libraries, and a user that is not root. This verifies it, and unpacks a file. `mkdir results` first:
 
 ```sh
-image=ghcr.io/santyxswc/tailjump:1.0.0
+image=ghcr.io/santyxswc/tailjump:0.7.0
 gh attestation verify "oci://$image" --repo santyxswc/tailjump \
   --signer-workflow santyxswc/tailjump/.github/workflows/build-release.yml
 docker run --rm --network none --read-only --cap-drop ALL \
