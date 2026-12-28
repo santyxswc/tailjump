@@ -296,7 +296,7 @@ Whole files, in millions of instructions per second of processor time on the mac
 | `upx-3.96` | 146,001,902 | 19.9 | 14.6 | 27% |
 | `table-static.upx-5.3.1-lzma` | 9,437,013 | 21.1 | 14.7 | 30% |
 
-**The aim was 20 million with the engine, and it is not met.** The slowest group of samples in the matrix is at about 11 million. UPX itself takes three seconds, and most samples less than half a second.
+**The aim was 20 million with the engine, and it is not met.** The slowest group of samples in the matrix is at about 11 million. The programs of UPX itself take from three to ten seconds, and most samples less than half a second.
 
 What was looked at to find where the time goes:
 
