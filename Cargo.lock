@@ -19,7 +19,7 @@ checksum = "6c7a9e344b352bef7873e51ff425c2f90d5aa2a252db2b84289c93ff30beb3d7"
 
 [[package]]
 name = "bench"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "oracle-unicorn",
  "serde",
@@ -142,14 +142,14 @@ dependencies = [
 
 [[package]]
 name = "confined"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "tailjump-sandbox",
 ]
 
 [[package]]
 name = "difftest"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "emulated",
  "iced-x86",
@@ -166,7 +166,7 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "emulated"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "difftest",
  "tailjump-core",
@@ -317,7 +317,7 @@ dependencies = [
 
 [[package]]
 name = "oracle-native"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "difftest",
  "libc",
@@ -325,7 +325,7 @@ dependencies = [
 
 [[package]]
 name = "oracle-unicorn"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "difftest",
  "unicorn-engine",
@@ -507,7 +507,7 @@ dependencies = [
 
 [[package]]
 name = "tailjump"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -522,7 +522,7 @@ dependencies = [
 
 [[package]]
 name = "tailjump-cli"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "clap",
  "libc",
@@ -536,11 +536,11 @@ dependencies = [
 
 [[package]]
 name = "tailjump-core"
-version = "0.6.0"
+version = "0.7.0"
 
 [[package]]
 name = "tailjump-decode-iced"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "iced-x86",
  "tailjump-core",
@@ -548,11 +548,11 @@ dependencies = [
 
 [[package]]
 name = "tailjump-elf"
-version = "0.6.0"
+version = "0.7.0"
 
 [[package]]
 name = "tailjump-linux"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "tailjump-core",
  "tailjump-elf",
@@ -560,7 +560,7 @@ dependencies = [
 
 [[package]]
 name = "tailjump-sandbox"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "landlock",
  "libc",
@@ -570,7 +570,7 @@ dependencies = [
 
 [[package]]
 name = "tailjump-trace"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "tailjump-core",
  "tailjump-decode-iced",
@@ -578,7 +578,7 @@ dependencies = [
 
 [[package]]
 name = "tailjump-unpack"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "tailjump-core",
  "tailjump-decode-iced",
@@ -586,7 +586,7 @@ dependencies = [
 
 [[package]]
 name = "tailjump-unpack-elf"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "tailjump-core",
  "tailjump-decode-iced",
@@ -617,7 +617,7 @@ dependencies = [
 
 [[package]]
 name = "toypack"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "tailjump-elf",
 ]
@@ -671,7 +671,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "proc-macro2",
  "serde_json",

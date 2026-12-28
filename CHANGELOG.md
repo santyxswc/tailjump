@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-28
+
+tailjump now confines its own process with Landlock and seccomp before it looks at a file, and `tailjump doctor` says what a machine can do. It is two to three times as fast. There is a container image, the tests run on arm64, and the checks are deeper: mutation testing, bounded proofs and a weekly fuzzing campaign.
+
 ### Added
 
 - The command confines its own process before it looks at a file, with Landlock and seccomp. From there it cannot open a file, use the network or start a program, and a system call that it does not need ends it. `info`, `disasm`, `run` and `unpack` do it, on x86-64 and arm64. `docs/adr/0033-confine-the-process-before-the-analysis.md` has the reasons and the measurements.
@@ -149,7 +153,8 @@ The first release. tailjump inspects x86-64 ELF files for Linux. It does not emu
 - `tailjump`, the library behind the command.
 - A static binary for Linux on x86-64 and on arm64. Each archive has a CycloneDX bill of materials and signed provenance, and the build is reproducible.
 
-[Unreleased]: https://github.com/santyxswc/tailjump/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/santyxswc/tailjump/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/santyxswc/tailjump/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/santyxswc/tailjump/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/santyxswc/tailjump/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/santyxswc/tailjump/compare/v0.3.0...v0.4.0

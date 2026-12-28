@@ -7,8 +7,8 @@ tailjump is meant to be run on files that someone wrote to attack whoever opens 
 Each release has seven files. For each architecture there is an archive, its bill of materials (`.cdx.json`) and its signature (`.sigstore.json`), and `SHA256SUMS` covers the archives and the bills of materials. The commands need the [GitHub CLI](https://cli.github.com), logged in to any account.
 
 ```sh
-tag=v0.6.0
-archive=tailjump-0.6.0-x86_64-unknown-linux-musl.tar.gz   # or aarch64
+tag=v0.7.0
+archive=tailjump-0.7.0-x86_64-unknown-linux-musl.tar.gz   # or aarch64
 gh release download "$tag" --repo santyxswc/tailjump
 sha256sum --check SHA256SUMS
 ```
@@ -93,7 +93,7 @@ builder/image.sh build 0.7.0 dist image
 Signatures say who built a binary. Building it again says whether it matches the source, without trusting the builder. With Docker, for x86-64:
 
 ```sh
-git clone --branch v0.6.0 https://github.com/santyxswc/tailjump && cd tailjump
+git clone --branch v0.7.0 https://github.com/santyxswc/tailjump && cd tailjump
 ./dev.sh images stable && ./dev.sh fetch
 ./dev.sh builder/release.sh build x86_64-unknown-linux-musl dist
 sha256sum dist/*.tar.gz
