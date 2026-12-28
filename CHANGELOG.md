@@ -13,7 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `cargo xtask redpills` and `docs/anti-emulation.md`: 35 techniques that a sample can use to find out that it is emulated, each one a program that runs on a real processor and in the emulator, with the result and what closing the gap would cost.
 - `lfence`, `mfence`, `sfence`, `pslld` and `psrld`. The first ones are next to almost every `rdtsc`.
 - `/proc/self/status`, which says that nobody traces the program, and `ptrace(PTRACE_TRACEME)`, which works once as in Linux.
-- In `tailjump-unpack`, the signals `incomplete` and `overtaken`, the reason `Doubt::Contradicted`, `Candidate::written`, `Candidate::has` and `Group::is_about_starting`.
+- In `tailjump-unpack`, the signals `incomplete`, `overtaken` and `ambiguous`, the reason `Doubt::Contradicted`, `Candidate::written`, `Candidate::has` and `Group::is_about_starting`.
 - `tailjump unpack` unpacks dynamically linked programs. The run ends when their dynamic linker is about to start, with the new verdict `hand_off`, and the file is made at that moment, with every byte of the original segments. The report has the entry point of the program and that of the linker apart. In the library they are `UnpackVerdict::HandOff`, `Unpacking::hand_off` and `Outcome::HandedOff`. `docs/adr/0031-hand-off-to-a-dynamic-linker-is-an-end.md` has the reasons.
 - `--file GUEST=HOST` in `run` and `unpack` lets the program open a file of this machine with another name. If a packed program asks for a dynamic linker that nobody gave, `unpack` serves a stand-in that is made in memory and never runs.
 - In `tailjump-unpack`, `System::is_hand_off`, `Ending::HandOff` and `Session::hand_off`. In `tailjump-unpack-elf`, `DynamicStart`. In `tailjump-linux`, `Files::with_stand_in` and `Files::is_stand_in`.
@@ -23,7 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - A packer that lies about the entry point is believed less. What the unpacker saw outweighs what the sample says: a step that runs before the program is written is never the program, and two places that look like a start give an inconclusive verdict. Of 640 files packed with lies, 60 get a wrong answer that is confirmed, and 289 did before. The answers on the 370 static samples of UPX are the same.
 - The order of execution and the state of the memory do not confirm an entry point alone any more. One piece of evidence has to be about how a program starts.
-- A program that starts with a jump to the rest of it, as those of Go do, is told from a trampoline by its stack and by the layer where the jump goes.
+- A program that starts with a jump to the rest of it, as those of Go do, is told from a trampoline by its header, by `AT_ENTRY` and by its first instruction. If none of them says anything, the verdict is inconclusive.
 - `connect` to the machine itself with TCP fails with `ECONNREFUSED`, and not with `ENETUNREACH`.
 - `--lookahead` is 200 million instructions unless it is given, and not 50. LZMA needs more than 50 million for programs of 0.7 MB, and those packed with UPX 5 were left inconclusive.
 

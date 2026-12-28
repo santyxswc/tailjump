@@ -125,6 +125,19 @@ pub const OVERTAKEN: Signal = Signal {
     meaning: "execution left it for another place where a program could start, and nothing older was executed again",
 };
 
+/// @brief Two places could be the start, and nothing tells which one is.
+///
+/// The one before jumped here after a few instructions. That is what a
+/// trampoline does, and also a program whose first instruction is a jump. It
+/// weighs nothing, and a candidate that has it is never confirmed
+/// ([`Doubt::Contradicted`](crate::Doubt::Contradicted)).
+pub const AMBIGUOUS: Signal = Signal {
+    name: "ambiguous",
+    group: Group::Flow,
+    weight: 0,
+    meaning: "a place where a program could start too jumped here after a few instructions, and nothing says which one is the start",
+};
+
 /// @brief A piece of evidence that was found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Evidence {
@@ -279,8 +292,8 @@ impl OepStrategy for WriterGone {
     }
 }
 
-/// @brief Finds [`LAST_TRANSITION`], [`TRAMPOLINE`], [`INCOMPLETE`] and
-/// [`OVERTAKEN`].
+/// @brief Finds [`LAST_TRANSITION`], [`TRAMPOLINE`], [`INCOMPLETE`],
+/// [`OVERTAKEN`] and [`AMBIGUOUS`].
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Transitions;
 
@@ -288,6 +301,38 @@ impl Transitions {
     /// @brief Instructions after which a run that was interrupted says as much
     /// as one that was not.
     const ENOUGH: u64 = 10_000;
+
+    /// @brief Tells whether something besides the stack says that a program
+    /// starts there.
+    ///
+    /// A jump leaves the stack as it was, so what the stack says is true of both
+    /// ends of it. What is declared and what the code looks like are not.
+    ///
+    /// @param candidate The candidate.
+    ///
+    /// @return `true` if something does.
+    fn is_identified(candidate: &Candidate) -> bool {
+        candidate.has(Group::Declared) || candidate.has(Group::Code)
+    }
+
+    /// @brief Tells whether a candidate and the one after it are both ends of a
+    /// jump that a program could start with.
+    ///
+    /// @param first The candidate that jumps.
+    ///
+    /// @param next Where execution went.
+    ///
+    /// @return `true` if both have the state of a start, the first one is left
+    /// after a few instructions, and the code of the second one was there and is
+    /// of its layer or of an older one. The last jump of a packer into a newer
+    /// layer is not that.
+    fn is_split_start(first: &Candidate, next: &Candidate) -> bool {
+        first.is_trampoline()
+            && first.has(Group::Start)
+            && next.has(Group::Start)
+            && next.layer <= first.layer
+            && next.written.is_some_and(|written| written < first.id)
+    }
 
     /// @brief Finds the last time that execution went to a place where a program
     /// can start, and was not followed by older code.
@@ -301,9 +346,9 @@ impl Transitions {
     ///   where the arguments of the program should be;
     /// * any arrival, if that last place had the state of a start and this one
     ///   does not: it is a part of the program that started;
-    /// * a jump from that last place after a few instructions, to code of its
-    ///   layer or of an older one: a program can start with a jump to the rest of
-    ///   it. The last jump of a packer goes to newer code;
+    /// * a jump that the program starts with ([`Self::is_split_start`]), if
+    ///   something says that it starts before the jump and nothing says that it
+    ///   starts after it;
     /// * going on to the next instruction with the state still untouched.
     ///
     /// @param candidates The candidates, in order.
@@ -312,7 +357,10 @@ impl Transitions {
     fn last(candidates: &[Candidate]) -> Option<&Candidate> {
         let stay = candidates
             .iter()
-            .filter(|candidate| !candidate.is_trampoline() || candidate.has(Group::Start))
+            .filter(|candidate| {
+                let start = candidate.has(Group::Start) && Self::is_identified(candidate);
+                start || !candidate.is_trampoline()
+            })
             .filter(|candidate| !candidate.returned);
         stay.fold(None, |last: Option<&Candidate>, candidate| {
             let starts = candidate.has(Group::Start);
@@ -323,7 +371,8 @@ impl Transitions {
                         None => !starts || last.has(Group::Start),
                         Some(TransferKind::Call) => !starts,
                         Some(_) => {
-                            let jumped = last.is_trampoline() && candidate.layer <= last.layer;
+                            let jumped = Self::is_split_start(last, candidate)
+                                && !Self::is_identified(candidate);
                             last.has(Group::Start) && (!starts || jumped)
                         }
                     }
@@ -359,7 +408,8 @@ impl Transitions {
         // The start of a program can be a jump to the rest of it.
         let jumps = candidate.is_trampoline()
             && candidate.layer == last.layer
-            && (candidate.has(Group::Start) || !starts);
+            && (candidate.has(Group::Start) || !starts)
+            && !(Self::is_identified(candidate) && Self::is_identified(last));
         (!jumps && (starts || !called)).then_some(OVERTAKEN)
     }
 }
@@ -377,6 +427,17 @@ impl OepStrategy for Transitions {
         let last = Self::last(trace.candidates);
         if candidate.is_trampoline() && last.is_none_or(|last| last.id != candidate.id) {
             found.push(TRAMPOLINE);
+        }
+        let before = trace
+            .candidates
+            .iter()
+            .find(|before| before.id.checked_add(1) == Some(candidate.id));
+        if before.is_some_and(|before| {
+            Self::is_split_start(before, candidate)
+                && !Self::is_identified(before)
+                && !Self::is_identified(candidate)
+        }) {
+            found.push(AMBIGUOUS);
         }
         let Some(last) = last else {
             return;

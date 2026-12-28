@@ -34,13 +34,28 @@ The program goes on after the OEP only to collect evidence. The answer does not 
 | `start_code` | code | 1 | The code starts as `_start` does |
 | `sealed` | memory | 0 | The code cannot be written where it is executed |
 | `writer_gone` | memory | 1 | The code that wrote it is not in memory any more |
-| `trampoline` | flow | −2 | It jumps to the next candidate after 16 instructions or fewer, and is not executed again. It does not count if it has the state of a start and goes to its layer or to an older one |
+| `trampoline` | flow | −2 | It jumps to the next candidate after 16 instructions or fewer, and is not executed again. It does not count for [a program that starts with a jump](#a-start-that-jumps-to-another-one) |
 | `incomplete` | flow | −10 | Execution ended up in code that was written after it arrived here |
 | `overtaken` | flow | 0 | Execution left it for good, to another place where a program could start. It cannot be confirmed |
+| `ambiguous` | flow | 0 | It was reached with a jump from another place where a program could start, and [nothing tells which one is the start](#a-start-that-jumps-to-another-one). It cannot be confirmed |
 
-The verdict is `Confirmed` if the best candidate has evidence for it of two groups, one of them is `declared`, `start` or `code`, it is not `overtaken`, no other has the same score, and its snapshot is there. `flow` and `memory` only say that the packer is over, which is true of any function that runs late. Otherwise it is `Inconclusive` with the reason, or `NothingGenerated`.
+The verdict is `Confirmed` if the best candidate has evidence for it of two groups, one of them is `declared`, `start` or `code`, it is not `overtaken` or `ambiguous`, no other has the same score, and its snapshot is there. `flow` and `memory` only say that the packer is over, which is true of any function that runs late. Otherwise it is `Inconclusive` with the reason, or `NothingGenerated`.
 
 The weights were chosen before trying the engine on any real packer, except that of `incomplete`, which is more than all the others together ([ADR 0027](adr/0027-what-was-seen-outweighs-what-the-sample-says.md)). The samples of UPX changed one. `sealed` had a weight of 1, and with `last_transition` it was enough for a verdict. In the 48 dynamic samples of UPX 5 the stub looks for the dynamic linker, does not find it and exits. Its second stage was then protected code in the last layer, and it was confirmed as if it were the program. Now `sealed` is in the report and counts nothing. No sample that was right depended on it. The rest of the weights are as they were, and [below](#what-the-evidence-is-worth) is what each signal is worth.
+
+### A start that jumps to another one
+
+A trampoline leaves the stack as it was and jumps to the program. A program in Go does the same: its first instruction is a jump to the rest of it. In both cases there are two places with the stack of a start, a few instructions apart. The layers, the writers and the number of instructions can be equal too, so what was executed does not tell one from the other. The jump leaves the stack as it is, so the stack does not either.
+
+What is left is what is said of one end and not of the other: the ELF header, `AT_ENTRY`, or code that starts as `_start` does. If the second place was there before the first one was reached, and is of its layer or of an older one:
+
+| Something says that it starts | The start is |
+| --- | --- |
+| at the first place only | the first one |
+| at the second place only | the second one, and the first one is a trampoline |
+| at both, or at none | not known. The verdict is inconclusive |
+
+A jump to a newer layer is the last one of a packer, and the first place is never confirmed.
 
 ## The kind of packer
 
@@ -297,6 +312,7 @@ UPX refused 57 combinations of program, release and method. 43 files were equal 
 
 | Signal | Group | Steps of the packer, 780 | Entry points, 468 | Code of the program, 6918 |
 | --- | --- | ---: | ---: | ---: |
+| `ambiguous` | flow | 0 | 0 | 4 |
 | `auxiliary_entry` | declared | 0 | 468 | 0 |
 | `header_entry` | declared | 0 | 468 | 0 |
 | `incomplete` | flow | 117 | 0 | 0 |
@@ -311,7 +327,7 @@ UPX refused 57 combinations of program, release and method. 43 files were equal 
 | Without | Right | Inconclusive | Wrong |
 | --- | ---: | ---: | ---: |
 | nothing | 468 | 0 | 0 |
-| declared: what the ELF header and `AT_ENTRY` say | 468 | 0 | 0 |
+| declared: what the ELF header and `AT_ENTRY` say | 450 | 18 | 0 |
 | start: the stack | 468 | 0 | 0 |
 | memory | 468 | 0 | 0 |
 | code | 468 | 0 | 0 |
@@ -402,17 +418,20 @@ The first table counts the candidates of the static samples by what they are. Th
 * In 0.5.0 it was in the wrong place in all the programs that are in two layers. The second stage of UPX 3.96 and 4.2.4 writes the addresses of the calls again, and execution goes from one layer to the other all the time. Those layers count as one now ([ADR 0027](adr/0027-what-was-seen-outweighs-what-the-sample-says.md)).
 * `incomplete` and `overtaken` are at 778 of the 780 steps of the packer, and at no OEP.
 * The best 64 candidates are kept. The programs in two layers have more, and the ones that are lost include the steps of the packer. That is why the first column has 780 and not more.
-* `trampoline` is at no entry point. The programs of Go and two of UPX begin with a jump, and it was at theirs until the rule looked at the stack and at the layer where the jump goes.
+* `trampoline` is at no entry point. The programs of Go and two of UPX begin with a jump, and [what else is known of them](#a-start-that-jumps-to-another-one) tells them from a trampoline.
+* `ambiguous` is at a function of the four programs of Go that are in two layers, after the OEP, where it changes nothing.
 * `start_code` recognizes no program of Go, and is at 31 functions that are not the start of anything.
 
 The second table decides again without some evidence, with the same rule and the same candidates. `AT_ENTRY` and the ELF header are what a packer can lie about most easily. Taking evidence away costs answers, and gives none that is false. In 0.5.0, without the header, `AT_ENTRY` and the stack, 60 were wrong and confirmed.
 
-It is an estimate: `last_transition` looks at the stack too, and here it is the one of the whole run. So the engine was also run once without the strategies themselves, on the 370 samples in C with musl and of UPX itself:
+It is an estimate: what the engine saw, such as `last_transition`, was decided with all the evidence. So the engine was also run without the strategies themselves, on the same 468 samples:
 
 | Without | Right | Inconclusive | Wrong |
 | --- | ---: | ---: | ---: |
-| the stack and `AT_ENTRY` | 323 | 47 | 0 |
-| those and the header | 262 | 108 | 0 |
+| the header and `AT_ENTRY` | 450 | 18 | 0 |
+| those and the stack | 322 | 146 | 0 |
+
+The 18 are all the static programs of Go. The right address and the one that it jumps to are both in the report.
 
 ### The results on a packer that is not UPX
 
@@ -446,11 +465,12 @@ Everything in the memory of a sample was written by the sample, so none of this 
 | `trampoline` | A packer avoids it with 17 instructions, and can cause it by jumping early | It is only against a candidate |
 | `incomplete` | It cannot be caused in the real program unless something is written after it starts, and then executed for good. A step avoids it only if everything was written before it | |
 | `overtaken` | A program can cause it by jumping, later, to something that looks like a start | It takes away an answer and never gives one |
+| `ambiguous` | A packer can cause it with a trampoline, if nothing else says where the program starts | The same |
 
 **What can still be forged**, and gives a wrong answer that is confirmed:
 
 * a program that is complete, has no sign of a start, and is reached from a step that has them. Those are the 60;
-* a step that only goes on to the real start, with the stack untouched and in 16 instructions or fewer, to its layer or to an older one, or without any jump. That address is a start that works, but it is not the original one;
+* a step that only goes on to the real start, with the stack untouched and in 16 instructions or fewer, to its layer or to an older one, or without any jump. With a jump it also has to lie in the header or in `AT_ENTRY`, or to begin as `_start` does, and the program must not. That address is a start that works, but it is not the original one;
 * a program that was changed to jump, when it ends, to code that was generated then and that lies.
 
 **What makes the answer inconclusive** is cheaper: two places that look like a start are enough. All the candidates are in the report, and `--oep` takes the one that the analyst chooses.
@@ -480,7 +500,7 @@ These samples are the same small programs, but their C library or their runtime 
 
 **The first run did not unpack all of them.** The analysis gave up after 50 million instructions without news, and the LZMA of UPX 5 needs from 70 to 143 million for these programs, in a single stretch. All the failures were of that kind, 23 of the 199 samples that there were then in the groups that are not C with musl and static, and none gave a wrong answer: the verdict was inconclusive. The limit is now 200 million. It was chosen after seeing these samples, so that they all pass says little about larger ones.
 
-**Four were not confirmed for a time**, the static program of Go packed by 3.96 and 4.2.4. It begins with a jump, `_rt0_amd64_linux`, and those releases leave the program in two layers. The jump goes from one to the other with the stack untouched, and that looked like a step of a packer that is left for good. It counts as one program now if the jump goes to the same layer or to an older one, because the last jump of a packer goes to newer code. This was also chosen after seeing the samples.
+**Four were not confirmed for a time**, the static program of Go packed by 3.96 and 4.2.4. It begins with a jump, `_rt0_amd64_linux`, and those releases leave the program in two layers. The jump goes from one to the other with the stack untouched, and that looked like a step of a packer that is left for good. Now [what else is known of each end of the jump](#a-start-that-jumps-to-another-one) decides, and here the header and `AT_ENTRY` say that the program starts before it. The first version of this rule always believed the first place, and took the trampoline of [`trampoline`](#the-programs-that-unpack-themselves) for the program. That sample found the mistake.
 
 The emulator does not run Go or Rust [to their end](running.md), and it does not have to: the file is made before the first instruction of the program.
 
@@ -598,7 +618,7 @@ So the cost is spread: between 5 and 11 nanoseconds in each instruction, and 20 
 * **A last layer that works for a long time.** If it executes more than 200 million instructions without a call into new code and without returning to older code, the run ends before the program starts. The verdict is then inconclusive, because only the evidence about how a program starts confirms one. LZMA takes about 100 instructions for each byte, so with UPX 5 this happens from about 2 MB on, and `--lookahead` and `--max-instructions` are the way out. [It happened with 50 million](#programs-in-go-in-rust-and-with-glibc).
 * **A program that jumps to code that it wrote, and never comes back.** It is what a packer does, so its true entry point gets `incomplete`, and the verdict is inconclusive. If it calls that code, as a just-in-time compiler does, nothing changes.
 * **Calls back to the packer.** If the program calls code of layer 0 after it starts, as when imports are resolved late, the candidate loses `last_transition`.
-* **Short programs that begin with a jump.** An OEP that jumps at once to a function that is new looks like a trampoline. The evidence about ELF outweighs it.
+* **Short programs that begin with a jump.** An OEP that jumps at once to a function that is new looks like a trampoline. The evidence about ELF or about the code [tells them apart](#a-start-that-jumps-to-another-one). Without any, the verdict is inconclusive, also for a program that a real trampoline led to.
 * **A trampoline that is not a candidate.** One in the layer of the program that is reached with a direct and near jump is not told apart from it. It is still erased if it led to the program.
 * **A sample that knows the evidence.** Each signal can be imitated, and [the table above](#who-can-forge-each-signal) says how. Most lies end in an inconclusive verdict. A program without any sign of a start, after a step that has them, gives a wrong answer that is confirmed.
 * **Two candidates with the same score.** The verdict is inconclusive, and both are in the report.

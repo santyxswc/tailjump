@@ -316,27 +316,29 @@ fn a_step_that_runs_when_the_program_is_complete_is_not_confirmed() {
     );
 }
 
-/// @brief Says that a program could start at two addresses.
-struct Starts([u32; 2]);
+/// @brief Says that a program could start at two addresses, as the stack does,
+/// and that it looks like one at some of them.
+struct Starts(&'static [u32]);
 
 impl OepStrategy for Starts {
     /// @brief Compares the address.
     ///
     /// @param scene The program.
     ///
-    /// @param\[out\] found Receives the signal.
+    /// @param\[out\] found Receives the signals.
     fn on_arrival(&self, scene: &Scene<'_>, found: &mut Vec<Signal>) {
-        if self
-            .0
-            .iter()
-            .any(|&start| scene.candidate.address == start.into())
-        {
-            found.push(Signal {
-                name: "could_start",
-                group: Group::Start,
-                weight: 1,
-                meaning: "the test says so",
-            });
+        let is = |start: &u32| scene.candidate.address == u64::from(*start);
+        let signal = |name, group| Signal {
+            name,
+            group,
+            weight: 1,
+            meaning: "the test says so",
+        };
+        if [OTHER, TARGET].iter().any(is) {
+            found.push(signal("could_start", Group::Start));
+        }
+        if self.0.iter().any(is) {
+            found.push(signal("looks", Group::Code));
         }
     }
 }
@@ -345,19 +347,70 @@ impl OepStrategy for Starts {
 ///
 /// @param program The program.
 ///
+/// @param looks Which of them look like a start.
+///
 /// @return The analysis.
-fn starting_twice(program: &[u8]) -> Analysis {
+fn starting_twice(program: &[u8], looks: &'static [u32]) -> Analysis {
     check(program, || {
         let mut config = Config::default();
-        config.strategies.push(Box::new(Starts([OTHER, TARGET])));
+        config.strategies.push(Box::new(Starts(looks)));
         config
     })
 }
 
+/// @brief Checks what is said of a jump from one start to another, at the end of
+/// a program.
+///
+/// @param program The program. Its last two candidates are the ends of the jump.
+///
+/// @param first The number of the first of them.
+fn check_split_start(program: &[u8], first: u16) {
+    let second = first + 1;
+    let ambiguous = |candidate| Verdict::Inconclusive {
+        candidate,
+        doubt: Doubt::Contradicted,
+    };
+    // The program begins with a jump, as those of Go do.
+    let analysis = starting_twice(program, &[OTHER]);
+    let start = ["could_start", "looks", "last_transition"];
+    assert_eq!(evidence(&analysis, first), start);
+    assert_eq!(evidence(&analysis, second), ["could_start"]);
+    assert_eq!(analysis.0.verdict, Verdict::Confirmed { candidate: first });
+    // A trampoline leads to it, as in the sample with that name.
+    let analysis = starting_twice(program, &[TARGET]);
+    assert!(evidence(&analysis, first).contains(&"trampoline"));
+    assert_eq!(evidence(&analysis, second), start);
+    assert_eq!(analysis.0.verdict, Verdict::Confirmed { candidate: second });
+    // Nothing tells one from the other.
+    let analysis = starting_twice(program, &[]);
+    let either = ["could_start", "ambiguous", "last_transition"];
+    assert_eq!(evidence(&analysis, second), either);
+    assert_eq!(analysis.0.verdict, ambiguous(second));
+    // Both look like a start, and the lie of one of them has more weight.
+    let analysis = check(program, || {
+        let mut config = Config::default();
+        config.strategies.push(Box::new(Starts(&[OTHER, TARGET])));
+        config.strategies.push(Box::new(Liar {
+            lie: OTHER,
+            start: None,
+        }));
+        config
+    });
+    assert!(evidence(&analysis, first).contains(&"overtaken"));
+    assert_eq!(analysis.0.verdict, ambiguous(first));
+}
+
 #[test]
-fn a_program_can_start_with_a_jump_to_its_older_layer() {
-    // As a program in Go when the packer wrote a part of it again. A step of a
-    // packer that does only this is not told from it.
+fn a_jump_in_one_layer_is_a_trampoline_or_the_start_of_the_program() {
+    let program = code()
+        .put(&hidden(), TARGET)
+        .put(&code().jump(TARGET).0, OTHER)
+        .jump(OTHER);
+    check_split_start(&program.0, 1);
+}
+
+#[test]
+fn a_jump_to_an_older_layer_is_a_trampoline_or_the_start_of_the_program() {
     const LOADER: u32 = 0x50_4000;
     let start = code().jump(TARGET).0;
     let loader = code().nops(20).put(&start, OTHER).jump(OTHER).0;
@@ -365,10 +418,7 @@ fn a_program_can_start_with_a_jump_to_its_older_layer() {
         .put(&hidden(), TARGET)
         .put(&loader, LOADER)
         .jump(LOADER);
-    let analysis = starting_twice(&program.0);
-    assert_eq!(evidence(&analysis, 2), ["could_start", "last_transition"]);
-    assert_eq!(evidence(&analysis, 3), ["could_start"]);
-    assert_eq!(analysis.0.verdict, Verdict::Confirmed { candidate: 2 });
+    check_split_start(&program.0, 2);
 }
 
 #[test]
@@ -377,7 +427,7 @@ fn a_step_that_jumps_to_a_newer_layer_is_not_the_program() {
     let step = code().jump(TARGET).0;
     let loader = code().nops(20).put(&hidden(), TARGET).jump(OTHER).0;
     let program = code().put(&step, OTHER).put(&loader, LOADER).jump(LOADER);
-    let analysis = starting_twice(&program.0);
+    let analysis = starting_twice(&program.0, &[]);
     let step = ["could_start", "trampoline", "overtaken"];
     assert_eq!(evidence(&analysis, 2), step);
     assert_eq!(evidence(&analysis, 3), ["could_start", "last_transition"]);
