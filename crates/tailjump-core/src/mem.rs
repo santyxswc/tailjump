@@ -82,8 +82,10 @@
 //!
 //! With *m* mappings, *o* objects and *p* pages written, an access takes
 //! O(log m + log o + log p) for each page it touches, and it does each search
-//! more than once, because it checks everything before it changes anything. It
-//! allocates nothing, except the page when a write has to make one. A change of
+//! more than once, because it checks everything before it changes anything. An
+//! instruction that finds its bytes in one of the pages that were just used
+//! searches for nothing. An access allocates nothing, except the page when a
+//! write has to make one. A change of
 //! the mappings takes time in proportion to the mappings and the written pages
 //! of its range. A clone, a search for a free range and a change of the size of
 //! an object can visit every mapping.
@@ -96,6 +98,7 @@ mod mapping;
 mod object;
 mod page;
 mod range;
+mod recent;
 mod space;
 
 pub use bounds::{Bounds, BoundsError, Paging};

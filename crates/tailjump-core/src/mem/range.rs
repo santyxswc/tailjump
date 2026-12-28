@@ -14,6 +14,9 @@ use core::fmt;
 use core::iter;
 use core::ops::Range;
 
+#[cfg(kani)]
+mod proofs;
+
 /// @brief Size of a page in bytes, as in the smallest page of x86-64.
 pub const PAGE_SIZE: u64 = 4096;
 

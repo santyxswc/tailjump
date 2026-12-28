@@ -127,6 +127,11 @@ fn only_the_bytes_of_the_instruction_have_to_be_there() {
     let machine = at(end - 2).with_page(end, Permissions::READ);
     let fault = denied(end, Access::Execute);
     assert_eq!(refuse(machine, &Scripted::nop(3)), page_fault(fault));
+    // One that is not complete with all the bytes that there can be is not an
+    // instruction, and the next page has nothing to do with it.
+    let endless = Scripted::new(16, Err(DecodeError::Invalid));
+    let error = StepError::Exception(Exception::InvalidOpcode);
+    assert_eq!(refuse(at(end - 15), &endless), error);
     // What is not an instruction is known without the next page.
     let invalid = Scripted::new(1, Err(DecodeError::Invalid));
     let error = StepError::Exception(Exception::InvalidOpcode);

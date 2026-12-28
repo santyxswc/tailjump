@@ -163,7 +163,7 @@ Practices of [SP 800-218](https://csrc.nist.gov/pubs/sp/800/218/final) version 1
 | PS.3 Archive and protect each release | Bill of materials and provenance kept with each release |
 | PW.4 Reuse well-secured software | Admission rules, audits, waiting period |
 | PW.6 Configure the build to improve security | `unsafe` forbidden, overflow checks in release builds, position-independent static binary |
-| PW.7 and PW.8 Review and test the code | CodeQL, clippy, tests with a coverage threshold, fuzzing, and a comparison of the parser with the running kernel |
+| PW.7 and PW.8 Review and test the code | CodeQL, clippy, tests with a coverage threshold, fuzzing, comparisons with the running kernel and with the processor, changes made on purpose that a test has to notice, and proofs of the arithmetic of addresses ([how](performance.md#do-the-tests-notice-a-mistake)) |
 | RV.1 Identify vulnerabilities on an ongoing basis | Weekly check of advisories, [private reports](../SECURITY.md) |
 
 ### OpenSSF Scorecard
@@ -174,7 +174,7 @@ The [published result](https://scorecard.dev/viewer/?uri=github.com/santyxswc/ta
 | --- | --- |
 | Binary-Artifacts, Dangerous-Workflow, Dependency-Update-Tool, License, Pinned-Dependencies, SAST, Security-Policy, Token-Permissions, Vulnerabilities, CI-Tests | Covered by the controls above or by the CI |
 | SBOM, Signed-Releases | Covered by the files of each release. Scorecard looks for signature files and does not verify them |
-| Fuzzing | The parser, the loader, the instruction decoder and the disassembly are fuzzed in CI with cargo-fuzz (`fuzz/`) |
+| Fuzzing | What reads something that the sample controls is fuzzed in CI with cargo-fuzz (`fuzz/`): [the twelve targets](performance.md#fuzzing) |
 | Branch-Protection | `main` is protected. Scorecard cannot read every setting with the token of a workflow, so its score can be lower than the settings deserve |
 | Code-Review, Contributors | Low, and accurate: one person maintains the project, and nobody else approves the changes |
 | Maintained | Low until the repository is 90 days old |

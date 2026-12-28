@@ -156,6 +156,7 @@ Unpacking does not rely on the packer's metadata. The emulator follows every byt
 - **Layers with one direction.** The CPU knows nothing of ELF or Linux, the simulated kernel knows nothing of unpacking, and the command line decides nothing. A check on the dependency graph enforces it.
 - **What touches the sample has no standard library.** Those crates are `no_std` and forbid `unsafe`: they have no way to reach the host ([ADR 0004](docs/adr/0004-no-std-and-no-unsafe-for-what-touches-the-sample.md)).
 - **The CPU returns instead of calling back.** It runs until something needs attention (a system call, a fault, a limit) and says why; the loop outside decides what happens next ([ADR 0003](docs/adr/0003-exits-instead-of-callbacks.md)).
+- **It is an interpreter, and it is measured.** About 50 million instructions per second, and 35 while it unpacks. [The numbers, how they were taken and what is faster](docs/performance.md) are next to what checks the tests: changes made on purpose, bounded proofs and fuzzing ([ADR 0036](docs/adr/0036-recent-pages-and-a-speed-guard-of-counts.md)).
 - **The ELF parser accepts what the Linux kernel loads**, and nothing it would refuse. It reads the program headers and never needs the section table, which packed files do not have ([ADR 0006](docs/adr/0006-own-elf-parser-that-accepts-what-the-kernel-loads.md)).
 - **Linux first, with the seams for other systems left open** ([ADR 0008](docs/adr/0008-one-platform-now-seams-for-the-others.md)).
 

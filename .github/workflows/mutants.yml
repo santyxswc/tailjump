@@ -1,0 +1,98 @@
+# @file mutants.yml
+# @brief Changes the semantics of the instructions and the parser in small ways,
+#        one at a time, and fails if no test notices one that is not known.
+# @author Santiago Caicedo
+# @date 2026-12-28
+# @since 0.7.0
+# @copyright Apache-2.0
+
+name: Mutation testing
+
+on:
+  # It takes hours of processor time, so a change of the code does not start it.
+  pull_request:
+    paths:
+      - "xtask/mutants/**"
+      - ".cargo/mutants.toml"
+      - ".github/workflows/mutants.yml"
+  schedule:
+    - cron: "41 2 * * 3" # Wednesdays
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutants-${{ github.ref }}
+  cancel-in-progress: true
+
+# Named explicitly, GitHub runs bash with `-o pipefail`.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # Each change compiles the tests again, so the changes are divided. There is no
+  # cache and nothing is published.
+  change:
+    name: Change the code (${{ matrix.part }} ${{ matrix.shard }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [core]
+        shard: [0/8, 1/8, 2/8, 3/8, 4/8, 5/8, 6/8, 7/8]
+        include:
+          - part: elf
+            shard: 0/1
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - name: Install cargo-mutants and cargo-nextest
+        run: |
+          builder/install-tool.sh --dest "$RUNNER_TEMP/bin" cargo-mutants cargo-nextest
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Download dependencies
+        run: cargo fetch --locked
+      # It does not fail because of what survives: the next job judges it.
+      - name: Change the code and run the tests
+        env:
+          PART: ${{ matrix.part }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          sh xtask/mutants/run.sh "$PART" "$RUNNER_TEMP/report" --shard "$SHARD"
+          echo "ARTIFACT=mutants-$PART-${SHARD%/*}" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.ARTIFACT }}
+          path: ${{ runner.temp }}/report/mutants.out
+          retention-days: 30
+
+  judge:
+    name: Look for a change that no test notices
+    needs: change
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mutants-*
+          path: mutants
+      # The number is that of the jobs above.
+      - name: Compare what survived with what is known
+        run: cargo xtask mutants 9 mutants 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"

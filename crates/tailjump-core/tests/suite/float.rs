@@ -157,6 +157,22 @@ fn a_quotient_is_rounded_as_mxcsr_says() {
         assert_eq!(divide(minus | one, three, W64, mxcsr), (quotient, PE));
         assert_eq!(divide(three, one, W64, mxcsr), (Some(three), 0));
     }
+    // The first bit that is dropped is one, or all of them are zero, and only the
+    // rest of the division says that the quotient is not exact.
+    for (a, b, quotient) in [
+        (
+            0x3ff2_be92_6f24_bfc7,
+            0x3ff0_c65d_7101_3584,
+            0x3ff1_e0ea_ad68_ea3f,
+        ),
+        (
+            0x3ff3_0e52_5e58_07f6,
+            0x3fff_fd80_fb97_4b20,
+            0x3fe3_0fcf_04a6_45ce,
+        ),
+    ] {
+        assert_eq!(divide(a, b, W64, NEAREST), (Some(quotient), PE));
+    }
 }
 
 #[test]
@@ -168,6 +184,9 @@ fn a_quotient_that_is_too_large_or_too_small() {
         (LARGEST, half, DOWN, LARGEST, OE | PE),
         (LARGEST, half, UP, INFINITY, OE | PE),
         (LARGEST, half, CHOP, LARGEST, OE | PE),
+        // Exactly the power of two after the largest number.
+        (LARGEST, 0x3f7f_ffff, NEAREST, INFINITY, OE | PE),
+        (LARGEST, 0x3f7f_ffff, CHOP, LARGEST, OE | PE),
         (LARGEST, half | MINUS, DOWN, INFINITY | MINUS, OE | PE),
         (LARGEST, half | MINUS, UP, LARGEST | MINUS, OE | PE),
         // Denormal: an exact one is not an exception.

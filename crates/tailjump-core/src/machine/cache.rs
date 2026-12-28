@@ -12,7 +12,7 @@
 use alloc::vec::Vec;
 
 use crate::inst::Inst;
-use crate::mem::{AddressSpace, PAGE_SIZE, PageVersion};
+use crate::mem::{AddressSpace, PAGE_SIZE};
 
 /// @brief A decoded instruction and what it was decoded from.
 #[derive(Clone)]
@@ -21,29 +21,89 @@ struct Entry {
     epoch: u64,
     /// @brief Its address. A decoded instruction is valid only there.
     address: u64,
-    /// @brief The pages of its first and its last byte.
-    pages: [PageVersion; 2],
+    /// @brief The generations of the pages of its first and its last byte.
+    generations: [u64; 2],
     /// @brief The instruction.
     inst: Inst,
 }
 
 /// @brief The page where the last instruction was.
+///
+/// Between two writes it is still the same, and most instructions are in the
+/// page of the one before.
 #[derive(Clone, Copy)]
 struct Current {
     /// @brief Its address divided by its size.
     number: u64,
     /// @brief The generation of the memory when it was looked for.
-    generation: u64,
-    /// @brief The page.
-    version: PageVersion,
+    memory: u64,
+    /// @brief The generation of the page.
+    page: u64,
+}
+
+impl Current {
+    /// @brief Finds the generation of the page of an address.
+    ///
+    /// @param\[in,out\] last The last page that was looked for.
+    ///
+    /// @param address The address.
+    ///
+    /// @param space The memory.
+    ///
+    /// @return The generation, or `None` if the address cannot be executed.
+    fn find(last: &mut Option<Self>, address: u64, space: &mut AddressSpace) -> Option<u64> {
+        let number = address.wrapping_div(PAGE_SIZE);
+        let memory = space.generation();
+        if let Some(current) = last
+            && current.number == number
+            && current.memory == memory
+        {
+            return Some(current.page);
+        }
+        let page = space.executable_page(address)?.generation;
+        *last = Some(Self {
+            number,
+            memory,
+            page,
+        });
+        Some(page)
+    }
+
+    /// @brief Finds the generations of the pages that an instruction is in.
+    ///
+    /// @param\[in,out\] last The last page that was looked for.
+    ///
+    /// @param address Address of the instruction.
+    ///
+    /// @param inst The instruction.
+    ///
+    /// @param space The memory.
+    ///
+    /// @return Those of the pages of its first and its last byte, which are
+    /// almost always the same one. `None` if either cannot be executed.
+    fn both(
+        last: &mut Option<Self>,
+        address: u64,
+        inst: &Inst,
+        space: &mut AddressSpace,
+    ) -> Option<[u64; 2]> {
+        let first = Self::find(last, address, space)?;
+        let end = address.wrapping_add(u64::from(inst.length()).wrapping_sub(1));
+        if end.wrapping_div(PAGE_SIZE) == address.wrapping_div(PAGE_SIZE) {
+            return Some([first, first]);
+        }
+        Some([first, Self::find(last, end, space)?])
+    }
 }
 
 /// @brief Decoded instructions, each one in the place that its address chooses.
 ///
-/// An entry is used only if the pages at its address are, at that moment, the
-/// same ones with the same content, and can be executed. A write to memory is
-/// noticed without being told. A change of the mappings, or another memory in
-/// the place of this one, is not: see [`Cache::clear`].
+/// An entry is used only if the pages at its address have, at that moment, the
+/// same content, and can be executed. A write to memory is noticed without being
+/// told: it gives its page a generation that no page had before, also when the
+/// page is a new copy. So between two calls to [`Cache::clear`] the address and
+/// the generation say which page it is and what it has. A change of the
+/// mappings, or another memory in the place of this one, is not noticed.
 pub(super) struct Cache {
     /// @brief The places. None until the first instruction is stored.
     entries: Vec<Option<Entry>>,
@@ -51,8 +111,7 @@ pub(super) struct Cache {
     size: usize,
     /// @brief The entries of other epochs are not valid.
     epoch: u64,
-    /// @brief The last page that was looked for. Between two writes it is still
-    /// the same, and most instructions are in the page of the one before.
+    /// @brief The last page that was looked for.
     current: Option<Current>,
 }
 
@@ -101,55 +160,6 @@ impl Cache {
         self.current = None;
     }
 
-    /// @brief Finds the page of an address.
-    ///
-    /// @param address The address.
-    ///
-    /// @param space The memory.
-    ///
-    /// @return The page, or `None` if the address cannot be executed.
-    fn page(&mut self, address: u64, space: &AddressSpace) -> Option<PageVersion> {
-        let number = address.wrapping_div(PAGE_SIZE);
-        let generation = space.generation();
-        if let Some(current) = &self.current
-            && current.number == number
-            && current.generation == generation
-        {
-            return Some(current.version);
-        }
-        let version = space.executable_page(address)?;
-        self.current = Some(Current {
-            number,
-            generation,
-            version,
-        });
-        Some(version)
-    }
-
-    /// @brief Finds the pages that an instruction is in.
-    ///
-    /// @param address Address of the instruction.
-    ///
-    /// @param inst The instruction.
-    ///
-    /// @param space The memory.
-    ///
-    /// @return The pages of its first and its last byte, which are almost always
-    /// the same one. `None` if either cannot be executed.
-    fn pages(
-        &mut self,
-        address: u64,
-        inst: &Inst,
-        space: &AddressSpace,
-    ) -> Option<[PageVersion; 2]> {
-        let first = self.page(address, space)?;
-        let last = address.wrapping_add(u64::from(inst.length()).wrapping_sub(1));
-        if last.wrapping_div(PAGE_SIZE) == address.wrapping_div(PAGE_SIZE) {
-            return Some([first, first]);
-        }
-        Some([first, self.page(last, space)?])
-    }
-
     /// @brief Chooses the place of an address.
     ///
     /// @param address The address.
@@ -169,13 +179,13 @@ impl Cache {
     /// @param space The memory.
     ///
     /// @return The instruction, or `None` if it has to be decoded.
-    pub fn find(&mut self, address: u64, space: &AddressSpace) -> Option<Inst> {
+    pub fn find(&mut self, address: u64, space: &mut AddressSpace) -> Option<&Inst> {
         let entry = self.entries.get(self.place(address))?.as_ref()?;
         if entry.address != address || entry.epoch != self.epoch {
             return None;
         }
-        let (inst, stored) = (entry.inst, entry.pages);
-        (self.pages(address, &inst, space)? == stored).then_some(inst)
+        let now = Current::both(&mut self.current, address, &entry.inst, space)?;
+        (now == entry.generations).then_some(&entry.inst)
     }
 
     /// @brief Stores an instruction that was just decoded.
@@ -185,11 +195,11 @@ impl Cache {
     /// @param space The memory it was read from.
     ///
     /// @param inst The instruction.
-    pub fn store(&mut self, address: u64, space: &AddressSpace, inst: Inst) {
+    pub fn store(&mut self, address: u64, space: &mut AddressSpace, inst: Inst) {
         if self.size == 0 {
             return;
         }
-        let Some(pages) = self.pages(address, &inst, space) else {
+        let Some(generations) = Current::both(&mut self.current, address, &inst, space) else {
             return;
         };
         if self.entries.is_empty() {
@@ -200,7 +210,7 @@ impl Cache {
             *slot = Some(Entry {
                 epoch: self.epoch,
                 address,
-                pages,
+                generations,
                 inst,
             });
         }

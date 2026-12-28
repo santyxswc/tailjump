@@ -36,5 +36,6 @@ Decisions that shape tailjump, written in the [MADR](https://adr.github.io/madr/
 | [0032](0032-samples-from-other-compilers-and-another-stub.md) | Build the samples of other compilers and of a changed UPX in stages of the image |
 | [0033](0033-confine-the-process-before-the-analysis.md) | Confine the process with Landlock and seccomp before it looks at the file, or do not look at it |
 | [0034](0034-an-image-made-from-the-released-archives.md) | Make the container image from the released archives, with nothing else in it |
+| [0036](0036-recent-pages-and-a-speed-guard-of-counts.md) | Remember where the recent pages are, and guard the speed with counts and not with time |
 
 A record is not edited once accepted, except to fix errors. A decision that changes gets a new record that supersedes the old one.

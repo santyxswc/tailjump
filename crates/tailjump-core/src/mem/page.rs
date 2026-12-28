@@ -10,8 +10,8 @@
 //! @brief Pages of content, their identity, and tables of them.
 
 use alloc::collections::BTreeMap;
-use alloc::collections::btree_map::Entry;
 use alloc::sync::Arc;
+use alloc::vec::Vec;
 use core::ops::Range;
 
 use super::limit::{Charge, Limit, Reservation};
@@ -136,8 +136,19 @@ pub(super) struct Patch<'a> {
 }
 
 /// @brief Pages by number. A page that is not here was never written.
+///
+/// A page keeps its position from the moment it is made until it is removed,
+/// also when its content is separated from a snapshot. So a position that was
+/// found once leads to the page without a search.
 #[derive(Clone, Default)]
-pub(super) struct PageTable(BTreeMap<u64, Page>);
+pub(super) struct PageTable {
+    /// @brief The position of each page.
+    positions: BTreeMap<u64, usize>,
+    /// @brief The pages, and the positions that are free.
+    pages: Vec<Option<Page>>,
+    /// @brief The positions that are free.
+    free: Vec<usize>,
+}
 
 impl PageTable {
     /// @brief Looks for a page.
@@ -146,7 +157,26 @@ impl PageTable {
     ///
     /// @return `None` if it was never written.
     pub fn get(&self, number: u64) -> Option<&Page> {
-        self.0.get(&number)
+        self.at(self.position(number)?)
+    }
+
+    /// @brief Finds the position of a page.
+    ///
+    /// @param number Its number.
+    ///
+    /// @return `None` if it was never written.
+    pub fn position(&self, number: u64) -> Option<usize> {
+        self.positions.get(&number).copied()
+    }
+
+    /// @brief Gives the page at a position.
+    ///
+    /// @param position What [`PageTable::position`] gave.
+    ///
+    /// @return `None` if it was removed.
+    #[inline]
+    pub fn at(&self, position: usize) -> Option<&Page> {
+        self.pages.get(position)?.as_ref()
     }
 
     /// @brief Finds the first page of a range that was written.
@@ -155,7 +185,8 @@ impl PageTable {
     ///
     /// @return Its number, or `None` if there is none.
     pub fn first(&self, numbers: Range<u64>) -> Option<u64> {
-        self.0.range(numbers).next().map(|(number, _)| *number)
+        let (number, _) = self.positions.range(numbers).next()?;
+        Some(*number)
     }
 
     /// @brief Tells whether a write to a page needs new memory.
@@ -192,40 +223,71 @@ impl PageTable {
         patch: &Patch,
         reservation: &mut Reservation,
     ) -> Result<PageVersion, Limit> {
-        let page = match self.0.entry(number) {
-            Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => entry.insert(Page {
-                version: PageVersion {
+        let position = self.position(number);
+        if let Some(version) = position.and_then(|position| self.write_at(position, patch)) {
+            return Ok(version);
+        }
+        let old = position.and_then(|position| self.at(position));
+        let page = Page {
+            version: old.map_or(
+                PageVersion {
                     page: id,
                     generation: patch.generation,
                 },
-                frame: Frame::new(base, reservation.take()?),
-            }),
+                |old| old.version,
+            ),
+            frame: Frame::new(old.map_or(base, Page::bytes), reservation.take()?),
         };
-        if Arc::get_mut(&mut page.frame).is_none() {
-            page.frame = Frame::new(page.bytes(), reservation.take()?);
+        let version = page.version;
+        let position = position.or_else(|| self.free.pop()).unwrap_or_else(|| {
+            self.pages.push(None);
+            self.pages.len().saturating_sub(1)
+        });
+        if let Some(place) = self.pages.get_mut(position) {
+            *place = Some(page);
         }
+        self.positions.insert(number, position);
+        // The page is new, so no snapshot has it.
+        Ok(self.write_at(position, patch).unwrap_or(version))
+    }
+
+    /// @brief Writes inside a page that exists and that no snapshot has.
+    ///
+    /// @param position Position of the page.
+    ///
+    /// @param patch The write.
+    ///
+    /// @return The identity and the generation of the page, or `None` if the
+    /// page needs new memory or the write is not inside it. Nothing was written
+    /// then.
+    #[inline]
+    pub fn write_at(&mut self, position: usize, patch: &Patch) -> Option<PageVersion> {
+        let page = self.pages.get_mut(position)?.as_mut()?;
+        Arc::get_mut(&mut page.frame)?
+            .bytes
+            .get_mut(patch.offset..)?
+            .get_mut(..patch.bytes.len())?
+            .copy_from_slice(patch.bytes);
         page.version.generation = patch.generation;
-        if let Some(target) = Arc::get_mut(&mut page.frame)
-            .and_then(|frame| frame.bytes.get_mut(patch.offset..))
-            .and_then(|rest| rest.get_mut(..patch.bytes.len()))
-        {
-            target.copy_from_slice(patch.bytes);
-        }
-        Ok(page.version)
+        Some(page.version)
     }
 
     /// @brief Removes the pages of a range.
     ///
     /// @param numbers Numbers of the pages. The start is not above the end.
     pub fn remove(&mut self, numbers: Range<u64>) {
-        self.0.extract_if(numbers, |_, _| true).for_each(drop);
+        for (_, position) in self.positions.extract_if(numbers, |_, _| true) {
+            if let Some(place) = self.pages.get_mut(position) {
+                *place = None;
+            }
+            self.free.push(position);
+        }
     }
 
     /// @brief Removes the pages from one onwards.
     ///
     /// @param number Number of the first page to remove.
     pub fn truncate(&mut self, number: u64) {
-        drop(self.0.split_off(&number));
+        self.remove(number..u64::MAX);
     }
 }

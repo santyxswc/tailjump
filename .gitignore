@@ -1,6 +1,7 @@
 # Build output
 /target/
 /tmp-smoke/
+/.tools/
 /dist/
 /fuzz/target/
 /fuzz/corpus/

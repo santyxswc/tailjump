@@ -73,7 +73,8 @@ for target in "$@"; do
             ;;
     esac
     mkdir -p "$corpus"
-    if [ -n "$seeds" ] && [ -z "$(ls -A "$corpus" 2>/dev/null)" ]; then
+    # Also with a corpus of another day, which does not have the new seeds.
+    if [ -n "$seeds" ]; then
         cargo run --quiet --locked --manifest-path "$fuzz/Cargo.toml" --bin "$seeds" -- "$corpus"
     fi
     echo "== $target: ${seconds}s"

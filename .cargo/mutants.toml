@@ -1,0 +1,16 @@
+# What cargo-mutants changes. xtask/mutants/run.sh says which tests have to
+# notice, and xtask/mutants/survivors.txt has the changes that none of them can.
+examine_globs = [
+    # What the instructions do, and the flags.
+    "crates/tailjump-core/src/exec.rs",
+    "crates/tailjump-core/src/exec/*.rs",
+    "crates/tailjump-core/src/cpu.rs",
+    "crates/tailjump-core/src/cpu/flags.rs",
+    # What reads a hostile file.
+    "crates/tailjump-elf/src/*.rs",
+]
+test_tool = "nextest"
+additional_cargo_args = ["--locked", "--offline"]
+# A change can make a loop endless.
+minimum_test_timeout = 60
+timeout_multiplier = 3.0
