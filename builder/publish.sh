@@ -39,7 +39,8 @@ usage() {
 usage: builder/publish.sh <command> [arguments]
 
   crates SRC                 print the name and version of each crate of the
-                             workspace in SRC that can be published
+                             workspace in SRC that can be published, each one
+                             after those that it depends on
   package SRC OUT [--quick]  package those crates, build each package unless
                              --quick is given, and write the packages and
                              their SHA256SUMS to OUT
@@ -75,6 +76,8 @@ read_metadata() {
 }
 
 # Prints "name version" for each crate of a workspace that can be published.
+# The list and its order come from the manifests, so nobody has to remember a
+# new crate. The registry refuses a crate whose dependencies it does not have.
 crates() {
     read_metadata "$1"
     jq -r '.packages[]
@@ -82,7 +85,21 @@ crates() {
         | "\(.name) \(.version)"' "$tmp/metadata" >"$tmp/unsorted" ||
         die "cannot list the crates of $1"
     [ -s "$tmp/unsorted" ] || die "$1 has no crate to publish"
-    sort "$tmp/unsorted"
+    # One line for each dependency on a crate of the workspace, which goes
+    # first, and one that names each crate twice, for those that have none.
+    jq -r '[.packages[] | select(.publish == null or (.publish | length) > 0)] as $crates
+        | $crates[]
+        | .name as $name
+        | "\($name) \($name)",
+          (.dependencies[] | select(.path != null) | .name as $on
+            | if any($crates[]; .name == $on) then "\($on) \($name)"
+              else error("\($name) depends on \($on), which is not published") end)' \
+        "$tmp/metadata" >"$tmp/edges" || die "cannot order the crates of $1"
+    sort -u "$tmp/edges" >"$tmp/sorted"
+    tsort "$tmp/sorted" >"$tmp/order" || die "the crates of $1 depend on each other in a circle"
+    while read -r name; do
+        grep "^$name " "$tmp/unsorted" || die "$name is not in the list"
+    done <"$tmp/order"
 }
 
 # Prints the names of a list of planned crates.

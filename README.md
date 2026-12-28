@@ -129,6 +129,18 @@ tar -xzf "$archive"
 
 `gh attestation verify` fails unless the archive was built by the release workflow of this repository. Next to the binary, `licenses/` has the license files of the third-party crates it is built with. [`docs/supply-chain.md`](docs/supply-chain.md) explains how to verify without a connection, how to check the bill of materials, how to build the same archive yourself, and what these checks do not cover.
 
+From 0.7.0 there is also a container image for both, with the same programs, their licenses and nothing else: no shell, no libraries, and a user that is not root. `mkdir results` first:
+
+```sh
+image=ghcr.io/santyxswc/tailjump:0.7.0
+docker run --rm --network none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
+  --volume "$PWD/packed-program:/sample:ro" --volume "$PWD/results:/out" \
+  "$image" unpack /sample -o /out/original --report /out/report.json
+```
+
+The options take away the network, the capabilities and the rest of the file system, around a process that [confines itself](docs/adr/0033-confine-the-process-before-the-analysis.md) too. `--user` is there so that the results are yours. `docker run --rm "$image" doctor` says whether the confinement works in your container. How to verify the image, and pin it by its digest, is [in the same document](docs/supply-chain.md#the-container-image).
+
 ## Why another emulator
 
 Emulating x86-64 is not new: Unicorn, Qiling, blink and mwemu do it. Repairing a UPX file whose header was tampered with is not new either: static tools do it as long as the stub and the compressed blocks are intact. This project sets out to do three things differently.

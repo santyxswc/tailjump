@@ -106,10 +106,14 @@ jobs:
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
-  confinement-arm64:
-    name: Test the confinement on arm64
+  # The releases have a program for arm64. It emulates the same processor, so
+  # the tests are the same, and those of the confinement are about the system
+  # calls of arm64. What is left out says why in its result: the comparison with
+  # the processor of the machine needs x86-64, and is in the job difftest.
+  tests-arm64:
+    name: Tests on arm64
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
@@ -119,12 +123,8 @@ jobs:
           persist-credentials: false
       - name: Install the pinned toolchain
         run: rustup toolchain install
-      # The releases have a program for arm64, whose system calls have other
-      # numbers. The rest of the tests do not depend on the machine.
-      - name: Test the confinement
-        run: |
-          cargo test --locked -p tailjump-sandbox -p confined
-          cargo test --locked -p tailjump-cli --test suite sandbox::
+      - name: Run the tests and the examples of the documentation
+        run: cargo test --workspace --locked --no-fail-fast
       - name: Say what confines the command in this machine
         run: cargo run --locked -p tailjump-cli -- doctor | tee -a "$GITHUB_STEP_SUMMARY"
 

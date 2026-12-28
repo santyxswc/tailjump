@@ -129,6 +129,18 @@ tar -xzf "$archive"
 
 `gh attestation verify` falla si el archivo no lo construyó el workflow de release de este repositorio. Junto al binario, `licenses/` trae las licencias de los crates de terceros con los que se construye. En [`docs/supply-chain.md`](docs/supply-chain.md) (en inglés) se explica cómo verificar sin conexión, cómo comprobar la lista de materiales, cómo construir tú mismo el mismo archivo y qué no cubren estas comprobaciones.
 
+Desde la 0.7.0 también hay una imagen de contenedor para las dos arquitecturas, con los mismos programas, sus licencias y nada más: sin shell, sin bibliotecas y con un usuario que no es root. Antes, `mkdir results`:
+
+```sh
+image=ghcr.io/santyxswc/tailjump:0.7.0
+docker run --rm --network none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
+  --volume "$PWD/packed-program:/sample:ro" --volume "$PWD/results:/out" \
+  "$image" unpack /sample -o /out/original --report /out/report.json
+```
+
+Las opciones quitan la red, las capabilities y el resto del sistema de archivos, alrededor de un proceso que además [se encierra a sí mismo](docs/adr/0033-confine-the-process-before-the-analysis.md) (en inglés). `--user` está para que los resultados sean tuyos. `docker run --rm "$image" doctor` dice si el encierro funciona en tu contenedor. Cómo verificar la imagen y fijarla por su digest está [en el mismo documento](docs/supply-chain.md#the-container-image).
+
 ## Por qué otro emulador
 
 Emular x86-64 no es nuevo: lo hacen Unicorn, Qiling, blink y mwemu. Reparar un archivo de UPX con la cabecera alterada tampoco: hay herramientas estáticas que lo hacen mientras el stub y los bloques comprimidos sigan intactos. Este proyecto se propone hacer tres cosas de otra manera.
