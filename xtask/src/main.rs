@@ -13,7 +13,9 @@ mod bench;
 mod difftest;
 mod doc_style;
 mod kernel_diff;
+mod labbook;
 mod layers;
+mod links;
 mod load_diff;
 mod matrix;
 mod mutants;
@@ -33,6 +35,11 @@ const USAGE: &str = "usage: cargo xtask <subcommand> [arguments]
       check the dependency rule between the crates
   doc-style
       check the file headers and the documentation tags
+  links
+      check that the links between the documents lead somewhere, without network
+  labbook [--write-doc]
+      compare docs/labbook.md with the tables of docs/unpacking.md and
+      docs/anti-emulation.md, or write it from them
   kernel-diff [--mutants N] [--seed S] [--keep DIR]
       compare the verdicts of tailjump-elf with the running kernel
   load-diff [--mutants N] [--seed S] [--programs DIR] [--keep DIR] [--exact]
@@ -86,6 +93,8 @@ fn subcommand(name: &str) -> Option<Subcommand> {
     match name {
         "layers" => Some(layers::run),
         "doc-style" => Some(doc_style::run),
+        "links" => Some(links::run),
+        "labbook" => Some(labbook::run),
         "kernel-diff" => Some(kernel_diff::run),
         "load-diff" => Some(load_diff::run),
         "support" => Some(support::run),

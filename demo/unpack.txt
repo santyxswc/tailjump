@@ -1,0 +1,79 @@
+
+# A program packed with UPX 5.3.1, whose headers were edited afterwards.
+$ upx -d -o by-upx packed
+                       Ultimate Packer for eXecutables
+                          Copyright (C) 1996 - 2026
+UPX 5.3.1       Markus Oberhumer, Laszlo Molnar & John Reiser   Nov 26th 2026
+
+        File size         Ratio      Format      Name
+   --------------------   ------   -----------   -----------
+upx: packed: NotPackedException: not packed by UPX
+
+Unpacked 0 files.
+
+# tailjump runs it in its emulator until the original program starts.
+$ tailjump unpack packed -o unpacked
+file         packed
+confinement  Landlock and seccomp
+verdict      confirmed, the program starts at 0x4010e8
+packer type  III
+outcome      exited with code 0
+instructions 4917279
+
+rebuilt      unpacked
+size         430352
+entry        0x4010e8
+header       the original one
+warning      this is the program that was hidden, and it does what its author wanted
+
+candidates
+  1  0x7ffff7ff6010, layer 1 from 0, after 51182 instructions, score 0
+       +0  sealed: the code was written, and where it is executed it cannot be written
+       +0  overtaken: execution left it for another place where a program could start, and nothing older was executed again
+  2  0x4051cc, layer 2 from 1, after 2915050 instructions, score -2
+       +0  sealed: the code was written, and where it is executed it cannot be written
+       -2  trampoline: it jumps to the next candidate after a few instructions and is not executed again
+       +0  overtaken: execution left it for another place where a program could start, and nothing older was executed again
+  3  0x4010e8, layer 2 from 2, after 2915055 instructions, score 12
+       +0  sealed: the code was written, and where it is executed it cannot be written
+       +1  writer_gone: the code that wrote it is not in memory any more
+       +2  start_stack: the stack has the arguments, the environment and the auxiliary vector of a program that starts
+       +3  auxiliary_entry: the auxiliary vector says that the program starts here, and the file started somewhere else
+       +3  header_entry: there is an ELF header in memory whose entry point is here
+       +1  start_code: the first instruction clears the frame pointer, or gives the stack to the dynamic linker
+       +2  last_transition: it is the last time that execution enters a layer, and it never goes back to older code
+  and 8 more
+
+layers
+  0  0 bytes written, 0 executed
+  1  60696 bytes written, 2247 executed
+  2  583024 bytes written, 3579 executed
+
+# The bytes of its segments, and those of the program before it was packed.
+$ segments unpacked
+0x0000000000400000  652 bytes  9581675a3a98c63b6757d5aa549fe161
+0x0000000000401000  16844 bytes  f35a0abedc885386232dcff0c07580fa
+0x0000000000406000  403292 bytes  500b34d49c91622f07509587321aabe1
+0x0000000000469fb8  344 bytes  763e716cdfb6bde4ab6e0ab27e1163f7
+$ segments before
+0x0000000000400000  652 bytes  9581675a3a98c63b6757d5aa549fe161
+0x0000000000401000  16844 bytes  f35a0abedc885386232dcff0c07580fa
+0x0000000000406000  403292 bytes  500b34d49c91622f07509587321aabe1
+0x0000000000469fb8  344 bytes  763e716cdfb6bde4ab6e0ab27e1163f7
+
+# It is a program again. This also runs in the emulator.
+$ tailjump run unpacked
+file         unpacked
+confinement  Landlock and seccomp
+outcome      exited with code 0
+instructions 2002220
+
+output
+  stdout  the table adds up to 10
+
+system calls: 5
+  0x404dd8  arch_prctl(op=ARCH_SET_FS, addr=0x46a698) = 0
+  0x4043e5  set_tid_address(tidptr=0x46a7d0) = 4242
+  0x404764  ioctl(fd=1, op=0x5413, argp=0x7fffffffe908) = -1 ENOTTY
+  0x40507e  writev(fd=1, iov="the table adds up to 10\x0a", iovcnt=2) = 24
+  0x40448b  exit_group(status=0)

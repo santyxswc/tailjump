@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: accepted, superseded in part by ADR 0041 (the `Platform` trait and its contract tests)
 date: 2026-12-24
 ---
 

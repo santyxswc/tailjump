@@ -18,7 +18,7 @@ use std::fmt;
 use crate::workspace;
 
 mod comment;
-mod files;
+pub mod files;
 mod header;
 mod items;
 mod modules;

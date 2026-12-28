@@ -1,6 +1,6 @@
 # Contributing
 
-The project is at an early stage. This file grows with it: how to build and test is added together with the code it describes.
+How to build, test and change tailjump. [`docs/architecture.md`](docs/architecture.md) says which part does what, and which one can know which.
 
 ## Reporting bugs
 
@@ -48,6 +48,18 @@ Every code file starts with a header that has `@file`, `@brief`, `@author`, `@da
 ```sh
 ./dev.sh cargo xtask doc-style
 ```
+
+### Documents
+
+Every link between the documents has to lead somewhere. The check needs no network, and does not look at links to other sites:
+
+```sh
+./dev.sh cargo xtask links
+```
+
+[`docs/labbook.md`](docs/labbook.md) is made from the tables of `docs/unpacking.md` and `docs/anti-emulation.md`. After they change, write it again with `./dev.sh cargo xtask labbook --write-doc`. The CI writes all of these again from its own run, and fails if one is different. A group that is not all right needs its cause in `xtask/src/labbook/causes.rs`.
+
+[`demo/unpack.txt` and `demo/yara.txt`](demo/README.md) are what the demonstrations print. If a change of the report changes one, make it again.
 
 ## Tests
 
@@ -184,7 +196,7 @@ TAILJUMP_SECCOMP=unconfined ./dev.sh sh -c \
 
 `syscall-diff` runs each static sample on the kernel and in the emulator, and compares the initial stack, the system calls, how it ends, and the memory when a packed one gets to the original program. After a change to a system call, add its cases to `samples/src/calls.asm` or `samples/src/process.asm` too: they make calls that are wrong on purpose, and `samples/run.sh` compares what they return here and in the emulator.
 
-`matrix` unpacks every packed sample, compares the result with the original program and runs it. It fails if fewer samples are right than what `RECORDED` says in `xtask/src/matrix/mod.rs`. If a change makes the numbers better, or adds samples, write the tables of [docs/unpacking.md](docs/unpacking.md) again with `matrix --write-doc`. A number that gets worse is recorded only with its explanation there.
+`matrix` unpacks every packed sample, compares the result with the original program and runs it. It fails if fewer samples are right than what `RECORDED` says in `xtask/src/matrix/kinds.rs` and `own.rs`. If a change makes the numbers better, or adds samples, write the tables of [docs/unpacking.md](docs/unpacking.md) again with `matrix --write-doc`. A number that gets worse is recorded only with its explanation there.
 
 It also packs some samples with [`toypack`](docs/toypack.md), the packer of this repository, with and without lies about where the program starts. To add a way to pack, add an option to `testing/toypack` and its combinations to `xtask/src/matrix/own.rs`. The engine is never changed to make a variant pass: first find out why it fails, and write it down.
 

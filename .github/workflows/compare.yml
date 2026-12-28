@@ -14,6 +14,7 @@ on:
   pull_request:
     paths:
       - "samples/**"
+      - "demo/**"
       - "builder/compare.Dockerfile"
       - "builder/compare/**"
       - "builder/tools.lock"
@@ -62,6 +63,14 @@ jobs:
       - name: Write the summary
         if: ${{ !cancelled() }}
         run: grep -v '^::' "$RUNNER_TEMP/compare.txt" >> "$GITHUB_STEP_SUMMARY"
+      # The other demonstration is in the job of the samples in ci.yml. This one
+      # needs YARA, and only this image has it.
+      - name: Repeat the demonstration with YARA and compare what it prints
+        run: |
+          ./dev.sh cargo build --release --locked -p tailjump-cli
+          ./dev.sh sh -c 'mkdir -p samples/out/demo && cp target/release/tailjump samples/out/demo/'
+          ./dev.sh compare env TAILJUMP=/work/samples/out/demo/tailjump sh demo/demo.sh yara |
+            diff demo/yara.txt -
       # The time says little on a shared computer. What this checks is that the
       # command works, and that every emulator does what the processor does.
       - name: Measure the processes of the other emulators
