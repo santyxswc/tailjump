@@ -11,7 +11,6 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -87,7 +86,10 @@ fn run(arguments: &[String]) -> Result<(), String> {
     let file = read(Path::new(program))?;
     let contents = pack(&stubs, &file, &options).map_err(|error| format!("{program}: {error}"))?;
     let mut output = OpenOptions::new();
-    let output = output.write(true).create_new(true).mode(0o755);
+    output.write(true).create_new(true);
+    // The packed program can be executed where files have that permission.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut output, 0o755);
     let written = output
         .open(packed)
         .and_then(|mut file| file.write_all(&contents));
