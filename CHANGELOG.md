@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-28
+
+tailjump now runs static C programs to their end, with the output and the system calls of the kernel. It announces one processor, a first-generation AMD Athlon 64, and is held to it. It can write a trace and the coverage of what ran, its report says what each system call asks for, and it takes shellcode. It does not have x87, so a program that prints a floating-point number stops there. Signals are not delivered to a program, and dynamic programs do not start.
+
 ### Added
 
 - Static programs in C run to their end under `tailjump run`, with the output and the exit code of a real machine: those of musl, plain and packed with the four versions of UPX, and those of glibc that were tried. Programs that use x87, such as those that print a floating-point number, stop at the first such instruction, with exit code 6. `docs/running.md` has the results.
@@ -17,7 +21,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `cargo xtask syscall-diff` also compares every static sample, packed or not, up to its end.
 - `tailjump run --raw` runs shellcode: a file that is code and nothing else, at `--base` and from `--entry`. `unpack --raw` finds what shellcode that decrypts itself hides, and `disasm --raw` lists it.
 - The report of `tailjump run` has the system calls of the program with what their arguments mean: paths, names of flags, data, and the family, the address and the port of a socket. It has them also for the calls that the emulator does not have, so it says where a program wanted to connect. The new fields of `tailjump.run/1` are `format`, `os`, `arch`, `system_calls`, `trace` and `coverage`.
-- `execve` and `execveat`. The run ends there with the new outcome `executed`, which has the path and the arguments of the other program, and with exit code 0. They used to return `ENOSYS`.
 - `--trace` in `run` and `unpack` writes a trace in JSON Lines, `tailjump.trace/1`, with three levels: system calls, basic blocks the first time that they run, which is the default, and instructions. It has a limit of bytes, `--max-trace`, and its last record says if it was cut. The report has its hash, which is the same in two runs with the same options.
 - `--cov` in `run` and `unpack` writes the code that was executed in the format of drcov, which Lighthouse and Cartographer read. Code that a packer generated is in modules of its own, and `unpack` adds one for the rebuilt program. `docs/tracing.md` has the formats.
 - `docs/schema` has the JSON Schemas of the reports of `run` and `unpack` and of the trace. The tests check real output against them.
@@ -29,6 +32,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `tailjump unpack` sees the whole run of the original program, because it no longer fails for lack of a C library. The answers on the 370 static samples of UPX are the same. The evidence is not: `last_transition` is weaker than it looked, and `docs/unpacking.md` says when.
 - `AT_RANDOM` has bytes that look random, and not a text. They are the same in each run, unless `--seed` changes them.
+- `execve` and `execveat` end the run with the new outcome `executed`, which has the path and the arguments of the other program, and with exit code 0. They used to return `ENOSYS`.
 
 ## [0.4.0] - 2026-12-27
 
@@ -97,7 +101,8 @@ The first release. tailjump inspects x86-64 ELF files for Linux. It does not emu
 - `tailjump`, the library behind the command.
 - A static binary for Linux on x86-64 and on arm64. Each archive has a CycloneDX bill of materials and signed provenance, and the build is reproducible.
 
-[Unreleased]: https://github.com/santyxswc/tailjump/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/santyxswc/tailjump/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/santyxswc/tailjump/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/santyxswc/tailjump/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/santyxswc/tailjump/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/santyxswc/tailjump/compare/v0.1.0...v0.2.0
