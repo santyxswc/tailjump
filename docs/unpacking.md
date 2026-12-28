@@ -545,6 +545,7 @@ It takes about ten minutes. It fails if fewer samples are right, or more are wro
 | `verdict` | An object with `kind`: `confirmed`, `chosen`, `inconclusive`, `hand_off` or `nothing_generated`. The first three have the `candidate` and its `address`, and `inconclusive` has the `reason`. `hand_off` has the `address` where the dynamic program starts |
 | `hand_off` | `null`, or the moment in which a dynamic linker was about to start: `program_entry` and `interpreter`, which are `null` if the stack does not lead to a dynamic program, `source` (`given` or `stand_in`), `linker_entry`, `linker_base`, the `branch` that went there, and the `instructions` before it |
 | `file` | `null`, or what was rebuilt: `size`, `entry`, `header` (`original` or `new`), `header_error` with the reason for a new one, and a `warning`. The contents are only in the file of `-o` |
+| `confinement` | As in the report of `run` |
 | `no_file` | Why there is no file, or `null` |
 | `packer_type` | From `I` to `VI`, or `null` |
 | `candidates` | A list with `id`, `address`, `standing`, `score`, `evidence`, `layer`, `from_layer`, `branch`, `instructions` executed before it, `writer`, `returned` and `trampoline`. Each piece of evidence has `name`, `group`, `weight` and `meaning` |

@@ -20,7 +20,7 @@ use serde_json::{Map, Value};
 
 use crate::observing::{free, shellcode, text};
 use crate::packer::Packer;
-use crate::support::{command, json, program, program_with, stdout, write};
+use crate::support::{command, json, program, program_with, stdout, tailjump, write};
 
 /// @brief A schema of the repository.
 struct Schema(Value);
@@ -255,6 +255,13 @@ fn the_reports_follow_their_schemas() {
             }
         }
     }
+}
+
+#[test]
+fn the_diagnosis_of_the_machine_follows_its_schema() {
+    let output = tailjump().args(["doctor", "--json"]).output();
+    let diagnosis = json(&stdout(output.expect("the program starts"), 0));
+    assert_eq!(Schema::open("doctor").check(&diagnosis), Ok(()));
 }
 
 #[test]

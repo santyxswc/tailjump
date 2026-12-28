@@ -39,7 +39,7 @@ fn a_program_prints_and_ends() {
     assert_eq!(output.stderr, b"");
     let text = stdout(output, 0);
     let expected = format!(
-        "file         {}\noutcome      exited with code 0\ninstructions 8\n\noutput\n  stdout  hello\n\nsystem calls: 2\n  0x400114  write(fd=1, buf=\"hello\\x0a\", count=6) = 6\n  0x40011d  exit(status=0)\n",
+        "file         {}\nconfinement  Landlock and seccomp\noutcome      exited with code 0\ninstructions 8\n\noutput\n  stdout  hello\n\nsystem calls: 2\n  0x400114  write(fd=1, buf=\"hello\\x0a\", count=6) = 6\n  0x40011d  exit(status=0)\n",
         path.display()
     );
     assert_eq!(text, expected);

@@ -25,6 +25,9 @@ pub fn run(options: &InfoOptions) -> Exit {
         Ok(input) => input,
         Err(exit) => return exit,
     };
+    if let Err(exit) = options.sandbox.enter([]) {
+        return exit;
+    }
     match (tailjump::inspect(&file), options.format) {
         (Ok(inspection), Format::Text) => {
             let report = Report {

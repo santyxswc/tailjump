@@ -34,5 +34,6 @@ Decisions that shape tailjump, written in the [MADR](https://adr.github.io/madr/
 | [0028](0028-files-of-proc-that-the-emulator-makes.md) | Make a file of `/proc` only when what it says is true in the emulator |
 | [0031](0031-hand-off-to-a-dynamic-linker-is-an-end.md) | End the analysis when a dynamic linker is about to start, and serve a stand-in for it |
 | [0032](0032-samples-from-other-compilers-and-another-stub.md) | Build the samples of other compilers and of a changed UPX in stages of the image |
+| [0033](0033-confine-the-process-before-the-analysis.md) | Confine the process with Landlock and seccomp before it looks at the file, or do not look at it |
 
 A record is not edited once accepted, except to fix errors. A decision that changes gets a new record that supersedes the old one.

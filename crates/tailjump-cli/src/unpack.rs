@@ -10,6 +10,7 @@
 //! @brief The unpack command.
 
 use std::io::{self, Write};
+use std::path::Path;
 
 use tailjump::{
     AnalysisLimits, CandidateRecord, UnpackOptions, UnpackVerdict, Unpacking, escape_data,
@@ -19,9 +20,10 @@ use tailjump::{
 use crate::args::{Format, UnpackArguments};
 use crate::exit::Exit;
 use crate::input;
-use crate::observing::{Files, check_free, create, refuse, write_text as write_files};
+use crate::observing::{Files, Reserved, check_free, write_text as write_files};
 use crate::output;
 use crate::run::{describe, explain, more, translate, unknown_and_missing};
+use crate::sandbox::{Confined, Confinement, Sandbox};
 
 /// @brief The most candidates that the text shows. The report has the others.
 const SHOWN: usize = 10;
@@ -60,9 +62,23 @@ pub fn run(options: &UnpackArguments) -> Exit {
         entry: options.oep,
         ..UnpackOptions::default()
     };
-    let mut files = match Files::open(observation) {
-        Ok(files) => files,
-        Err(exit) => return exit,
+    let sandbox = emulation.sandbox;
+    let (output, report, mut files) = match (
+        reserve(options.output.as_deref(), sandbox),
+        reserve(options.report.as_deref(), sandbox),
+        Files::open(observation, sandbox),
+    ) {
+        (Ok(output), Ok(report), Ok(files)) => (output, report, files),
+        (Err(exit), ..) | (_, Err(exit), _) | (.., Err(exit)) => return exit,
+    };
+    let places = [&output, &report].into_iter().flatten();
+    let unnamed = places.filter_map(Reserved::unnamed);
+    let confinement = match sandbox.enter(unnamed.chain(files.unnamed())) {
+        Ok(confinement) => confinement,
+        Err(exit) => {
+            files.discard();
+            return exit;
+        }
     };
     let watched = files.observation(options.output.as_deref());
     let result = match unpack_with(&file, &unpack_options, watched) {
@@ -75,24 +91,28 @@ pub fn run(options: &UnpackArguments) -> Exit {
     if let Err(exit) = files.finish(result.trace_error.as_deref(), result.coverage.as_ref()) {
         return exit;
     }
-    if let (Some(path), Some(rebuilt)) = (&options.output, &result.file)
-        && let Err(error) = create(path, &rebuilt.contents)
+    if let (Some(place), Some(rebuilt)) = (output, &result.file)
+        && let Err(exit) = place.write(&rebuilt.contents)
     {
-        return refuse(path, &error);
+        return exit;
     }
-    if let Some(path) = &options.report {
-        let report = serde_json::to_vec_pretty(&result).map_err(io::Error::from);
-        let written = report.and_then(|mut report| {
-            report.push(b'\n');
-            create(path, &report)
-        });
-        if let Err(error) = written {
-            return refuse(path, &error);
+    let confined = Confined {
+        report: &result,
+        confinement,
+    };
+    if let Some(place) = report {
+        let mut json = match serde_json::to_vec_pretty(&confined) {
+            Ok(json) => json,
+            Err(error) => return output::finish(Err(error.into()), Exit::Failure),
+        };
+        json.push(b'\n');
+        if let Err(exit) = place.write(&json) {
+            return exit;
         }
     }
     let written = match emulation.format {
-        Format::Text => output::stream(|out| write_text(out, &name, &result, options)),
-        Format::Json => output::print_json(&result),
+        Format::Text => output::stream(|out| write_text(out, &name, &result, confinement, options)),
+        Format::Json => output::print_json(&confined),
     };
     let exit = exit_of(&result);
     if written.is_ok()
@@ -102,6 +122,20 @@ pub fn run(options: &UnpackArguments) -> Exit {
         output::complain(&format!("{name}: {reason}. The run ended: {outcome}"));
     }
     output::finish(written, exit)
+}
+
+/// @brief Reserves the place of a file, if there is one.
+///
+/// @param path Where the file goes.
+///
+/// @param sandbox Whether the process will be confined.
+///
+/// @return The place.
+///
+/// @retval `Err(Exit)` The file cannot be made there. The reason is already
+/// written.
+fn reserve(path: Option<&Path>, sandbox: Sandbox) -> Result<Option<Reserved<'_>>, Exit> {
+    path.map(|path| Reserved::new(path, sandbox)).transpose()
 }
 
 /// @brief Decides the exit code of an analysis.
@@ -127,6 +161,8 @@ const fn exit_of(result: &Unpacking) -> Exit {
 ///
 /// @param result The result.
 ///
+/// @param confinement The confinement of this process.
+///
 /// @param options The arguments of the command.
 ///
 /// @return Nothing.
@@ -136,9 +172,11 @@ fn write_text(
     out: &mut dyn Write,
     name: &str,
     result: &Unpacking,
+    confinement: Confinement,
     options: &UnpackArguments,
 ) -> io::Result<()> {
     writeln!(out, "file         {name}")?;
+    writeln!(out, "confinement  {}", confinement.describe())?;
     let best = match result.verdict {
         UnpackVerdict::Confirmed { candidate, address } => {
             writeln!(

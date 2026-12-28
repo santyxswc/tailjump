@@ -1,0 +1,16 @@
+[package]
+name = "confined"
+description = "Confines itself as tailjump does and then tries what is forbidden, to see the kernel refuse it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+tailjump-sandbox = { workspace = true }
+
+[lints]
+workspace = true

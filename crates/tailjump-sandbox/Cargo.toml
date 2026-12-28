@@ -1,0 +1,22 @@
+[package]
+name = "tailjump-sandbox"
+description = "Confines the process of tailjump with Landlock and seccomp before it looks at a hostile file"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme = "README.md"
+keywords = ["sandbox", "landlock", "seccomp", "linux", "security"]
+categories = ["os::linux-apis"]
+
+# Elsewhere the crate says that there is no confinement, and needs nothing.
+[target.'cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))'.dependencies]
+landlock.workspace = true
+libc.workspace = true
+rustix.workspace = true
+seccompiler.workspace = true
+
+[lints]
+workspace = true

@@ -102,6 +102,16 @@ add_program() {
     record "$1.nosections" "$2" 'section table fields set to zero'
 }
 
+# Runs a UPX release: its version, the arguments. What it wrote goes to $log,
+# and why it refused to $reason, which is empty if it did not say.
+run_upx() {
+    upx=/opt/upx/$1/upx
+    shift
+    status=0
+    log=$("$upx" "$@" 2>&1) || status=$?
+    reason=$(printf '%s\n' "$log" | sed -n 's/^upx: [^:]*: //p' | head -n 1)
+}
+
 # Packs a program with one UPX release and one method. A refusal is recorded
 # and is not an error. The result has the state in $made.
 made=packed
@@ -112,10 +122,18 @@ pack() {
         packed=$packed-$3
         option=--$3
     fi
-    if ! log=$("/opt/upx/$2/upx" -qq ${option:+"$option"} -o "$out/$packed" "$out/$1" 2>&1); then
+    run_upx "$2" -qq ${option:+"$option"} -o "$out/$packed" "$out/$1"
+    if [ "$status" -ne 0 ] && [ -z "$reason" ]; then
+        # A refusal has a reason. This is UPX that dies, which was seen once in
+        # the CI and does not repeat. Above 128 it is a signal.
+        echo "build.sh: upx $2 $3 died on $1 with status $status and no reason, trying again: $log" >&2
         rm -f "$out/$packed"
-        reason=$(printf '%s\n' "$log" | sed -n 's/^upx: [^:]*: //p' | head -n 1)
-        [ -n "$reason" ] || die "upx $2 failed on $1 without a reason: $log"
+        run_upx "$2" -qq ${option:+"$option"} -o "$out/$packed" "$out/$1"
+        [ "$status" -eq 0 ] || [ -n "$reason" ] ||
+            die "upx $2 $3 died twice on $1, now with status $status and no reason: $log"
+    fi
+    if [ "$status" -ne 0 ]; then
+        rm -f "$out/$packed"
         record "$packed" refused "upx $2 $3: $reason"
         return
     fi

@@ -84,6 +84,14 @@ To compare another implementation, implement the trait `Processor` of the crate 
 
 These crates are never published, and nothing that ships may depend on them, not even for its tests: `cargo xtask layers` fails if it does.
 
+### Tests of the confinement
+
+`testing/confined` confines itself as the command does, and then tries to read a file, to open a socket, to start a program and more. The tests fail in a machine without Landlock or seccomp; they are not skipped. `./dev.sh cargo run -p tailjump-cli -- doctor` says what yours has.
+
+A system call that is not in the list of `crates/tailjump-sandbox/src/calls.rs` ends the process with `SIGSYS`, and a shell says 159. If a change needs another one, first see whether it can be made before the confinement. A new entry in the list needs a comment that says who makes it.
+
+`cargo llvm-cov` builds programs that write a file when they end, so their confinement is weaker and the tests of what the kernel refuses are ignored. The CI runs them again without coverage.
+
 ## Dependencies
 
 A third-party crate is admitted, not just added. CI refuses a change unless:

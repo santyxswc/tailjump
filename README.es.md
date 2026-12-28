@@ -53,6 +53,7 @@ Un `!` marca lo que el emulador todavía no ejecuta. El listado se compara con e
 
 ```text
 file         samples/out/hello-asm
+confinement  Landlock and seccomp
 outcome      exited with code 0
 instructions 8
 
@@ -74,6 +75,7 @@ Tiene límites de instrucciones, tiempo, memoria y salida, y escapa todo lo que 
 
 ```text
 file         samples/out/hello-asm.upx-5.3.1.all-edits
+confinement  Landlock and seccomp
 verdict      confirmed, the program starts at 0x401000
 packer type  III
 outcome      exited with code 0
@@ -131,7 +133,7 @@ tar -xzf "$archive"
 
 Emular x86-64 no es nuevo: lo hacen Unicorn, Qiling, blink y mwemu. Reparar un archivo de UPX con la cabecera alterada tampoco: hay herramientas estáticas que lo hacen mientras el stub y los bloques comprimidos sigan intactos. Este proyecto se propone hacer tres cosas de otra manera.
 
-- **El analizador se trata como software que procesa entradas hostiles.** Sin `unsafe` propio, con ejecuciones deterministas, con un límite para cada recurso y sin ningún camino por el que el código que maneja la muestra pueda abrir un archivo o un socket en la máquina real.
+- **El analizador se trata como software que procesa entradas hostiles.** Sin `unsafe` propio, con ejecuciones deterministas, con un límite para cada recurso y sin ningún camino por el que el código que maneja la muestra pueda abrir un archivo o un socket en la máquina real. Además, el proceso se encierra con Landlock y seccomp antes de mirar el archivo, y si no puede no lo mira ([ADR 0033](docs/adr/0033-confine-the-process-before-the-analysis.md), en inglés). `tailjump doctor` dice si una máquina puede.
 - **La fidelidad se mide.** Cada instrucción soportada se compara con la CPU real y con un segundo emulador, sobre estados aleatorios, y las diferencias que queden se publican.
 - **Dos tablas dicen dónde falla.** Una lista qué desempaqueta y qué no, entre versiones de UPX, métodos de compresión, cabeceras alteradas y un packer escrito para la ocasión. La otra lista las técnicas con las que una muestra puede saber que la están emulando, y cuáles funcionan. Las dos existen: [qué se desempaqueta y cómo falla](docs/unpacking.md) y [qué descubre al emulador](docs/anti-emulation.md), en inglés.
 

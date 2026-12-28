@@ -20,6 +20,7 @@ use clap::builder::{OsStringValueParser, TypedValueParser};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use crate::observing::{ObservationOptions, RawOptions};
+use crate::sandbox::Sandbox;
 
 /// @brief Default of `--max-size`: 256 MiB.
 const DEFAULT_MAX_SIZE: u64 = 256 << 20;
@@ -74,6 +75,9 @@ pub enum Command {
     /// @brief `tailjump support`.
     #[command(about = "List the instructions and system calls that the emulator has")]
     Support(SupportOptions),
+    /// @brief `tailjump doctor`.
+    #[command(about = "Say whether this machine can confine the other commands, and how")]
+    Doctor(DoctorOptions),
 }
 
 /// @brief The arguments of `tailjump info`.
@@ -93,6 +97,9 @@ pub struct InfoOptions {
         help = "Refuse to read files larger than this"
     )]
     pub max_size: u64,
+    /// @brief Whether the process is confined.
+    #[command(flatten)]
+    pub sandbox: Sandbox,
 }
 
 /// @brief The arguments of `tailjump disasm`.
@@ -155,6 +162,9 @@ pub struct DisasmOptions {
         help = "Refuse to read files larger than this"
     )]
     pub max_size: u64,
+    /// @brief Whether the process is confined.
+    #[command(flatten)]
+    pub sandbox: Sandbox,
 }
 
 /// @brief The arguments of `tailjump run`, which `tailjump unpack` has too.
@@ -174,6 +184,9 @@ pub struct EmulationOptions {
         help = "Refuse to read files larger than this"
     )]
     pub max_size: u64,
+    /// @brief Whether the process is confined.
+    #[command(flatten)]
+    pub sandbox: Sandbox,
     /// @brief The most instructions that are executed.
     #[arg(
         long,
@@ -301,6 +314,14 @@ pub struct SupportOptions {
     /// @brief How to write the list.
     #[arg(long, value_enum, default_value_t = SupportFormat::Md, help = "Format of the output")]
     pub format: SupportFormat,
+}
+
+/// @brief The arguments of `tailjump doctor`.
+#[derive(Debug, Args)]
+pub struct DoctorOptions {
+    /// @brief Whether to write JSON.
+    #[arg(long, help = "Write one JSON object instead of text")]
+    pub json: bool,
 }
 
 /// @brief Reads an address of the command line.
