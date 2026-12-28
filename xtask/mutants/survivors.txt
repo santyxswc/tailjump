@@ -1,0 +1,53 @@
+# @file survivors.txt
+# @brief The changes of cargo-mutants that no test can notice, because the program
+#        does the same with them. Each group has its reason. cargo xtask mutants
+#        fails if any other survives.
+# @author Santiago Caicedo
+# @date 2026-12-28
+# @since 0.7.0
+# @copyright Apache-2.0
+
+# The table has 56 bytes for each segment, and no multiple of 56 is the limit.
+crates/tailjump-elf/src/elf.rs: replace > with >= in read_segments
+
+# The offset and the length are whole pages, and the largest offset is not.
+crates/tailjump-elf/src/load.rs: replace > with >= in Mapping<'_>::map_file
+
+# The other arm does the same with a search in the memory, which is slower.
+crates/tailjump-core/src/exec.rs: delete match arm Operand::Mem(mem) in Executor<'_>::read
+
+# Where both numbers have a one, the first part already says that there is a carry.
+# The same with the borrow.
+crates/tailjump-core/src/exec/alu.rs: replace | with ^ in sum
+crates/tailjump-core/src/exec/alu.rs: replace | with ^ in difference
+
+# Shifting by zero places is the same in both directions.
+crates/tailjump-core/src/exec/float.rs: replace << with >>
+
+# Zero returned before.
+crates/tailjump-core/src/exec/float.rs: replace < with <= in from_integer
+
+# The two sides never have a bit in common, so joining them with "or" and with
+# "exclusive or" is the same.
+crates/tailjump-core/src/cpu.rs: replace | with ^ in Cpu::write
+crates/tailjump-core/src/cpu.rs: replace | with ^ in Cpu::write
+crates/tailjump-core/src/cpu.rs: replace | with ^ in Cpu::rflags
+crates/tailjump-core/src/exec.rs: replace | with ^ in Executor<'_>::write_pair
+crates/tailjump-core/src/exec/alu.rs: replace | with ^ in join
+crates/tailjump-core/src/exec/float.rs: replace | with ^ in Format::indefinite
+crates/tailjump-core/src/exec/float.rs: replace | with ^ in Format::indefinite
+crates/tailjump-core/src/exec/float.rs: replace | with ^ in round
+crates/tailjump-core/src/exec/float.rs: replace | with ^ in round
+crates/tailjump-core/src/exec/float.rs: replace | with ^ in round
+crates/tailjump-core/src/exec/float.rs: replace | with ^ in round
+crates/tailjump-core/src/exec/float.rs: replace | with ^ in round
+crates/tailjump-core/src/exec/float.rs: replace | with ^ in round
+crates/tailjump-core/src/exec/float.rs: replace | with ^ in round
+crates/tailjump-core/src/exec/float.rs: replace | with ^ in round
+crates/tailjump-core/src/exec/float.rs: replace | with ^ in divide
+crates/tailjump-core/src/exec/float.rs: replace | with ^ in divide
+crates/tailjump-core/src/exec/float.rs: replace | with ^ in divide
+crates/tailjump-core/src/exec/packed.rs: replace | with ^ in build
+crates/tailjump-core/src/exec/packed.rs: replace | with ^ in pmovmskb
+crates/tailjump-core/src/exec/sse.rs: replace | with ^ in join
+crates/tailjump-core/src/exec/sse.rs: replace | with ^ in Executor<'_>::set_scalar

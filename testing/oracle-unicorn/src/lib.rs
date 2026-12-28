@@ -16,6 +16,8 @@
 #[cfg(feature = "unicorn")]
 mod machine;
 #[cfg(feature = "unicorn")]
+pub mod replay;
+#[cfg(feature = "unicorn")]
 mod tables;
 
 use difftest::Processor;

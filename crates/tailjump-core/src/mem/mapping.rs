@@ -54,6 +54,40 @@ impl Permissions {
         Self(self.0 | other.0)
     }
 
+    /// @brief Takes some permissions away.
+    ///
+    /// @param other The permissions.
+    ///
+    /// @return Those of this value that are not in the other.
+    #[must_use]
+    pub(super) const fn without(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
+    }
+
+    /// @brief Gives the permission that an access needs.
+    ///
+    /// @param access The access.
+    ///
+    /// @return The permission.
+    #[must_use]
+    pub(super) const fn of(access: Access) -> Self {
+        match access {
+            Access::Read => Self::READ,
+            Access::Write => Self::WRITE,
+            Access::Execute => Self::EXECUTE,
+        }
+    }
+
+    /// @brief Tells whether all of some permissions are here.
+    ///
+    /// @param needed The permissions.
+    ///
+    /// @return `true` if they are.
+    #[must_use]
+    pub(super) const fn contain(self, needed: Self) -> bool {
+        self.0 & needed.0 == needed.0
+    }
+
     /// @brief Tells whether an access is allowed.
     ///
     /// @param access The access.
@@ -61,12 +95,7 @@ impl Permissions {
     /// @return `true` if the permission for it is set.
     #[must_use]
     pub const fn allow(self, access: Access) -> bool {
-        let needed = match access {
-            Access::Read => Self::READ,
-            Access::Write => Self::WRITE,
-            Access::Execute => Self::EXECUTE,
-        };
-        self.0 & needed.0 != 0
+        self.contain(Self::of(access))
     }
 }
 

@@ -1,7 +1,8 @@
 # @file fuzz.yml
 # @brief Fuzzes the parser, the loader, the decoder, the disassembly, the
 #        execution of instructions, the system calls and the traces on hostile
-#        input: briefly on every change to them, longer once a week.
+#        input: a minute for each target on every change to them, and half an
+#        hour for each one once a week, from what the other weeks found.
 # @author Santiago Caicedo
 # @date 2026-12-24
 # @since 0.1.0
@@ -42,7 +43,7 @@ on:
       seconds:
         description: Seconds of fuzzing for each target
         type: number
-        default: 600
+        default: 1800
 
 permissions:
   contents: read
@@ -59,9 +60,10 @@ defaults:
 jobs:
   fuzz:
     name: Fuzz the parser, the loader, the decoder, the emulator, the unpacker and the traces
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
-    # Twelve targets of ten minutes once a week, and the builds.
-    timeout-minutes: 150
+    # Twelve targets of a minute, and the builds.
+    timeout-minutes: 60
     steps:
       - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
@@ -90,22 +92,7 @@ jobs:
       - name: Check the dependencies of the fuzz targets
         run: ./dev.sh cargo deny --frozen --manifest-path fuzz/Cargo.toml check advisories licenses sources
       - name: Run the fuzz targets
-        env:
-          EVENT: ${{ github.event_name }}
-          REQUESTED_SECONDS: ${{ inputs.seconds }}
-        run: |
-          case $EVENT in
-            schedule) seconds=600 ;;
-            workflow_dispatch) seconds=$REQUESTED_SECONDS ;;
-            *) seconds=60 ;;
-          esac
-          case $seconds in
-            '' | *[!0-9]*)
-              echo "::error::seconds must be a whole number"
-              exit 1
-              ;;
-          esac
-          ./dev.sh nightly sh fuzz/run.sh "$seconds"
+        run: ./dev.sh nightly sh fuzz/run.sh 60
       - name: Keep the reproducers
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -114,3 +101,73 @@ jobs:
           path: fuzz/artifacts/
           if-no-files-found: ignore
           retention-days: 14
+
+  # Four jobs at the same time. What a target found the other weeks is where it
+  # starts: the cache keeps it, and it is not in the repository. A failure of the
+  # cache only makes the campaign start from the seeds.
+  campaign:
+    name: Long campaign (${{ matrix.part }})
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    # Three targets of half an hour, and the builds.
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: files
+            targets: parse headers truncate
+          - part: programs
+            targets: load write trace
+          - part: code
+            targets: decode disassemble step
+          - part: execution
+            targets: run syscall unpack
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build images
+        run: ./dev.sh images stable nightly
+      - name: Download dependencies
+        run: |
+          ./dev.sh fetch
+          ./dev.sh fetch fuzz
+      - name: Take the corpus of the last campaign
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fuzz/corpus
+          key: fuzz-corpus-${{ matrix.part }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: fuzz-corpus-${{ matrix.part }}-
+      - name: Run the fuzz targets
+        env:
+          REQUESTED_SECONDS: ${{ inputs.seconds }}
+          TARGETS: ${{ matrix.targets }}
+        run: |
+          seconds=${REQUESTED_SECONDS:-1800}
+          case $seconds in
+            *[!0-9]*)
+              echo "::error::seconds must be a whole number"
+              exit 1
+              ;;
+          esac
+          read -ra targets <<< "$TARGETS"
+          ./dev.sh nightly sh fuzz/run.sh "$seconds" "${targets[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+      # Also after a failure: the inputs of the other targets are good.
+      - name: Keep the corpus for the next campaign
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fuzz/corpus
+          key: fuzz-corpus-${{ matrix.part }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Keep the reproducers
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-reproducers-${{ matrix.part }}
+          path: fuzz/artifacts/
+          if-no-files-found: ignore
+          retention-days: 90

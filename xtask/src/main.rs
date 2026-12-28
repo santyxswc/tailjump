@@ -9,12 +9,14 @@
 
 //! @brief Development tasks of the workspace, run as `cargo xtask <subcommand>`.
 
+mod bench;
 mod difftest;
 mod doc_style;
 mod kernel_diff;
 mod layers;
 mod load_diff;
 mod matrix;
+mod mutants;
 mod redpills;
 mod samples;
 mod support;
@@ -50,7 +52,16 @@ const USAGE: &str = "usage: cargo xtask <subcommand> [arguments]
       testing/toypack makes. Fails if it is worse than what is recorded
   redpills [--write-doc]
       run the programs of samples/redpills on this processor and in the emulator,
-      and fail if one of them finds out something else than what is recorded";
+      and fail if one of them finds out something else than what is recorded
+  bench [--rounds N] [--samples DIR] [--only NAME] [--cpu N] [--unicorn]
+        [--json FILE] [--compare FILE] [--check] [--write-doc]
+      measure how many instructions per second `run` and `unpack` execute, with
+      the same four programs; --cpu stays on one processor, --unicorn measures
+      Unicorn too, --compare tells what is slower than in the FILE of another
+      run, and --check fails if a program costs more work than what is recorded
+  mutants OUTPUTS DIR
+      judge what xtask/mutants/run.sh left in DIR, in so many outputs, and fail
+      if a change survived that is not in xtask/mutants/survivors.txt";
 
 /// @brief A subcommand: takes the arguments after its name.
 type Subcommand = fn(&[String]) -> Result<(), String>;
@@ -71,6 +82,8 @@ fn subcommand(name: &str) -> Option<Subcommand> {
         "syscall-diff" => Some(syscall_diff::run),
         "matrix" => Some(matrix::run),
         "redpills" => Some(redpills::run),
+        "bench" => Some(bench::run),
+        "mutants" => Some(mutants::run),
         _ => None,
     }
 }

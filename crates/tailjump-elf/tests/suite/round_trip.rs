@@ -9,7 +9,7 @@
 
 //! @brief Encoding and decoding are inverse operations.
 
-use tailjump_elf::{Header, Segment, SegmentKind};
+use tailjump_elf::{Header, Segment, SegmentFlags, SegmentKind};
 
 use crate::random::Random;
 
@@ -42,6 +42,19 @@ fn random_segments_survive_a_round_trip() {
 
 /// @brief A round trip does not notice two swapped fields, so the offsets of the
 /// specification are checked one by one.
+#[test]
+fn permissions_are_the_bits_of_the_field() {
+    let read_write = SegmentFlags::READ | SegmentFlags::WRITE;
+    assert_eq!(read_write.bits(), 6);
+    // What is in both sets is in the result.
+    assert_eq!(read_write | SegmentFlags::READ, read_write);
+    assert_eq!(read_write.to_string(), "rw-");
+    assert_eq!(SegmentFlags::EXECUTE.to_string(), "--x");
+    for bits in 0..16 {
+        assert_eq!(SegmentFlags::from_bits(bits).bits(), bits);
+    }
+}
+
 #[test]
 fn header_fields_are_where_the_specification_puts_them() {
     let raw: [u8; 64] = std::array::from_fn(|i| u8::try_from(i).expect("below 64"));

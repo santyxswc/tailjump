@@ -592,26 +592,20 @@ These commands repeat it:
 
 Whole files, in millions of instructions per second of processor time on the machine of the author, the best of five runs:
 
-| File | Instructions | `tailjump run` | `tailjump unpack` | Less |
-| --- | ---: | ---: | ---: | ---: |
-| `upx-5.3.1` | 54,110,780 | 18.0 | 15.0 | 16% |
-| `upx-3.96` | 146,065,710 | 18.8 | 16.3 | 13% |
-| `table-static.upx-5.3.1-lzma` | 11,438,616 | 20.8 | 17.5 | 16% |
+| File | Instructions | `tailjump run` | `tailjump unpack` | Less | `unpack` in 0.5.0 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `upx-5.3.1` | 54,110,780 | 51.6 | 34.9 | 32% | 15.0 |
+| `upx-3.96` | 146,065,710 | 51.4 | 37.3 | 27% | 16.3 |
+| `table-static.upx-5.3.1-lzma` | 11,438,616 | 50.2 | 36.5 | 27% | 17.5 |
 
-The machine had other work. A run before this one, on a quieter machine and before there were traces, lost between 8% and 12%.
+The aim was 20 million with the engine. [How it is measured, what was changed and how it compares with other emulators](performance.md) has a document of its own.
 
-**The aim was 20 million with the engine, and it is not met.** The slowest group of samples in the matrix is at about 15 million. The programs of UPX itself take from two to eight seconds, and most samples less than half a second.
-
-What was looked at to find where the time goes:
+To follow the program costs more in proportion than in 0.5.0, where it was between 13% and 16%, because the rest is what was made faster. In time it is a little less: between 7 and 9 nanoseconds for each instruction, and between 8 and 11 before.
 
 * More than 99.9% of the instructions of these three files take a short way through the tracker: code of the image, or code that was already executed in this layer. The slow way does not matter.
 * One instruction in 12 to 17 writes. More than 99.8% of the writes find their page in the table of the recent ones.
-* The release 0.4.0, measured again on the same day, lost between 25% and 31% on these files. Nothing was changed in the engine since then. The processor and the system calls that it runs on were, and the compiler gives other code. Why that is so much faster was not looked at, so it can be lost again.
-* Without snapshots, `upx-5.3.1` takes the same time. The other two were not tried.
 
-So the cost is spread: between 5 and 11 nanoseconds in each instruction, and 20 in 0.4.0, to tell the tracker about it and to look at one or two bytes. Two changes were made here, and each one took away between 5% and 8%: eight bytes of the shadow are compared at once, and the machine no longer copies each event to remember it. Following blocks and not instructions would do more, and is left for later.
-
-`crates/tailjump/examples/run_speed.rs` measures small programs with each kind of hook. There the engine costs between 8% and 19%: the two stubs that it has are short, and are cut at their first system call. Those numbers were too good for real files.
+Following blocks and not instructions would do more, and is left for later.
 
 ## How it fails
 

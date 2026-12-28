@@ -1,0 +1,27 @@
+[package]
+name = "bench"
+description = "Measures how fast the emulator and the unpacker execute fixed programs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[features]
+# Measures Unicorn too, which is C and GPL-2.0. See docs/adr/0005.
+unicorn = ["dep:oracle-unicorn", "oracle-unicorn/unicorn"]
+
+[dependencies]
+oracle-unicorn = { path = "../oracle-unicorn", optional = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tailjump = { workspace = true }
+tailjump-core = { workspace = true }
+tailjump-decode-iced = { workspace = true }
+tailjump-elf = { workspace = true }
+tailjump-linux = { workspace = true }
+
+[lints]
+workspace = true

@@ -1,0 +1,7 @@
+# divsd xmm1, xmm2: only the rest says that the quotient is not exact.
+code f2 0f 5e ca
+rip 0x10000000
+rflags 0x202
+xmm1 0x3ff30e525e5807f6
+xmm2 0x3ffffd80fb974b20
+mxcsr 0x1f80

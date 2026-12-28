@@ -241,12 +241,12 @@ jobs:
       # reference has to pass and the cases saved from earlier differences.
       - name: Run clippy on the code that uses Unicorn
         run: >-
-          ./dev.sh cargo clippy -p difftest -p emulated -p oracle-unicorn --all-targets --locked
-          --features difftest/unicorn -- -D warnings
+          ./dev.sh cargo clippy -p bench -p difftest -p emulated -p oracle-unicorn --all-targets
+          --locked --features bench/unicorn,difftest/unicorn -- -D warnings
       - name: Test the harness and the references
         run: >-
-          ./dev.sh cargo test -p difftest -p emulated -p oracle-native -p oracle-unicorn
-          --locked --features difftest/unicorn --no-fail-fast
+          ./dev.sh cargo test -p bench -p difftest -p emulated -p oracle-native -p oracle-unicorn
+          --locked --features bench/unicorn,difftest/unicorn --no-fail-fast
       # The same cases are executed by the processor of this runner, by Unicorn and
       # by the emulator, inside the container: no network, no capabilities and an
       # unprivileged user. A difference without an explanation fails the step.
@@ -266,7 +266,7 @@ jobs:
             echo '::warning::A reference processor took no part, see the summary'
           fi
 
-  # The four jobs of the samples. This one makes them, and the others use them at
+  # The five jobs of the samples. This one makes them, and the others use them at
   # the same time, because one after the other they take too long. An artifact does
   # not keep the permissions of a file, and an archive inside it does.
   samples:
@@ -421,6 +421,56 @@ jobs:
         run: |
           ./dev.sh sh -c 'TAILJUMP_KERNEL_DIFF=1 cargo run --release --locked -p xtask -- redpills' |
             tee -a "$GITHUB_STEP_SUMMARY"
+
+  samples-bench:
+    name: Measure the speed
+    needs: samples
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the development image
+        run: ./dev.sh images stable
+      - name: Download dependencies
+        run: ./dev.sh fetch
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: samples
+      - name: Extract the samples
+        run: tar -xzf samples.tar.gz
+      # How many instructions are decoded and how many accesses search for their
+      # page is the same on every computer, so more of them fail the job. The time
+      # is not, and alone it says nothing.
+      - name: Measure, and check what does not depend on the computer
+        run: |
+          ./dev.sh cargo xtask bench --rounds 7 --cpu 1 --check --json bench.json |
+            tee -a "$GITHUB_STEP_SUMMARY"
+      # The only fair comparison of the time is with the other code on the same
+      # computer, minutes later. The other tenants of the computer are noise all
+      # the same, so it is a warning.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      - name: Compare the time with that of the base of the change
+        if: github.event_name == 'pull_request'
+        run: |
+          if [ ! -d base/testing/bench ]; then
+            echo '::notice::The base has no measurement to compare with'
+            exit 0
+          fi
+          tar -xzf samples.tar.gz -C base
+          (cd base && ./dev.sh fetch && ./dev.sh cargo xtask bench --rounds 7 --cpu 1 --json bench.json)
+          cp base/bench.json before.json
+          ./dev.sh cargo xtask bench --rounds 7 --cpu 1 --compare before.json | tee after.txt
+          sed -n 's/^SLOWER /::warning title=Slower than the base::/p' after.txt
 
   dependencies:
     name: Dependencies

@@ -18,6 +18,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6c7a9e344b352bef7873e51ff425c2f90d5aa2a252db2b84289c93ff30beb3d7"
 
 [[package]]
+name = "bench"
+version = "0.6.0"
+dependencies = [
+ "oracle-unicorn",
+ "serde",
+ "serde_json",
+ "tailjump",
+ "tailjump-core",
+ "tailjump-decode-iced",
+ "tailjump-elf",
+ "tailjump-linux",
+]
+
+[[package]]
 name = "bindgen"
 version = "0.71.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

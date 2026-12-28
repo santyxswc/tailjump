@@ -17,9 +17,12 @@ mod reference;
 use std::collections::BTreeMap;
 use std::fmt::Debug;
 
+use tailjump_core::cpu::Cpu;
+use tailjump_core::exec::{Exception, Protection, Step, StepError, execute};
+use tailjump_core::inst::{Gpr, Inst, Mem, Mnemonic, Operand, Reg, Width};
 use tailjump_core::mem::{
-    Access, AddressSpace, Backing, Bounds, Limit, Limits, MapError, ObjectError, ObjectId, Overlap,
-    PageRange, Paging, Permissions, ProtectError, Search, WriteError,
+    Access, AddressSpace, Backing, Bounds, Fault, FaultKind, Limit, Limits, MapError, ObjectError,
+    ObjectId, Overlap, PageRange, Paging, Permissions, ProtectError, Search, WriteError,
 };
 
 use crate::random::Random;
@@ -326,6 +329,41 @@ impl Run<'_> {
         self.count("read", &result);
     }
 
+    /// @brief Reads as an instruction does, which first looks for the page among
+    /// those that were just used.
+    fn load(&mut self) {
+        let (address, _) = self.access();
+        let width = self.random.pick(&Width::ALL);
+        let length = usize::from(width.bytes());
+        let operands = [
+            Operand::Reg(Reg::new(Gpr::Rax, width)),
+            Operand::Mem(Mem::absolute(address, width)),
+        ];
+        let inst = Inst::new(Mnemonic::Mov, width, 1, &operands).expect("it has two operands");
+        let mut cpu = Cpu::new();
+        let result = execute(&mut cpu, &mut self.space, &inst);
+        let fault = self.reference.fault(address, length, Some(Access::Read));
+        if fault.is_none() {
+            let mut expected = self.reference.read(address, length);
+            expected.resize(8, 0);
+            assert_eq!(result, Ok(Step::Finished));
+            assert_eq!(cpu.gpr(Gpr::Rax).to_le_bytes(), expected[..]);
+        } else {
+            let found = match result {
+                Err(StepError::Exception(Exception::PageFault(fault))) => Some(fault),
+                Err(StepError::Exception(Exception::GeneralProtection(
+                    Protection::NonCanonical { address },
+                ))) => Some(Fault {
+                    address,
+                    kind: FaultKind::NonCanonical,
+                }),
+                _ => None,
+            };
+            assert_eq!(found, fault, "{result:?}");
+        }
+        self.count("load", &fault);
+    }
+
     /// @brief Writes.
     fn write(&mut self) {
         let (address, length) = self.access();
@@ -503,7 +541,7 @@ impl Run<'_> {
 
     /// @brief Does one operation.
     fn step(&mut self) {
-        match self.random.below(40) {
+        match self.random.below(50) {
             0..6 => self.map(),
             6 => self.unmap(),
             7..10 => self.protect(),
@@ -513,6 +551,7 @@ impl Run<'_> {
             29..31 => self.create(),
             31..33 => self.hold(),
             33..38 => self.object(),
+            38..48 => self.load(),
             _ => self.snapshot(),
         }
     }
@@ -569,7 +608,7 @@ fn seen(tally: &Tally, results: &[&str]) {
 }
 
 /// @brief Results that do not depend on the limits.
-const ALWAYS: [&str; 24] = [
+const ALWAYS: [&str; 28] = [
     "map: Ok",
     "map: Err OutOfBounds",
     "map: Err UnknownObject",
@@ -586,6 +625,10 @@ const ALWAYS: [&str; 24] = [
     "read: Err Protection Read",
     "read: Err Protection Execute",
     "read: Err BeyondObject",
+    "load: None",
+    "load: Some Unmapped",
+    "load: Some Protection Read",
+    "load: Some BeyondObject",
     "write: Ok",
     "write: Err Protection Write",
     "write: Err BeyondObject",

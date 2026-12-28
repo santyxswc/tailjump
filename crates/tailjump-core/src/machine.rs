@@ -74,8 +74,8 @@ pub use exit::{Budget, Exhausted, Exit};
 pub use hooks::{After, Before, Events, Hooks, Transfer, TransferKind, Write};
 
 use crate::cpu::Cpu;
-use crate::exec::{self, Step, StepError};
-use crate::inst::{Decoder, Inst, Mnemonic};
+use crate::exec::{self, Step};
+use crate::inst::{Decoder, Mnemonic};
 use crate::mem::AddressSpace;
 use cache::Cache;
 
@@ -91,6 +91,17 @@ enum Pending {
     Syscall,
 }
 
+/// @brief The work that a machine did because it could not reuse what it already
+/// knew.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Effort {
+    /// @brief Instructions that were decoded. The others were in the cache.
+    pub decoded: u64,
+    /// @brief Accesses to memory that searched for their page. The others found
+    /// it among those that were just used.
+    pub searched: u64,
+}
+
 /// @brief A processor, its memory, and how much they have executed.
 ///
 /// See the [module](self) for the whole picture.
@@ -104,6 +115,8 @@ pub struct Machine<D> {
     decoder: D,
     /// @brief The instructions that it already read.
     cache: Cache,
+    /// @brief Instructions decoded.
+    decoded: u64,
     /// @brief Instructions executed.
     executed: u64,
     /// @brief What the last run left.
@@ -146,6 +159,7 @@ impl<D> Machine<D> {
             decoder,
             cache: Cache::new(Self::DEFAULT_CACHE),
             executed: 0,
+            decoded: 0,
             pending: Pending::Nothing,
         }
     }
@@ -211,6 +225,20 @@ impl<D> Machine<D> {
     pub const fn executed(&self) -> u64 {
         self.executed
     }
+
+    /// @brief Counts the work that the machine did not save.
+    ///
+    /// The same program gives the same counts on any computer, so they tell
+    /// whether something got slower without measuring time.
+    ///
+    /// @return The counts. A clone starts from them.
+    #[must_use]
+    pub const fn effort(&self) -> Effort {
+        Effort {
+            decoded: self.decoded,
+            searched: self.space.searches(),
+        }
+    }
 }
 
 /// @brief Keeps the first answer that asks for a stop.
@@ -270,15 +298,27 @@ impl<D: Decoder> Machine<D> {
     /// @return The reason to return, if there is one.
     fn advance<H: Hooks>(&mut self, hooks: &mut H) -> ControlFlow<Exit<H::Stop>> {
         let address = self.cpu.rip();
-        let inst = match self.fetch(address) {
-            Ok(inst) => inst,
-            Err(error) => return ControlFlow::Break(error.into()),
+        let decoded;
+        let inst = if let Some(inst) = self.cache.find(address, &mut self.space) {
+            inst
+        } else {
+            decoded = match exec::fetch(&self.cpu, &self.space, &self.decoder) {
+                Ok(inst) => inst,
+                Err(error) => return ControlFlow::Break(error.into()),
+            };
+            self.decoded = self.decoded.saturating_add(1);
+            self.cache.store(address, &mut self.space, decoded);
+            &decoded
         };
         if H::EVENTS.contains(Events::BEFORE) {
-            let event = Before { address, inst };
+            let event = Before {
+                address,
+                inst: *inst,
+            };
             // It is noted only when the run stops here, because this is done
             // for every instruction and the event is not small.
-            if (self.pending == Pending::Nothing || self.pending != Pending::Announced(event))
+            if (matches!(self.pending, Pending::Nothing)
+                || self.pending != Pending::Announced(event))
                 && let ControlFlow::Break(stop) = hooks.before(&event)
             {
                 self.pending = Pending::Announced(event);
@@ -287,10 +327,11 @@ impl<D: Decoder> Machine<D> {
         }
         let mut write = None;
         let wanted = H::EVENTS.contains(Events::WRITE).then_some(&mut write);
-        let effect = match exec::perform(&mut self.cpu, &mut self.space, &inst, wanted) {
+        let effect = match exec::perform(&mut self.cpu, &mut self.space, inst, wanted) {
             Ok(effect) => effect,
             Err(error) => {
                 if H::EVENTS.contains(Events::BEFORE) {
+                    let inst = *inst;
                     self.pending = Pending::Announced(Before { address, inst });
                 }
                 return ControlFlow::Break(error.into());
@@ -320,7 +361,7 @@ impl<D: Decoder> Machine<D> {
         if H::EVENTS.contains(Events::AFTER) {
             let event = After {
                 address,
-                inst,
+                inst: *inst,
                 step: effect.step,
             };
             keep(&mut stop, hooks.after(&event));
@@ -335,22 +376,5 @@ impl<D: Decoder> Machine<D> {
             (None, Step::Syscall) => ControlFlow::Break(Exit::Syscall),
             (None, Step::Finished | Step::Repeating) => ControlFlow::Continue(()),
         }
-    }
-
-    /// @brief Gives the instruction at RIP, decoding it only if it is not in the
-    /// cache.
-    ///
-    /// @param address The value of RIP.
-    ///
-    /// @return The instruction.
-    ///
-    /// @retval `Err(StepError)` What [`exec::fetch`] answers.
-    fn fetch(&mut self, address: u64) -> Result<Inst, StepError> {
-        if let Some(inst) = self.cache.find(address, &self.space) {
-            return Ok(inst);
-        }
-        let inst = exec::fetch(&self.cpu, &self.space, &self.decoder)?;
-        self.cache.store(address, &self.space, inst);
-        Ok(inst)
     }
 }

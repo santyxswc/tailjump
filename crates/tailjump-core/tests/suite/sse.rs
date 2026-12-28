@@ -400,6 +400,7 @@ fn a_vector_in_the_wrong_place_is_not_supported() {
     for (name, width, operands) in [
         (Mnemonic::Add, W64, vec![vector(1), rax(W64)]),
         (Mnemonic::Mov, W64, vec![vector(1), rax(W64)]),
+        (Mnemonic::Mov, W64, vec![fixed(DATA, W128), rax(W64)]),
         (Mnemonic::Movdqa, W128, vec![vector(1), small]),
         (Mnemonic::Movdqa, W128, vec![small, vector(1)]),
         (Mnemonic::Pxor, W128, vec![vector(1), rax(W64)]),

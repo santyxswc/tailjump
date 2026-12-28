@@ -17,11 +17,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A container image, `ghcr.io/santyxswc/tailjump`, for amd64 and arm64. It is made from the archives of the release and has the program, the licenses and nothing else. Its provenance and its bills of materials are signed. `docs/supply-chain.md` says how to run it and how to verify it.
 - The CI runs all the tests on arm64 too, except for the comparison with the processor of the machine.
 - `cargo xtask layers` fails if a crate that ships cannot be published, or if a tool can. `builder/publish.sh` takes the order of publication from the manifests.
+- `cargo xtask bench` and `docs/performance.md`: how many instructions per second `run` and `unpack` execute, with four fixed programs, the method and the noise, and the same programs in Unicorn, QEMU and blink. The CI fails if a program costs more decoding or more searches for a page, and warns if it takes longer than before the change.
+- `Machine::effort` in `tailjump-core`, which tells how many instructions were decoded and how many accesses searched for their page.
+- Mutation testing of the instructions and of the parser once a week. A change that no test notices fails it, unless it is in `xtask/mutants/survivors.txt` with the reason.
+- Bounded proofs with Kani of the arithmetic of ranges, pages and parts of a file, for every value of 64 bits.
+- A long fuzzing campaign once a week, half an hour for each of the twelve targets, that starts from the corpus of the week before.
 
 ### Changed
 
 - **Without Landlock or seccomp there is no analysis.** The exit code is 9, which is new. That includes every system that is not Linux, and Linux before 5.13. `--no-sandbox` is the way to go on.
 - The files of `-o`, `--report`, `--trace` and `--cov` get their name when they are complete. A trace cannot be read while the program runs, and nothing is left if tailjump is killed. They need a file system with `O_TMPFILE`; NFS does not have it, and the command says so. With `--no-sandbox` they are created as before.
+- `run` is between 1.7 and 2.5 times as fast, and `unpack` between 1.6 and 2 times: about 50 and 35 million instructions per second. Decoded instructions are not copied, and each address space remembers where its recent pages are. The results do not change. `docs/adr/0036-recent-pages-and-a-speed-guard-of-counts.md` has the profile and the reasons.
 
 ## [0.6.0] - 2026-12-28
 

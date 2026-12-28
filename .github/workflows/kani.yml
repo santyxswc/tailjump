@@ -1,0 +1,66 @@
+# @file kani.yml
+# @brief Proves some properties of the arithmetic of addresses and ranges with
+#        Kani, for every value and not for a sample.
+# @author Santiago Caicedo
+# @date 2026-12-28
+# @since 0.7.0
+# @copyright Apache-2.0
+
+name: Bounded proofs
+
+on:
+  # Kani brings a compiler of its own, so this is not for every change: only for
+  # those of the code that is proved.
+  pull_request:
+    paths:
+      - "crates/tailjump-core/src/mem/range.rs"
+      - "crates/tailjump-core/src/mem/range/**"
+      - "crates/tailjump-elf/src/bytes.rs"
+      - "crates/tailjump-elf/src/bytes/**"
+      - ".github/workflows/kani.yml"
+  schedule:
+    - cron: "11 3 * * 4" # Thursdays
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kani-${{ github.ref }}
+  cancel-in-progress: true
+
+# Named explicitly, GitHub runs bash with `-o pipefail`.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  prove:
+    name: Prove the arithmetic of ranges
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The bundle is checked with its sha256. The command that starts it is
+      # compiled with its own lock file, and rustup checks the compiler, whose date
+      # is in the bundle. Outside of the checkout, rust-toolchain.toml has no effect.
+      - name: Install Kani
+        env:
+          VERSION: 0.69.0
+        run: |
+          builder/install-tool.sh --dest "$RUNNER_TEMP" kani-bundle
+          cd "$RUNNER_TEMP"
+          cargo install --locked --version "$VERSION" kani-verifier
+          cargo kani setup --use-local-bundle "$RUNNER_TEMP/kani-bundle.tar.gz"
+      - name: Prove
+        run: |
+          {
+            echo '```text'
+            cargo kani -p tailjump-core -p tailjump-elf --output-format terse 2>&1 || { echo '```'; exit 1; }
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"

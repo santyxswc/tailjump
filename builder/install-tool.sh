@@ -52,6 +52,13 @@ LINE
     echo "$sha256  $file" | sha256sum -c - >/dev/null ||
         die "sha256 mismatch for $name ($url)"
 
+    # Its own installer wants the archive.
+    if [ "$name" = kani-bundle ]; then
+        mv "$file" "$dest/kani-bundle.tar.gz"
+        rm -rf "$dir"
+        return
+    fi
+
     case $url in
         *.tar.gz | *.tar.xz)
             tar -xf "$file" -C "$dir/unpacked"

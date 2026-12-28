@@ -216,8 +216,23 @@ fn below_minimum_address() {
         };
         assert_eq!(accept(&file).load_check(&privileged), Ok(()));
     }
-    // An empty segment maps nothing, so its address is harmless.
+    // An empty segment maps nothing, so its address is harmless, also in the
+    // middle of a page.
     assert_eq!(single(load(0, 0, 0, R)).load(), Ok(()));
+    assert_eq!(single(load(0x123, 0x123, 0, R)).load(), Ok(()));
+}
+
+#[test]
+fn memory_without_contents_starts_at_its_first_page() {
+    // The first page has nothing of the file, so it is made of zeros too. Without
+    // it these would map nothing, and the second one only a page that is allowed.
+    for size in [0x10, 0x1000] {
+        let failure = LoadFailure::BelowMinimumAddress {
+            segment: 0,
+            address: 0xf123,
+        };
+        assert_eq!(single(zeroes(0xf123, size)).load(), Err(failure));
+    }
 }
 
 #[test]
@@ -364,6 +379,14 @@ fn an_alignment_above_the_task_size_moves_the_image_to_zero() {
     assert_eq!(aligned(1 << 63), failure);
     // Not a power of two, so the kernel skips it.
     assert_eq!(aligned((1 << 47) + 1), Ok(()));
+    // The limit itself is not above the limit.
+    let mut image = Image::program().into_dynamic();
+    image.segments[1].p_align = 1 << 46;
+    let limits = LoadLimits {
+        map_window: 1 << 46,
+        ..LoadLimits::default()
+    };
+    assert_eq!(accept(&image.bytes()).load_check(&limits), Ok(()));
     // A fixed-address file does not use p_align at all.
     let mut fixed = Image::program();
     fixed.segments[1].p_align = 1 << 63;

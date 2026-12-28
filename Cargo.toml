@@ -33,8 +33,9 @@ serde_json = { version = "1", default-features = false, features = ["std"] }
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_docs = "deny"
-# cargo-llvm-cov sets it. See crates/tailjump-sandbox/src/calls.rs.
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(coverage)"] }
+# cargo-llvm-cov sets `coverage` (see crates/tailjump-sandbox/src/calls.rs), and
+# `cargo kani` sets `kani`, for the bounded proofs.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(coverage)", "cfg(kani)"] }
 
 [workspace.lints.rustdoc]
 broken_intra_doc_links = "deny"
@@ -162,6 +163,19 @@ external = []
 layer = "tool"
 depends-on = ["tailjump-sandbox"]
 external = []
+
+# Measures the speed (docs/performance.md).
+[workspace.metadata.layers.bench]
+layer = "tool"
+depends-on = [
+    "oracle-unicorn",
+    "tailjump",
+    "tailjump-core",
+    "tailjump-decode-iced",
+    "tailjump-elf",
+    "tailjump-linux",
+]
+external = ["serde", "serde_json"]
 
 [profile.dev]
 debug = "line-tables-only"

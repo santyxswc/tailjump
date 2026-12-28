@@ -20,6 +20,7 @@ use super::mapping::{Backing, MapError, Mapping, Overlap, Permissions, ProtectEr
 use super::object::{Object, ObjectError, ObjectId};
 use super::page::{PageSpan, PageTable, ZEROS};
 use super::range::{PAGE_SIZE, PageRange, page_number, page_offset, pieces, wide};
+use super::recent::Recent;
 
 /// @brief The memory of a program: its mappings, and the objects they point at.
 ///
@@ -39,6 +40,8 @@ pub struct AddressSpace {
     /// the number of their page in the address space. Each one is inside such a
     /// mapping, and before the end of its object.
     pub(super) private: PageTable,
+    /// @brief Where the pages that were just used are.
+    pub(super) recent: Recent,
     /// @brief Counts the pages of this address space and its clones.
     pub(super) pool: Arc<Pool>,
     /// @brief Name of the next object.
@@ -80,11 +83,21 @@ impl AddressSpace {
             mappings: BTreeMap::new(),
             objects: BTreeMap::new(),
             private: PageTable::default(),
+            recent: Recent::default(),
             pool: Pool::new(limits.pages),
             next_object: 0,
             next_serial: 0,
             generation: 0,
         }
+    }
+
+    /// @brief Counts the accesses of instructions that had to search for their
+    /// page, because it was not among those that were just used.
+    ///
+    /// @return The count. It says something about the speed and nothing about
+    /// the memory.
+    pub(crate) const fn searches(&self) -> u64 {
+        self.recent.searches()
     }
 
     /// @brief Gives the bounds.
@@ -393,6 +406,7 @@ impl AddressSpace {
         if total > self.limits.mappings {
             return Err(Limit::Mappings);
         }
+        self.recent.clear();
 
         // The new ones are counted first, so that an object that is in both
         // lists is never without mappings.
@@ -639,6 +653,7 @@ impl AddressSpace {
         }
         let mut reservation = self.pool.reserve(state.frames_to_resize(size))?;
         let generation = self.next_generation();
+        self.recent.clear();
         let state = self.object_mut(object)?;
         state.resize(object, size, generation, &mut reservation)?;
         let pages = state.page_count();

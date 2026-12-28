@@ -430,8 +430,48 @@ impl Executor<'_> {
     /// @return Its value.
     ///
     /// @retval `Err(StepError::Exception)` It is in memory that cannot be read.
-    fn read(&self, from: &Operand) -> Result<u64, StepError> {
-        Ok(operand::read(self.cpu, self.space, from)?)
+    #[inline]
+    fn read(&mut self, from: &Operand) -> Result<u64, StepError> {
+        match from {
+            Operand::Mem(mem) => {
+                let address = operand::address(self.cpu, mem);
+                self.load(address, mem.width, operand::in_stack(mem))
+            }
+            _ => Ok(operand::read(self.cpu, self.space, from)?),
+        }
+    }
+
+    /// @brief Reads from memory.
+    ///
+    /// @param address The address.
+    ///
+    /// @param width The size, 64 bits at most. Of a larger one nothing is
+    /// read.
+    ///
+    /// @param stack Whether the access goes through the stack segment.
+    ///
+    /// @return The value, with zeros above it.
+    ///
+    /// @retval `Err(StepError::Exception)` It cannot be read.
+    fn load(&mut self, address: u64, width: Width, stack: bool) -> Result<u64, StepError> {
+        let space = &mut *self.space;
+        let value = match width {
+            Width::W8 => space
+                .read_array(address)
+                .map(u8::from_le_bytes)
+                .map(u64::from),
+            Width::W16 => space
+                .read_array(address)
+                .map(u16::from_le_bytes)
+                .map(u64::from),
+            Width::W32 => space
+                .read_array(address)
+                .map(u32::from_le_bytes)
+                .map(u64::from),
+            Width::W64 => space.read_array(address).map(u64::from_le_bytes),
+            Width::W128 => Ok(0),
+        };
+        Ok(value.map_err(|fault| Exception::access(fault, stack))?)
     }
 
     /// @brief Reads an operand that will be written afterwards.
@@ -445,7 +485,7 @@ impl Executor<'_> {
     ///
     /// @retval `Err(StepError::Exception)` It is in memory that cannot be read
     /// and written.
-    fn read_to_update(&self, from: &Operand) -> Result<u64, StepError> {
+    fn read_to_update(&mut self, from: &Operand) -> Result<u64, StepError> {
         if let Operand::Mem(mem) = from {
             let address = operand::address(self.cpu, mem);
             self.space
@@ -992,9 +1032,8 @@ impl Executor<'_> {
     /// @return The value.
     ///
     /// @retval `Err(StepError::Exception)` It cannot be read.
-    fn load_stack(&self, address: u64) -> Result<u64, StepError> {
-        let width = self.inst.width();
-        Ok(operand::load(self.space, address, width, true)?)
+    fn load_stack(&mut self, address: u64) -> Result<u64, StepError> {
+        self.load(address, self.inst.width(), true)
     }
 
     /// @brief Puts a value in the stack and moves RSP.
@@ -1088,11 +1127,12 @@ impl Executor<'_> {
     ///
     /// @retval `Err(StepError)` The operand cannot be read, the address is not
     /// canonical, or the branch is not one of 64 bits.
-    fn target(&self, to: &Operand) -> Result<u64, StepError> {
+    fn target(&mut self, to: &Operand) -> Result<u64, StepError> {
         if self.inst.width() != Width::W64 {
             return Err(self.unsupported());
         }
-        self.check_target(self.read(to)?)
+        let address = self.read(to)?;
+        self.check_target(address)
     }
 
     /// @brief `loop`. As in the other branches, the address is checked only if
@@ -1149,7 +1189,8 @@ impl Executor<'_> {
             _ => return Err(self.unsupported()),
         };
         let top = self.cpu.gpr(Gpr::Rsp);
-        let target = self.check_target(self.load_stack(top)?)?;
+        let target = self.load_stack(top)?;
+        let target = self.check_target(target)?;
         let top = top.wrapping_add(8).wrapping_add(released);
         self.cpu.set_gpr(Gpr::Rsp, top);
         Ok(Flow::Jump(target))

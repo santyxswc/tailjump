@@ -119,6 +119,7 @@ impl Cpu {
     /// @param reg The register and the part of it.
     ///
     /// @return The value of the part, with zeros above it.
+    #[inline]
     #[must_use]
     pub fn read(&self, reg: Reg) -> u64 {
         let whole = self.gpr(reg.gpr());
@@ -136,6 +137,7 @@ impl Cpu {
     /// @param reg The register and the part of it.
     ///
     /// @param value The value. The bits that do not fit are dropped.
+    #[inline]
     pub fn write(&mut self, reg: Reg, value: u64) {
         let whole = self.gpr(reg.gpr());
         let replaced = match reg.part() {

@@ -105,6 +105,7 @@ pub fn load(
 /// extended, the address of a branch, or the lower half of a vector register.
 ///
 /// @retval `Err(Exception)` It is in memory that cannot be read.
+#[inline]
 pub fn read(cpu: &Cpu, space: &AddressSpace, operand: &Operand) -> Result<u64, Exception> {
     match operand {
         Operand::Reg(reg) => Ok(cpu.read(*reg)),

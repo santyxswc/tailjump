@@ -37,13 +37,13 @@ The default grows with the size of the program and not with how long it runs. Th
 
 | Level | `upx-5.3.1`: 54,110,780 instructions | `table-static.upx-5.3.1-lzma`: 11,438,616 instructions |
 | --- | --- | --- |
-| Nothing | 3.01 s | 0.55 s |
-| `--cov` | 3.15 s | 0.56 s |
-| `calls` | 53 records, 10 kB, 3.01 s | 49 records, 10 kB, 0.56 s |
-| `blocks` | 1,677 records, 143 kB, 3.01 s | 574 records, 56 kB, 0.58 s |
+| Nothing | 1.06 s | 0.22 s |
+| `--cov` | 1.19 s | 0.24 s |
+| `calls` | 53 records, 10 kB, 1.07 s | 49 records, 10 kB, 0.22 s |
+| `blocks` | 1,677 records, 143 kB, 1.17 s | 574 records, 56 kB, 0.24 s |
 | `instructions` | Cut at 64 MiB, after 717,276 records | Cut at 64 MiB, after 714,032 records |
 
-An instruction takes about 94 bytes, so the whole trace of the first one would have about 5 GB. Writing it goes at about a million instructions per second, and the emulator alone at 18 to 20. The iterations of an instruction with `rep` are one record.
+An instruction takes about 94 bytes, so the whole trace of the first one would have about 5 GB. Writing it goes at about a million instructions per second, and the emulator alone at about 50. The iterations of an instruction with `rep` are one record.
 
 `--max-trace` is the most bytes of the file, 64 MiB unless it is given and at least 64 KiB. The last record of a trace that gets there is `cut`, and the report says it too. The run goes on, so everything else in the report is complete. To see the instructions of a part that comes late, find out first how many come before it, and give a limit that is large enough.
 

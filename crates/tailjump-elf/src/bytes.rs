@@ -9,6 +9,9 @@
 
 //! @brief Reads and writes little-endian fields without indexing.
 
+#[cfg(kani)]
+mod proofs;
+
 /// @brief Reads consecutive little-endian fields from a slice.
 ///
 /// Bytes past the end read as zero. The callers pass arrays of the exact size,

@@ -10,10 +10,11 @@
 //! @brief Reads, writes and fetches through the mappings.
 
 use super::fault::{Access, Fault, FaultKind, WriteError};
-use super::mapping::Backing;
+use super::mapping::{Backing, Permissions};
 use super::object::{Object, ObjectId};
 use super::page::{Bytes, Page, PageId, PageSpan, PageVersion, Patch, ZEROS};
-use super::range::{PAGE_SIZE, PageRange, page_number, page_offset, pieces, wide};
+use super::range::{PAGE_BYTES, PAGE_SIZE, PageRange, page_number, page_offset, pieces, wide};
+use super::recent::Slot;
 use super::space::AddressSpace;
 
 /// @brief The page behind an address.
@@ -152,6 +153,10 @@ impl AddressSpace {
         bytes: &[u8],
         mut observe: impl FnMut(PageSpan),
     ) -> Result<(), WriteError> {
+        if let Some(span) = self.write_recent(address, bytes) {
+            observe(span);
+            return Ok(());
+        }
         self.check(address, wide(bytes.len()), Access::Write)?;
         // If two mappings in a row lead to one page, it is counted twice. What
         // is left goes back to the pool.
@@ -204,6 +209,8 @@ impl AddressSpace {
             if copied {
                 self.next_serial = self.next_serial.wrapping_add(1);
             }
+            // What was remembered of the page can be the one that was copied.
+            self.remember(piece.position);
             observe(PageSpan {
                 version,
                 offset,
@@ -229,6 +236,15 @@ impl AddressSpace {
     /// @retval `Err(Fault)` The fault that the access would give. A write that
     /// passes can still exhaust the pages.
     pub fn check(&self, address: u64, length: u64, access: Access) -> Result<(), Fault> {
+        let room = wide(PAGE_BYTES.saturating_sub(page_offset(address)));
+        if (1..=room).contains(&length)
+            && self
+                .recent
+                .find(page_number(address), Permissions::of(access))
+                .is_some()
+        {
+            return Ok(());
+        }
         self.check_range(address, length, Some(access))
     }
 
@@ -278,9 +294,135 @@ impl AddressSpace {
     ///
     /// @return The page and its generation, or `None` if the address cannot be
     /// executed. The answer is the same for all the addresses of the page.
-    pub(crate) fn executable_page(&self, address: u64) -> Option<PageVersion> {
+    pub(crate) fn executable_page(&mut self, address: u64) -> Option<PageVersion> {
+        if let Some(page) = self.recent_page(address, Permissions::EXECUTE) {
+            return Some(page.version);
+        }
         self.check(address, 1, Access::Execute).ok()?;
+        self.remember(address);
         self.resolve(address).map(|page| page.version)
+    }
+
+    /// @brief Reads a few bytes as data, as [`AddressSpace::read`] does, and
+    /// remembers their page.
+    ///
+    /// @param address Address of the first byte.
+    ///
+    /// @return The bytes.
+    ///
+    /// @retval `Err(Fault)` Some byte cannot be read.
+    #[inline]
+    pub(crate) fn read_array<const N: usize>(&mut self, address: u64) -> Result<[u8; N], Fault> {
+        if let Some(page) = self.recent_page(address, Permissions::READ)
+            && let Some(bytes) = page.bytes().get(page_offset(address)..)
+            && let Some(bytes) = bytes.first_chunk()
+        {
+            return Ok(*bytes);
+        }
+        self.search_array(address)
+    }
+
+    /// @brief The part of [`AddressSpace::read_array`] that is seldom needed.
+    ///
+    /// @param address Address of the first byte.
+    ///
+    /// @return The bytes.
+    ///
+    /// @retval `Err(Fault)` Some byte cannot be read.
+    #[cold]
+    fn search_array<const N: usize>(&mut self, address: u64) -> Result<[u8; N], Fault> {
+        let mut bytes = [0; N];
+        self.read(address, &mut bytes)?;
+        self.remember(address);
+        Ok(bytes)
+    }
+
+    /// @brief Finds a page that was just used.
+    ///
+    /// @param address An address in it.
+    ///
+    /// @param needed What will be done with it.
+    ///
+    /// @return The page, or `None` if it has to be searched for.
+    #[inline]
+    fn recent_page(&self, address: u64, needed: Permissions) -> Option<&Page> {
+        match self.recent.find(page_number(address), needed)? {
+            Slot::Private(position) => self.private.at(position),
+            Slot::Object(object, position) => self.objects.get(&object)?.pages.at(position),
+        }
+    }
+
+    /// @brief Writes inside a page that was just used.
+    ///
+    /// @param address Address of the first byte.
+    ///
+    /// @param bytes The bytes.
+    ///
+    /// @return Where they went, or `None` if nothing was written and a search is
+    /// needed.
+    #[inline]
+    fn write_recent(&mut self, address: u64, bytes: &[u8]) -> Option<PageSpan> {
+        if bytes.is_empty() {
+            return None;
+        }
+        let slot = self.recent.find(page_number(address), Permissions::WRITE)?;
+        let offset = page_offset(address);
+        let patch = Patch {
+            offset,
+            bytes,
+            generation: self.generation().wrapping_add(1),
+        };
+        let version = match slot {
+            Slot::Private(position) => self.private.write_at(position, &patch),
+            Slot::Object(object, position) => {
+                let state = self.objects.get_mut(&object)?;
+                state.pages.write_at(position, &patch)
+            }
+        }?;
+        self.next_generation();
+        Some(PageSpan {
+            version,
+            offset,
+            length: bytes.len(),
+            copied_from: None,
+        })
+    }
+
+    /// @brief Remembers the page of an address, if it exists.
+    ///
+    /// A page that was never written is not remembered. It has no place, and the
+    /// first write gives it one.
+    ///
+    /// @param address The address.
+    fn remember(&mut self, address: u64) {
+        self.recent.searched();
+        let Some(mapping) = self.mapping_at(address) else {
+            return;
+        };
+        let number = page_number(address);
+        let shared = matches!(mapping.backing, Backing::Shared { .. });
+        let copied = (!shared).then(|| self.private.position(number)).flatten();
+        let (slot, permissions) = if let Some(position) = copied {
+            (Slot::Private(position), mapping.permissions)
+        } else {
+            let Some((object, offset)) = mapping.backing.object() else {
+                return;
+            };
+            let distance = address.saturating_sub(mapping.range.start());
+            let index = page_number(offset.saturating_add(distance));
+            let pages = self.objects.get(&object).map(|state| &state.pages);
+            let Some(position) = pages.and_then(|pages| pages.position(index)) else {
+                return;
+            };
+            // A write to a private mapping copies the page first.
+            let permissions = if shared {
+                mapping.permissions
+            } else {
+                mapping.permissions.without(Permissions::WRITE)
+            };
+            (Slot::Object(object, position), permissions)
+        };
+        self.recent.remember(number, permissions, slot);
     }
 
     /// @brief Finds the first page of a range that takes memory of the host.

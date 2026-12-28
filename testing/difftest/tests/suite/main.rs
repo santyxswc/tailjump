@@ -333,12 +333,23 @@ fn only_cmps_with_two_faults_is_explained() {
     }
 }
 
+/// @brief Tells how many cases of each instruction the short campaign has.
+///
+/// The changed programs of `cargo mutants` get more, because no other campaign
+/// looks at them.
+///
+/// @return `TAILJUMP_CASES`, or 60 without it.
+fn cases() -> u32 {
+    let given = std::env::var("TAILJUMP_CASES").ok();
+    given.map_or(60, |given| given.parse().expect("it is a number"))
+}
+
 #[test]
 fn a_short_campaign_passes() {
     let plan = Plan {
         operations: difftest::operations(),
         first: 0,
-        cases: 60,
+        cases: cases(),
         seed: 1,
         jobs: 1,
     };

@@ -1,0 +1,7 @@
+# divss xmm1, xmm2: the quotient is exactly the power of two after the largest number.
+code f3 0f 5e ca
+rip 0x10000000
+rflags 0x202
+xmm1 0x7f7fffff
+xmm2 0x3f7fffff
+mxcsr 0x1f80

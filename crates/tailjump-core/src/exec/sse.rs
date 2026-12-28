@@ -63,14 +63,14 @@ impl Executor<'_> {
     ///
     /// @retval `Err(StepError)` It is in memory that cannot be read, or it is
     /// not of that size.
-    fn read_vector(&self, from: &Operand, aligned: bool) -> Result<u128, StepError> {
+    fn read_vector(&mut self, from: &Operand, aligned: bool) -> Result<u128, StepError> {
         match from {
             Operand::Xmm(xmm) => Ok(self.cpu.xmm(*xmm)),
             Operand::Mem(mem) if mem.width == Width::W128 => {
                 let address = self.vector_address(mem, aligned)?;
-                let mut bytes = [0; 16];
-                self.space
-                    .read(address, &mut bytes)
+                let bytes = self
+                    .space
+                    .read_array(address)
                     .map_err(|fault| Exception::access(fault, operand::in_stack(mem)))?;
                 Ok(u128::from_le_bytes(bytes))
             }
@@ -260,7 +260,7 @@ impl Executor<'_> {
     /// @return Its bits.
     ///
     /// @retval `Err(StepError::Exception)` It is in memory that cannot be read.
-    fn read_scalar(&self, from: &Operand) -> Result<u64, StepError> {
+    fn read_scalar(&mut self, from: &Operand) -> Result<u64, StepError> {
         Ok(self.read(from)? & self.inst.width().mask())
     }
 

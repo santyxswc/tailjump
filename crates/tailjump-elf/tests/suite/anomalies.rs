@@ -299,6 +299,23 @@ fn load_overlap() {
     // An empty segment overlaps nothing.
     let inside = load(0, BASE + 0x1000, 0, R);
     assert_eq!(after(|image| image.push(inside)), []);
+    // One that starts before another and has all of it, wherever it is in the
+    // table.
+    let around = load(0, BASE - 0x1000, 0x1800, R);
+    let overlap = |segment, other| Anomaly::LoadOverlap { segment, other };
+    assert!(after(|image| image.push(around)).contains(&overlap(2, 0)));
+    assert!(after(|image| image.segments.insert(0, around)).contains(&overlap(1, 0)));
+    // The same, when what is inside is empty.
+    let empty = load(0, BASE - 0x800, 0, R);
+    let found = after(|image| {
+        image.push(empty);
+        image.push(load(0, BASE - 0x1000, 0x1000, R));
+    });
+    assert!(
+        !found
+            .iter()
+            .any(|found| matches!(found, Anomaly::LoadOverlap { .. }))
+    );
 }
 
 #[test]
