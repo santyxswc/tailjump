@@ -34,7 +34,9 @@
 //! # An instruction happens or does not
 //!
 //! After an error the registers, the flags and the memory are what they were.
-//! The one exception is `int3`, a trap: RIP is after it, as in a processor.
+//! There are two exceptions, as in a processor. `int3` is a trap: RIP is after
+//! it. And a floating-point exception adds its flags to MXCSR, which is where a
+//! program finds out what it was.
 //! No instruction of the list writes to two places of memory, so the order is
 //! always the same: everything that can fail is read or checked, then the one
 //! write to memory is done, which is complete or nothing, and the registers
@@ -54,6 +56,7 @@
 
 mod alu;
 mod error;
+mod float;
 mod operand;
 mod packed;
 mod sse;
@@ -107,7 +110,8 @@ enum Flow {
 ///
 /// @return What is left to do.
 ///
-/// @retval `Err(StepError)` The instruction was not executed. Nothing changed.
+/// @retval `Err(StepError)` The instruction was not executed. Nothing changed,
+/// except what [`StepError`] says.
 pub fn step<D: Decoder>(
     cpu: &mut Cpu,
     space: &mut AddressSpace,
@@ -182,7 +186,8 @@ pub fn fetch<D: Decoder>(cpu: &Cpu, space: &AddressSpace, decoder: &D) -> Result
 /// @retval `Err(StepError::Limit)` Memory needs more pages than were granted.
 ///
 /// @post After an error, the processor and the memory have not changed, except
-/// RIP after [`Exception::Breakpoint`].
+/// RIP after [`Exception::Breakpoint`] and the flags of MXCSR after
+/// [`Exception::FloatingPoint`].
 pub fn execute(cpu: &mut Cpu, space: &mut AddressSpace, inst: &Inst) -> Result<Step, StepError> {
     perform(cpu, space, inst, None).map(|effect| effect.step)
 }
@@ -209,7 +214,8 @@ pub(crate) struct Effect {
 ///
 /// @return What the instruction did.
 ///
-/// @retval `Err(StepError)` It was not executed. Nothing changed.
+/// @retval `Err(StepError)` It was not executed. Nothing changed, except what
+/// [`StepError`] says.
 pub(crate) fn perform(
     cpu: &mut Cpu,
     space: &mut AddressSpace,
@@ -284,8 +290,10 @@ impl Executor<'_> {
                 Ok(Flow::Next)
             }
             Mnemonic::Cqo => self.cqo(),
+            Mnemonic::Cvtsi2ss => self.convert_integer(),
             Mnemonic::Dec => self.modify(alu::dec),
             Mnemonic::Div => self.divide(alu::div),
+            Mnemonic::Divss => self.divide_scalars(),
             Mnemonic::Endbr64 | Mnemonic::Nop => Ok(Flow::Next),
             Mnemonic::Hlt => Err(Exception::GeneralProtection(Protection::Privileged).into()),
             Mnemonic::Idiv => self.divide(alu::idiv),
@@ -316,6 +324,7 @@ impl Executor<'_> {
             Mnemonic::Movhps => self.copy_half(true),
             Mnemonic::Movlps => self.copy_half(false),
             Mnemonic::Movs => self.repeated(Self::movs),
+            Mnemonic::Movss => self.copy_scalar(),
             Mnemonic::Movsx => {
                 self.copy(|value, width| alu::sign_extend(value, width).cast_unsigned())
             }
@@ -370,6 +379,7 @@ impl Executor<'_> {
                 Ok(Flow::Kernel)
             }
             Mnemonic::Test => self.compare(alu::and),
+            Mnemonic::Ucomiss => self.compare_scalars(),
             Mnemonic::Ud2 => Err(Exception::InvalidOpcode.into()),
             Mnemonic::Xadd => self.xadd(),
             Mnemonic::Xchg => self.xchg(),

@@ -144,7 +144,9 @@ pub fn undefined(inst: &Inst, cpu: &Cpu, space: &AddressSpace) -> Undefined {
         | Mnemonic::Cmpxchg
         | Mnemonic::Cpuid
         | Mnemonic::Cqo
+        | Mnemonic::Cvtsi2ss
         | Mnemonic::Dec
+        | Mnemonic::Divss
         | Mnemonic::Endbr64
         | Mnemonic::Hlt
         | Mnemonic::Inc
@@ -161,6 +163,7 @@ pub fn undefined(inst: &Inst, cpu: &Cpu, space: &AddressSpace) -> Undefined {
         | Mnemonic::Movhps
         | Mnemonic::Movlps
         | Mnemonic::Movs
+        | Mnemonic::Movss
         | Mnemonic::Movsx
         | Mnemonic::Movzx
         | Mnemonic::Neg
@@ -195,6 +198,7 @@ pub fn undefined(inst: &Inst, cpu: &Cpu, space: &AddressSpace) -> Undefined {
         | Mnemonic::Stos
         | Mnemonic::Sub
         | Mnemonic::Syscall
+        | Mnemonic::Ucomiss
         | Mnemonic::Ud2
         | Mnemonic::Xadd
         | Mnemonic::Xchg

@@ -111,6 +111,7 @@ pub fn supported() -> Vec<Case> {
     exchanges(&mut cases);
     vector_moves(&mut cases);
     vectors(&mut cases);
+    scalars(&mut cases);
     ignored(&mut cases);
     cases
 }
@@ -1075,6 +1076,39 @@ fn vectors(cases: &mut Vec<Case>) {
     ]);
 }
 
+/// @brief The instructions with a floating-point number.
+///
+/// @param cases Receives the cases.
+fn scalars(cases: &mut Vec<Case>) {
+    let mem = |width| Operand::Mem(at(Rbx, width));
+    let (one, two) = (vector(1), vector(2));
+    for (prefix, compared, width) in [("f3", "", W32), ("f2", "66", W64)] {
+        for (text, name) in [
+            (format!("{prefix} 0f 10"), Mnemonic::Movss),
+            (format!("{prefix} 0f 5e"), Mnemonic::Divss),
+            (format!("{compared} 0f 2e"), Mnemonic::Ucomiss),
+        ] {
+            cases.push(case(&format!("{text} ca"), name, width, &[one, two]));
+            cases.push(case(&format!("{text} 0b"), name, width, &[one, mem(width)]));
+        }
+        let store = format!("{prefix} 0f 11");
+        let (name, place) = (Mnemonic::Movss, mem(width));
+        cases.push(case(&format!("{store} 0b"), name, width, &[place, one]));
+        cases.push(case(&format!("{store} ca"), name, width, &[two, one]));
+        // The width is that of the result, and the integer has its own.
+        let name = Mnemonic::Cvtsi2ss;
+        for (rex, size) in [("", W32), ("48", W64)] {
+            let text = format!("{prefix} {rex} 0f 2a");
+            let from = reg(Rdx, size);
+            cases.push(case(&format!("{text} ca"), name, width, &[one, from]));
+            cases.push(case(&format!("{text} 0b"), name, width, &[one, mem(size)]));
+        }
+    }
+    // F2 wins over 66, and the last of F2 and F3 over the other.
+    cases.push(case("66 f2 0f 5e ca", Mnemonic::Divss, W64, &[one, two]));
+    cases.push(case("f2 f3 0f 5e ca", Mnemonic::Divss, W32, &[one, two]));
+}
+
 /// @brief Encodings that a later processor reads as another instruction. The
 /// emulated one ignores their prefix, or does nothing.
 ///
@@ -1104,6 +1138,11 @@ pub fn unsupported() -> Vec<(Vec<u8>, &'static str)> {
         ("0f c7 0b", "cmpxchg8b"),
         ("d1 d1", "rcl"),
         ("0f 58 c1", "addps"),
+        ("0f 5e c1", "divps"),
+        ("f2 0f 58 c1", "addsd"),
+        ("f3 0f 2c c1", "cvttss2si"),
+        ("66 0f 2f c1", "comisd"),
+        ("0f ae 13", "ldmxcsr"),
         ("66 0f d4 c1", "paddq"),
         ("66 0f 73 d1 08", "psrlq"),
         // The same names with MMX registers.
@@ -1114,7 +1153,6 @@ pub fn unsupported() -> Vec<(Vec<u8>, &'static str)> {
         ("f3 90", "pause"),
         ("f3 0f 1e fb", "endbr32"),
         // Names that the representation has, with operands that it does not.
-        ("f2 0f 10 c1", "movsd"),
         ("f2 0f c2 c1 08", "cmpsd"),
         ("67 e2 fe", "loop"),
         ("8e e0", "mov"),

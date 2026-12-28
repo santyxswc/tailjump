@@ -27,6 +27,10 @@ pub enum Exception {
     /// @brief #BP: the program executed `int3`. It is a trap and not a fault:
     /// the instruction is done, and RIP is at the next one.
     Breakpoint,
+    /// @brief #XM: a floating-point operation found something that MXCSR does not
+    /// mask. Its flags are there, as in a processor: those of this instruction
+    /// and those that were already set. Linux sends `SIGFPE` for it.
+    FloatingPoint,
     /// @brief #UD: the bytes are not an instruction, or are `ud2`, or are an
     /// instruction that [`cpuid`](crate::cpu::cpuid) does not announce.
     ///
@@ -100,6 +104,9 @@ impl fmt::Display for Exception {
                 f.write_str("divide error: the divisor is zero or the quotient does not fit")
             }
             Self::Breakpoint => f.write_str("breakpoint: the program executed `int3`"),
+            Self::FloatingPoint => {
+                f.write_str("floating-point exception: MXCSR does not mask what an operation found")
+            }
             Self::InvalidOpcode => f.write_str(
                 "invalid opcode: the bytes are not an instruction of the emulated processor",
             ),
@@ -129,7 +136,8 @@ impl fmt::Display for Exception {
 impl Error for Exception {}
 
 /// @brief Why an instruction was not executed. Nothing has changed, except RIP
-/// after [`Exception::Breakpoint`].
+/// after [`Exception::Breakpoint`] and the flags of MXCSR after
+/// [`Exception::FloatingPoint`].
 ///
 /// Only the first case belongs to the emulated machine. The other two say
 /// something about the emulator, and must not be shown to the sample as faults.

@@ -358,6 +358,20 @@ fn fits_a_vector(inst: &Inst) -> bool {
                     if vector(to) && (place(from, width) || vector(from))
                         || place(to, width) && vector(from))
         }
+        Mnemonic::Cvtsi2ss => {
+            let integer = |from| place(from, Width::W32) || place(from, Width::W64);
+            matches!(width, Width::W32 | Width::W64)
+                && matches!(inst.operands(), [to, from] if vector(to) && integer(from))
+        }
+        Mnemonic::Divss | Mnemonic::Ucomiss => {
+            matches!(width, Width::W32 | Width::W64)
+                && matches!(inst.operands(), [to, from] if vector(to) && source(from))
+        }
+        Mnemonic::Movss => {
+            matches!(width, Width::W32 | Width::W64)
+                && matches!(inst.operands(), [to, from]
+                    if vector(to) && source(from) || memory(to) && vector(from))
+        }
         Mnemonic::Movhps | Mnemonic::Movlps => {
             width == Width::W64
                 && matches!(inst.operands(), [to, from]

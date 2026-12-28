@@ -31,14 +31,15 @@ fn main() -> ExitCode {
     // kind 7 is an address of the data, and 1 a number of one byte.
     let states = [("data", [7, 0, 8]), ("small", [1, 3, 0])];
     // The flags, the bases of FS and GS, the place of the code, 16 bytes of
-    // memory, and the vector registers, whose bytes are all different.
+    // memory, the vector registers, whose bytes are all different, and what
+    // changes in MXCSR.
     let rest: Vec<u8> = [2, 0, 1, 0, 0, 1, 0, 0, 0]
         .into_iter()
         .chain(
             (0..=u8::MAX)
                 .map(|n| n.wrapping_mul(37))
                 .cycle()
-                .take(16 + 256),
+                .take(16 + 256 + 2),
         )
         .collect();
     let supported = cases::supported().into_iter().map(|(bytes, _)| bytes);

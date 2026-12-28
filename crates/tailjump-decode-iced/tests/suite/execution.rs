@@ -159,9 +159,14 @@ fn random_bytes_do_not_break_anything() {
     let mut random = Random::new(0x7374_6570_0000_0001);
     // Finished, repeating, system call, exception, unsupported and limit.
     let mut counts = [0; 6];
-    for _ in 0..60_000 {
-        let code: [u8; 24] = random.bytes();
-        let length = 1 + random.below(code.len());
+    for index in 0..60_000 {
+        let mut code: [u8; 24] = random.bytes();
+        let mut length = 1 + random.below(code.len());
+        // Chance alone gives about one system call in all of them.
+        if index % 1_000 == 0 {
+            code[..2].copy_from_slice(&[0x0f, 0x05]);
+            length = length.max(2);
+        }
         let mut state = State::new(&mut || random.bytes::<1>()[0], &code[..length]);
         for _ in 0..4 {
             let result = stepping::check(&IcedDecoder, &mut state);

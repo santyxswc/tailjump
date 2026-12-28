@@ -242,8 +242,13 @@ impl Cpu {
         }
     }
 
-    /// @brief The register MXCSR. No instruction that the engine executes reads
-    /// it or changes it: it is here because it is part of the state.
+    /// @brief The register MXCSR: how the floating-point operations of SSE round,
+    /// which of their exceptions stop the program, and which ones happened.
+    ///
+    /// The operations read all of it, and only add exceptions. No instruction
+    /// that the engine executes loads another value, so in a program the rest is
+    /// always that of [`Cpu::INITIAL_MXCSR`]. The bit 6 turns denormal operands
+    /// into zeros, as in every processor with 64 bits.
     ///
     /// @return Its value.
     #[must_use]

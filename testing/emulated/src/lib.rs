@@ -271,6 +271,7 @@ fn from_cpu(cpu: &Cpu) -> CpuState {
 fn translate(exception: exec::Exception) -> Result<Exception, HarnessError> {
     Ok(match exception {
         exec::Exception::DivideError => Exception::DivideError,
+        exec::Exception::FloatingPoint => Exception::FloatingPoint,
         exec::Exception::InvalidOpcode => Exception::InvalidOpcode,
         exec::Exception::Breakpoint => Exception::Breakpoint,
         exec::Exception::StackFault { .. } => Exception::StackFault,

@@ -397,7 +397,11 @@ fn kind_width(kind: Kind) -> Option<Width> {
 /// @return The size, or `None` if it is another operation.
 fn vector_width(mnemonic: Mnemonic) -> Option<Width> {
     match mnemonic {
-        Mnemonic::Movd => Some(Width::W32),
+        Mnemonic::Movd
+        | Mnemonic::Cvtsi2ss
+        | Mnemonic::Divss
+        | Mnemonic::Movss
+        | Mnemonic::Ucomiss => Some(Width::W32),
         Mnemonic::Movhps | Mnemonic::Movlps => Some(Width::W64),
         Mnemonic::Movdqa | Mnemonic::Movdqu | Mnemonic::Shufps => Some(Width::W128),
         // All the others that start with it, except `pop` and `push`.
@@ -436,6 +440,12 @@ fn names() -> BTreeMap<String, (Mnemonic, Option<Width>)> {
     names.insert("cwd".to_owned(), (Mnemonic::Cqo, Some(Width::W16)));
     names.insert("cdq".to_owned(), (Mnemonic::Cqo, Some(Width::W32)));
     names.insert("movq".to_owned(), (Mnemonic::Movd, Some(Width::W64)));
+    names.insert(
+        "cvtsi2sd".to_owned(),
+        (Mnemonic::Cvtsi2ss, Some(Width::W64)),
+    );
+    names.insert("divsd".to_owned(), (Mnemonic::Divss, Some(Width::W64)));
+    names.insert("ucomisd".to_owned(), (Mnemonic::Ucomiss, Some(Width::W64)));
     // The same operation in the encodings for elements of another type.
     for (mnemonic, others) in [
         (Mnemonic::Movdqa, ["movaps", "movapd"]),
@@ -487,10 +497,14 @@ fn every_form_of_the_supported_instructions_survives_the_encoder() {
     for code in Code::values() {
         let info = code.op_code();
         let name = format!("{:?}", code.mnemonic()).to_lowercase();
-        let Some((mnemonic, named_width)) = names.get(&name).copied() else {
+        let Some((mut mnemonic, mut named_width)) = names.get(&name).copied() else {
             continue;
         };
         let kinds = info.op_kinds();
+        if name == "movsd" && kinds.contains(&Kind::xmm_reg) {
+            // The name is also that of a string instruction.
+            (mnemonic, named_width) = (Mnemonic::Movss, Some(Width::W64));
+        }
         // This one counts in ECX, and the representation cannot say it.
         if code == Code::Loop_rel8_64_ECX {
             continue;

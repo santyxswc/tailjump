@@ -390,6 +390,9 @@ pub enum Exception {
     /// @brief #BP, of `int3`. The only one here that is reported after the
     /// instruction and not before it: RIP is the address of the next one.
     Breakpoint,
+    /// @brief #XM: a floating-point operation found something that MXCSR does not
+    /// mask. The only exception with which something changes: the flags of MXCSR.
+    FloatingPoint,
     /// @brief #UD.
     InvalidOpcode,
     /// @brief #SS: an address that is not canonical, in an access that uses the
@@ -486,6 +489,7 @@ impl fmt::Display for End {
             Self::Exception(exception) => match exception {
                 Exception::DivideError => f.write_str("#DE divide error"),
                 Exception::Breakpoint => f.write_str("#BP breakpoint"),
+                Exception::FloatingPoint => f.write_str("#XM floating-point exception"),
                 Exception::InvalidOpcode => f.write_str("#UD invalid opcode"),
                 Exception::StackFault => f.write_str("#SS stack fault"),
                 Exception::GeneralProtection => f.write_str("#GP general protection"),

@@ -23,7 +23,7 @@ system calls: 2
 
 ## What runs today
 
-Static programs in C and in assembly, plain or packed with UPX, that work with integers and text. The instructions and the system calls are in [a list made from the code](support/x86-64-linux.md), which `tailjump support` also prints.
+Static programs in C and in assembly, plain or packed with UPX, that do not use x87. The instructions and the system calls are in [a list made from the code](support/x86-64-linux.md), which `tailjump support` also prints.
 
 What `samples/run.sh` finds in each kind of sample:
 
@@ -32,8 +32,8 @@ What `samples/run.sh` finds in each kind of sample:
 | Assembly, C without a C library, and C with musl, all static | Exits with the same code and output as on a real processor | |
 | The same, packed with UPX 3.96, 4.2.4, 5.0.0 or 5.3.1 | It unpacks itself, and exits with the same code and output as on a real processor. [`tailjump unpack`](unpacking.md) rebuilds it | |
 | C with glibc, static | The same. They ask for `rseq`, which does not exist here, and go on without it. With `--strict-syscalls` they stop there | |
-| A program that works with floating-point numbers, or prints one | Stops at the first instruction that needs them, exit code 6 | The scalar instructions of SSE2, and x87, which 1.0 will not have |
-| The program of UPX, from 4.2.4 on | Stops too: it calculates its progress. The one of 3.96 runs to its end | The scalar instructions of SSE2 |
+| The programs of UPX themselves, packed by their authors | The same. Since 4.2.4 they calculate their progress with floating-point numbers | |
+| `float.c`, which prints a floating-point number | Stops at the first instruction of x87, exit code 6: `fld` with musl, and `fnstcw` with glibc | x87, which 1.0 will not have |
 | Dynamically linked | Does not start, exit code 6 | The interpreter |
 | The same, packed with UPX | Exits with code 127, which is what the stub does when it cannot open the interpreter | The interpreter |
 | Shared libraries, run as if they were programs | Killed by `SIGSEGV`, or by `SIGTRAP` if they are packed. They are not meant to be started | |
@@ -123,6 +123,8 @@ The registers are zero, except RSP, RIP and the flags.
 
 `cpuid` answers as an AMD Athlon 64 of the first generation: SSE2 and nothing later ([ADR 0021](adr/0021-cpuid-as-a-contract.md)). A program that executes something that this processor does not have, such as AVX, receives `SIGILL`, as it would there. If the processor has it and the emulator does not, the run stops with exit code 6.
 
+That is the case of x87, which is out of 1.0. The C libraries print floating-point numbers with it, so `printf` with `%f` stops there. Of the operations of SSE2 with floating-point numbers, the emulator has those that the samples execute: the copy, the division, the comparison and the conversion of an integer. They round and find exceptions as MXCSR says ([ADR 0026](adr/0026-floating-point-with-integers.md)). A program with another one, such as an addition, also ends with exit code 6.
+
 ## Time and random bytes
 
 Nothing comes from the host ([ADR 0022](adr/0022-determinism-and-the-virtual-clock.md)). Each instruction takes a nanosecond, and is one unit of `rdtsc`. The machine has been on for three hours when the program starts, since the first of January of 2026. A program that sleeps goes on at once, and all its clocks say that the time has passed.
@@ -194,7 +196,7 @@ What was collected until a limit is in the report. Memory that is reserved and n
 | --- | --- |
 | `exited` | `code` |
 | `executed` | `path`, `arguments`, and `truncated` if something of them is missing |
-| `killed` | `signal`, such as `SIGSEGV`; `exception`: `divide_error`, `breakpoint`, `invalid_opcode`, `stack_fault`, `general_protection` or `page_fault`; `message`; `address` of the instruction, or of the next one if it was a breakpoint |
+| `killed` | `signal`, such as `SIGSEGV`; `exception`: `divide_error`, `breakpoint`, `invalid_opcode`, `stack_fault`, `general_protection`, `page_fault` or `floating_point`; `message`; `address` of the instruction, or of the next one if it was a breakpoint |
 | `unsupported_instruction` | `address`, `bytes`, `mnemonic` |
 | `unsupported_system_call` | The same as an element of `first` |
 | `limit` | `limit`: `instructions`, `time`, `output`, `memory` or `mappings` |
@@ -222,7 +224,7 @@ In the text format, each line of the program goes after the name of its stream, 
 * every system call: its number, the address it was made from, its six arguments, the strings and the bytes that they point at, its result, and what it left in memory;
 * how it ends, with which code or signal.
 
-A program that needs floating-point numbers has to do the same until it stops. The packed ones run a second time, up to the first instruction of the original program. There the registers, the stack, the map of the memory with its permissions and every byte of it have to be the same.
+A program that uses x87 has to do the same until it stops. The packed ones run a second time, up to the first instruction of the original program. There the registers, the stack, the map of the memory with its permissions and every byte of it have to be the same.
 
 Only differences with a name are allowed. The table has all of them:
 
@@ -235,13 +237,13 @@ Only differences with a name are allowed. The table has all of them:
 
 Except for the processor, the emulator takes the value of the kernel where one of them appears, so what the program does with it has to be the same. The address of the vDSO is hidden from the program on the kernel, because with it the program would not ask the kernel for the time.
 
-| UPX | Packed samples | Without a difference at the original program | Static programs | Without a difference | Of them, stop at a floating-point number | System calls to the end |
+| UPX | Packed samples | Without a difference at the original program | Static programs | Without a difference | Of them, stop at x87 | System calls to the end |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | 3.96 | 55 | 55 | 55 | 55 | 2 | 1,397 |
-| 4.2.4 | 113 | 113 | 113 | 113 | 3 | 2,662 |
-| 5.0.0 | 113 | 113 | 113 | 113 | 3 | 3,385 |
-| 5.3.1 | 113 | 113 | 113 | 113 | 3 | 3,391 |
-| Not packed | | | 63 | 63 | 3 | 1,268 |
+| 4.2.4 | 113 | 113 | 113 | 113 | 2 | 2,662 |
+| 5.0.0 | 113 | 113 | 113 | 113 | 2 | 3,385 |
+| 5.3.1 | 113 | 113 | 113 | 113 | 2 | 3,391 |
+| Not packed | | | 63 | 63 | 2 | 1,268 |
 
 ```sh
 TAILJUMP_SECCOMP=unconfined ./dev.sh sh -c 'TAILJUMP_KERNEL_DIFF=1 cargo xtask syscall-diff'
@@ -249,6 +251,6 @@ TAILJUMP_SECCOMP=unconfined ./dev.sh sh -c 'TAILJUMP_KERNEL_DIFF=1 cargo xtask s
 
 It needs the samples (`./dev.sh samples sh samples/build.sh`) and a process without randomization, which is what the variable is for. The count includes the programs of UPX, which are distributed packed, and the programs that were written for this comparison.
 
-`samples/run.sh` runs every static sample both on the processor of the machine and in the emulator, and compares the output and the exit code. They are the same for 51 that are not packed and 366 that are; the other 4 are programs of UPX, which stop at a floating-point number. Some programs were written for this: string instructions, the errors of `write`, the initial stack, two tables of system calls, most of them wrong, whose results have to be the same (131 about memory and files, and 236 about the process, the time and the network), and two programs in C that use the memory, the text functions and the clocks of the library, compiled with musl and with glibc. A third one prints floating-point numbers, and has to stop there. Each program that ends is run twice more, and the two reports have to be the same. Then the script runs every sample, also the dynamic ones, and fails if one ends with a code that is not in the table above. It prints what stops each kind, and the lines that differ if an output is another one. `samples/raw.sh` checks what the report says about the shellcode. The tables leave out the calls that depend on the settings of the kernel or on the levels of its page tables.
+`samples/run.sh` runs every static sample both on the processor of the machine and in the emulator, and compares the output and the exit code. They are the same for all: 51 that are not packed, 366 that are, and the 5 programs of UPX. Some programs were written for this: string instructions, the errors of `write`, the initial stack, two tables of system calls, most of them wrong, whose results have to be the same (131 about memory and files, and 236 about the process, the time and the network), and two programs in C that use the memory, the text functions and the clocks of the library, compiled with musl and with glibc. A third one prints floating-point numbers, and has to stop at the first instruction of x87. Each program that ends is run twice more, and the two reports have to be the same. Then the script runs every sample, also the dynamic ones, and fails if one ends with a code that is not in the table above. It prints what stops each kind, and the lines that differ if an output is another one. `samples/raw.sh` checks what the report says about the shellcode. The tables leave out the calls that depend on the settings of the kernel or on the levels of its page tables.
 
 `crates/tailjump-cli/tests/suite/run.rs` has a test for each promise of the [threat model](threat-model.md) about running. The fuzz target `syscall` makes any sequence of system calls with any argument, and checks that each one changes what it says and nothing else.

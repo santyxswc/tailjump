@@ -10,11 +10,11 @@ So there are three kinds of instruction:
 
 1. Those of the table below. They are executed.
 2. Those that this processor does not have, such as AVX, BMI or `rdrand`. They raise #UD, as they would there, and Linux sends `SIGILL`.
-3. Those that it has and the emulator does not, such as the ones of floating-point numbers. The run stops there with exit code 6, because nothing true can be said about what comes later.
+3. Those that it has and the emulator does not, such as x87 and most of the operations with floating-point numbers. The run stops there with exit code 6, because nothing true can be said about what comes later.
 
 ## Instructions
 
-Integers have 8 to 64 bits, and the vectors of SSE2 have integers too. A name can be that of two instructions: here `movs` and `cmps` are those of strings, and not those of floating-point numbers.
+Integers have 8 to 64 bits, and the vectors of SSE2 have integers too. A floating-point number is alone in its register: `cvtsi2ss`, `divss`, `movss` and `ucomiss` are also `cvtsi2sd`, `divsd`, `movsd` and `ucomisd`, with 64 bits. `movs` and `cmps` are the instructions of strings.
 
 | Name | Members |
 | --- | --- |
@@ -36,8 +36,10 @@ Integers have 8 to 64 bits, and the vectors of SSE2 have integers too. A name ca
 | `cmpxchg` | `cmpxchg` |
 | `cpuid` | `cpuid` |
 | `cqo` | `cqo` |
+| `cvtsi2ss` | `cvtsi2ss` |
 | `dec` | `dec` |
 | `div` | `div` |
+| `divss` | `divss` |
 | `endbr64` | `endbr64` |
 | `hlt` | `hlt` |
 | `idiv` | `idiv` |
@@ -57,6 +59,7 @@ Integers have 8 to 64 bits, and the vectors of SSE2 have integers too. A name ca
 | `movhps` | `movhps` |
 | `movlps` | `movlps` |
 | `movs` | `movs` |
+| `movss` | `movss` |
 | `movsx` | `movsx` |
 | `movzx` | `movzx` |
 | `mul` | `mul` |
@@ -102,6 +105,7 @@ Integers have 8 to 64 bits, and the vectors of SSE2 have integers too. A name ca
 | `sub` | `sub` |
 | `syscall` | `syscall` |
 | `test` | `test` |
+| `ucomiss` | `ucomiss` |
 | `ud2` | `ud2` |
 | `xadd` | `xadd` |
 | `xchg` | `xchg` |

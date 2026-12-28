@@ -157,14 +157,12 @@ fn conformance(directory: &Path) -> Result<Vec<Sample>, String> {
 }
 
 impl Sample {
-    /// @brief Tells whether the program works with floating-point numbers. The
-    /// emulator does not have those instructions, so it stops at the first.
+    /// @brief Tells whether the program uses x87, which the emulator does not
+    /// have, so it stops at the first instruction.
     ///
-    /// @return Whether it does. The program of UPX does since version 4, to print
-    /// its progress.
+    /// @return Whether it does. The ones that do print a floating-point number.
     fn stops(&self) -> bool {
-        (self.name.starts_with("upx-") && !self.name.contains("3.96"))
-            || self.name.starts_with("conformance/float-")
+        self.name.starts_with("conformance/float-")
     }
 
     /// @brief Names the program without what was done to it.
@@ -397,8 +395,8 @@ mod tests {
         let programs = [
             ("hello-asm.upx-3.96-best packed", "hello-asm", false),
             ("table-static-pie.stripped plain", "table", false),
-            ("upx-4.2.4 packed", "upx", true),
-            ("upx-3.96 packed", "upx", false),
+            ("upx-4.2.4 packed", "upx", false),
+            ("upx-5.3.1.unpacked lookalike", "upx", false),
             ("conformance/float-static.upx-5.0.0 packed", "float", true),
             ("conformance/libc-static-pie plain", "libc", false),
         ];

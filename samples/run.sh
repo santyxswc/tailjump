@@ -111,15 +111,15 @@ conform() {
     conformant=$((conformant + 1))
 }
 
-# Runs a program that works with floating-point numbers, which the emulator does
-# not have. It has to say so.
-needs_floats() {
+# Runs a program that uses x87, which the emulator does not have. It has to stop
+# at the first instruction of it, which is the second argument, and say so.
+needs_x87() {
     code=0
     "$tailjump" run "$1" >"$work/report" 2>/dev/null || code=$?
     [ "$code" -eq 6 ] || fail "$1: exit code 6, got $code"
-    grep -q '^outcome      the emulator does not have the instruction ' "$work/report" ||
+    grep -q "^outcome      the emulator does not have the instruction .*$2" "$work/report" ||
         fail "$1: another outcome: $(grep '^outcome' "$work/report")"
-    floats=$((floats + 1))
+    x87=$((x87 + 1))
 }
 
 # Runs a packed sample as conform does, with several arguments, which change
@@ -162,13 +162,10 @@ survey() {
     # Without what changes from one sample to the next.
     why=$(printf '%s\n' "$why" | sed 's/ ([0-9a-f ]*) at 0x.*//; s/ at 0x[0-9a-f]*//g; s/address 0x[0-9a-f]*/an address/')
     calls=$(sed -n 's/^  0x[0-9a-f]*  \([a-z0-9_]*\) ([0-9]*) .*/\1/p' "$work/report" | awk '!seen[$0]++' | tr '\n' ' ')
-    # A static program ends by itself, and the one of UPX needs floats.
+    # A static program ends by itself.
     case $(kind "$1" "$2"),$code in
         UPX*,\ dynamic,* | UPX*,\ library,* | *-dynamic*,* | library*,* | *,0) ;;
-        *) case $1,$code in
-            upx-*,6) ;;
-            *) fail "$1: it does not run to its end: $why" ;;
-        esac ;;
+        *) fail "$1: it does not run to its end: $why" ;;
     esac
     printf '%s\t%s\t%s\t%s\n' "$(kind "$1" "$2")" "$code" "$why" "${calls% }" >>"$work/survey"
 }
@@ -183,7 +180,7 @@ trap 'exit 1' HUP INT TERM
 
 conformant=0
 packed=0
-floats=0
+x87=0
 plain=0
 for program in strings errors stack calls process; do
     conform "$out/conformance/$program"
@@ -194,13 +191,13 @@ for program in "$out"/conformance/libc-* "$out"/conformance/clock-*; do
     conform "$program" one 'two words' ''
 done
 for program in "$out"/conformance/float-*; do
-    needs_floats "$program"
+    needs_x87 "$program" fld
 done
 # The same with glibc, which is in this image and not in the one of the samples.
 for program in hello libc clock float; do
     cc -std=c11 -O2 -static -o "$work/glibc-$program" "samples/src/$program.c"
     case $program in
-        float) needs_floats "$work/glibc-$program" ;;
+        float) needs_x87 "$work/glibc-$program" fnstcw ;;
         *) conform "$work/glibc-$program" one 'two words' '' ;;
     esac
 done
@@ -211,8 +208,10 @@ while read -r sample state _; do
     esac
     case $sample,$state in
         library* | *-dynamic*) ;;
-        upx-3.96,*) conform "$out/$sample" ;;
-        upx-*) needs_floats "$out/$sample" ;;
+        upx-*)
+            conform "$out/$sample"
+            conform "$out/$sample" one 'two words' ''
+            ;;
         *,plain | *,lookalike | *,mistaken)
             conform "$out/$sample"
             plain=$((plain + 1))
@@ -222,9 +221,9 @@ while read -r sample state _; do
 done <"$manifest"
 [ "$packed" -ge 350 ] || fail "only $packed packed samples run to their end"
 [ "$plain" -ge 30 ] || fail "only $plain programs run to their end"
-[ "$floats" -ge 15 ] || fail "only $floats programs with floating-point numbers"
+[ "$x87" -ge 11 ] || fail "only $x87 programs that use x87"
 echo "the same output and exit code as on this machine: $conformant runs, $plain samples and $packed packed ones"
-echo "stopped at a floating-point instruction: $floats"
+echo "stopped at an instruction of x87: $x87"
 echo
 
 files=0
