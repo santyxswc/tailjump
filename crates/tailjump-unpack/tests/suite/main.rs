@@ -18,3 +18,4 @@ mod limits;
 mod machine;
 mod programs;
 mod scenarios;
+mod watching;

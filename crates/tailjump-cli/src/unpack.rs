@@ -9,17 +9,17 @@
 
 //! @brief The unpack command.
 
-use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
-use std::path::Path;
 
 use tailjump::{
-    AnalysisLimits, CandidateRecord, UnpackOptions, UnpackVerdict, Unpacking, escape_data, unpack,
+    AnalysisLimits, CandidateRecord, UnpackOptions, UnpackVerdict, Unpacking, escape_data,
+    unpack_with,
 };
 
 use crate::args::{Format, UnpackArguments};
 use crate::exit::Exit;
 use crate::input;
+use crate::observing::{Files, check_free, create, refuse, write_text as write_files};
 use crate::output;
 use crate::run::{describe, explain, more, translate, unknown_and_missing};
 
@@ -33,12 +33,15 @@ const SHOWN: usize = 10;
 /// @return The exit code.
 pub fn run(options: &UnpackArguments) -> Exit {
     let emulation = &options.emulation;
-    // Before the analysis, which can take a minute. It is checked again when
-    // the files are created.
-    for path in [&options.output, &options.report].into_iter().flatten() {
-        if fs::symlink_metadata(path).is_ok() {
-            return refuse(path, &io::ErrorKind::AlreadyExists.into());
-        }
+    let observation = &emulation.observation;
+    let paths = [
+        &options.output,
+        &options.report,
+        &observation.trace,
+        &observation.coverage,
+    ];
+    if let Err(exit) = check_free(paths.into_iter().flatten()) {
+        return exit;
     }
     let (name, file) = match input::open(&emulation.file, emulation.max_size) {
         Ok(input) => input,
@@ -53,10 +56,21 @@ pub fn run(options: &UnpackArguments) -> Exit {
         entry: options.oep,
         ..UnpackOptions::default()
     };
-    let result = match unpack(&file, &unpack_options) {
-        Ok(result) => result,
-        Err(error) => return explain(&name, &error, emulation.format),
+    let mut files = match Files::open(observation) {
+        Ok(files) => files,
+        Err(exit) => return exit,
     };
+    let watched = files.observation(options.output.as_deref());
+    let result = match unpack_with(&file, &unpack_options, watched) {
+        Ok(result) => result,
+        Err(error) => {
+            files.discard();
+            return explain(&name, &error, emulation.format);
+        }
+    };
+    if let Err(exit) = files.finish(result.trace_error.as_deref(), result.coverage.as_ref()) {
+        return exit;
+    }
     if let (Some(path), Some(rebuilt)) = (&options.output, &result.file)
         && let Err(error) = create(path, &rebuilt.contents)
     {
@@ -99,52 +113,6 @@ const fn exit_of(result: &Unpacking) -> Exit {
         (None, true) => Exit::Truncated,
         (None, false) => Exit::NotFound,
     }
-}
-
-/// @brief Reports a file that was not written.
-///
-/// @param path The file.
-///
-/// @param error Why.
-///
-/// @return The exit code.
-fn refuse(path: &Path, error: &io::Error) -> Exit {
-    let name = escape_data(path.as_os_str().as_encoded_bytes());
-    if error.kind() == io::ErrorKind::AlreadyExists {
-        output::complain(&format!("{name} exists already, and it is not overwritten"));
-    } else {
-        output::complain(&format!("cannot write {name}: {error}"));
-    }
-    Exit::Failure
-}
-
-/// @brief Creates a file that only its owner can read and that nobody can
-/// execute.
-///
-/// It never opens something that exists. That includes a symbolic link, also
-/// one that leads nowhere: `create_new` is `O_CREAT | O_EXCL`, and POSIX says
-/// that it does not follow them.
-///
-/// @param path Where.
-///
-/// @param contents Its contents.
-///
-/// @return Nothing.
-///
-/// @retval `Err(io::Error)` It exists or cannot be written. Nothing is left of
-/// a file that was not written to the end.
-fn create(path: &Path, contents: &[u8]) -> io::Result<()> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file: File = options.open(path)?;
-    let written = file.write_all(contents).and_then(|()| file.sync_all());
-    if written.is_err() {
-        // The first error is the one that matters.
-        let _ = fs::remove_file(path);
-    }
-    written
 }
 
 /// @brief Writes the result as text.
@@ -229,7 +197,10 @@ fn write_text(
             layer.layer, layer.written, layer.executed
         )?;
     }
-    unknown_and_missing(out, &result.unknown_system_calls, &result.missing_files)
+    unknown_and_missing(out, &result.unknown_system_calls, &result.missing_files)?;
+    let observation = &options.emulation.observation;
+    let coverage = result.coverage.as_ref();
+    write_files(out, observation, result.trace.as_ref(), coverage)
 }
 
 /// @brief Writes the candidates up to the best one, and its evidence.

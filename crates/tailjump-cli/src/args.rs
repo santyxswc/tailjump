@@ -19,6 +19,8 @@ use std::path::PathBuf;
 use clap::builder::{OsStringValueParser, TypedValueParser};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
+use crate::observing::{ObservationOptions, RawOptions};
+
 /// @brief Default of `--max-size`: 256 MiB.
 const DEFAULT_MAX_SIZE: u64 = 256 << 20;
 
@@ -102,6 +104,18 @@ pub struct DisasmOptions {
     /// @brief How to write the listing.
     #[arg(long, value_enum, default_value_t = Format::Text, help = "Format of the output")]
     pub format: Format,
+    /// @brief Whether the file is code and nothing else.
+    #[arg(long, help = "The file is bare x86-64 code, such as shellcode")]
+    pub raw: bool,
+    /// @brief Address of that code.
+    #[arg(
+        long,
+        requires = "raw",
+        value_name = "ADDR",
+        value_parser = address,
+        help = "Address of the bare code, a multiple of 4096 [default: 0x400000]"
+    )]
+    pub base: Option<u64>,
     /// @brief First address of the listing.
     #[arg(
         long,
@@ -223,6 +237,12 @@ pub struct EmulationOptions {
     /// @brief Whether the environment starts empty.
     #[arg(long, help = "Start without the default environment")]
     pub clear_env: bool,
+    /// @brief The options for bare code.
+    #[command(flatten)]
+    pub raw: RawOptions,
+    /// @brief What to write down.
+    #[command(flatten)]
+    pub observation: ObservationOptions,
     /// @brief The arguments of the program, after its name.
     #[arg(last = true, value_name = "ARGS", help = "Arguments for the program")]
     pub arguments: Vec<OsString>,
@@ -282,7 +302,7 @@ pub struct SupportOptions {
 /// @return The address.
 ///
 /// @retval `Err(ParseIntError)` It is not a 64-bit number.
-fn address(text: &str) -> Result<u64, ParseIntError> {
+pub fn address(text: &str) -> Result<u64, ParseIntError> {
     match text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
         Some(digits) => u64::from_str_radix(digits, 16),
         None => text.parse(),

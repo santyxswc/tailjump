@@ -8,7 +8,7 @@ An x86-64 user-mode emulator and a generic ELF unpacker, written in Rust. A pack
 
 The name is the reverse-engineering term for the last jump of a packer's stub: the one that hands control to the program it was hiding.
 
-> **Status: early.** Version 0.4 inspects ELF files, says whether they look packed, disassembles them, runs small static programs in the emulator and unpacks static programs packed with UPX. What exists is [`tailjump-elf`](crates/tailjump-elf), a parser that accepts what the Linux kernel loads ([how it follows the loader](docs/elf-loading.md)), and the [`tailjump`](crates/tailjump-cli) command: `info` describes an ELF file and `disasm` lists its instructions, without executing it, `run` executes it inside the emulator, and `unpack` rebuilds the program that it hides. The decisions the project starts from are recorded in [`docs/adr`](docs/adr/README.md) and the threats it has to withstand in [`docs/threat-model.md`](docs/threat-model.md).
+> **Status: early.** Version 0.4 inspects ELF files, says whether they look packed, disassembles them, runs small static programs in the emulator and unpacks static programs packed with UPX. What exists is [`tailjump-elf`](crates/tailjump-elf), a parser that accepts what the Linux kernel loads ([how it follows the loader](docs/elf-loading.md)), and the [`tailjump`](crates/tailjump-cli) command: `info` describes an ELF file and `disasm` lists its instructions, without executing it, `run` executes it inside the emulator, and `unpack` rebuilds the program that it hides. Shellcode, traces and coverage are in the source and not in a release yet. The decisions the project starts from are recorded in [`docs/adr`](docs/adr/README.md) and the threats it has to withstand in [`docs/threat-model.md`](docs/threat-model.md).
 
 ## Try it
 
@@ -58,6 +58,10 @@ instructions 8
 
 output
   stdout  hello from tailjump
+
+system calls: 2
+  0x401016  write(fd=1, buf="hello from tailjump\x0a", count=20) = 20
+  0x40101f  exit(status=0)
 ```
 
 It has limits of instructions, time, memory and output, and everything the program writes is escaped. Today it is enough for static programs in C, plain or packed with UPX, unless they work with floating-point numbers. [What runs, what does not and why](docs/running.md) is written down.
@@ -90,6 +94,23 @@ candidates
 ```
 
 That is part of the output. The sample was edited so that `upx -d` refuses it. The new file has the same segments as the program before it was packed, and runs. On the 370 static samples, from four releases of UPX and with eleven ways to hide them, alone and together, [the entry point and the segments are always right](docs/unpacking.md); dynamic programs and libraries are not unpacked yet. The output of unpacking malware is malware, so the file is private and cannot be executed until you say so.
+
+`run --raw` takes shellcode, and the report says what it wants. This one was written for the tests, and connects to an address reserved for documentation:
+
+```sh
+./dev.sh target/release/tailjump run --raw samples/out/raw/connect.bin
+```
+
+```text
+outcome      asked to run another program, /bin/sh, which the emulator does not run
+
+system calls: 6
+  0x40000b  socket(domain=AF_INET, type=SOCK_STREAM, protocol=0) = 3
+  0x40001c  connect(sockfd=3, addr=192.0.2.1:4444, addrlen=16) = -1 ENETUNREACH
+  0x400043  execve(pathname="/bin/sh", argv=["/bin/sh", "-i"], envp=0x0)
+```
+
+That is part of the output. `run` and `unpack` can also write [a trace and the coverage](docs/tracing.md) of what ran, the second one in the format that Lighthouse and Cartographer read.
 
 ## Install and verify
 

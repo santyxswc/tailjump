@@ -14,14 +14,18 @@ use std::io::{self, Write};
 use std::time::Duration;
 
 use tailjump::{
-    MissingFiles, NoRun, Outcome, Run, RunLimit, RunOptions, SystemCallRecord, UnknownSystemCalls,
-    escape_data,
+    MissingFiles, NoRun, Outcome, Run, RunLimit, RunOptions, SystemCallRecord, SystemCalls,
+    UnknownSystemCalls, escape_data, run_with,
 };
 
 use crate::args::{EmulationOptions, Format};
 use crate::exit::Exit;
 use crate::input;
+use crate::observing::{Files, ObservationOptions, check_free, write_text as write_files};
 use crate::output;
+
+/// @brief The most system calls that the text shows. The JSON has more.
+const SHOWN: usize = 50;
 
 /// @brief Runs a file inside the emulator.
 ///
@@ -29,17 +33,35 @@ use crate::output;
 ///
 /// @return The exit code.
 pub fn run(options: &EmulationOptions) -> Exit {
+    let observation = &options.observation;
+    if let Err(exit) = check_free(
+        [&observation.trace, &observation.coverage]
+            .into_iter()
+            .flatten(),
+    ) {
+        return exit;
+    }
     let (name, file) = match input::open(&options.file, options.max_size) {
         Ok(input) => input,
         Err(exit) => return exit,
     };
     let run_options = translate(options);
-    let result = match tailjump::run(&file, &run_options) {
-        Ok(result) => result,
-        Err(error) => return explain(&name, &error, options.format),
+    let mut files = match Files::open(observation) {
+        Ok(files) => files,
+        Err(exit) => return exit,
     };
+    let result = match run_with(&file, &run_options, files.observation(None)) {
+        Ok(result) => result,
+        Err(error) => {
+            files.discard();
+            return explain(&name, &error, options.format);
+        }
+    };
+    if let Err(exit) = files.finish(result.trace_error.as_deref(), result.coverage.as_ref()) {
+        return exit;
+    }
     let written = match options.format {
-        Format::Text => output::stream(|out| write_text(out, &name, &result)),
+        Format::Text => output::stream(|out| write_text(out, &name, &result, observation)),
         Format::Json => output::print_json(&result),
     };
     let exit = exit_of(&result.outcome);
@@ -66,6 +88,7 @@ pub fn translate(options: &EmulationOptions) -> RunOptions {
         max_output: options.max_output,
         seed: options.seed,
         strict_syscalls: options.strict_syscalls,
+        raw: options.raw.place(),
         ..RunOptions::default()
     };
     if let Some(path) = &options.program_path {
@@ -93,7 +116,8 @@ pub fn translate(options: &EmulationOptions) -> RunOptions {
 /// @return The exit code. That of the program is only in the report.
 const fn exit_of(outcome: &Outcome) -> Exit {
     match outcome {
-        Outcome::Exited { .. } => Exit::Described,
+        // Another program would follow, and this one did all that it does.
+        Outcome::Exited { .. } | Outcome::Executed { .. } => Exit::Described,
         Outcome::Killed { .. } => Exit::Killed,
         Outcome::Limit { .. } => Exit::Truncated,
         // The enum is open. The others are about what the emulator lacks.
@@ -114,6 +138,7 @@ pub fn explain(name: &str, error: &NoRun, format: Format) -> Exit {
     let (what, exit) = match error.kind() {
         "limit" => ("exceeds a limit", Exit::LimitExceeded),
         "arguments" => ("cannot receive its arguments", Exit::Usage),
+        "raw_code" => ("cannot be placed in memory", Exit::Usage),
         "interpreter" => ("is not supported", Exit::Unsupported),
         "refused" => ("is not a program that Linux would execute", Exit::Refused),
         _ => ("would be killed by Linux while loading", Exit::Refused),
@@ -139,6 +164,9 @@ pub fn explain(name: &str, error: &NoRun, format: Format) -> Exit {
 pub fn describe(outcome: &Outcome) -> String {
     match outcome {
         Outcome::Exited { code } => format!("exited with code {code}"),
+        Outcome::Executed { path, .. } => {
+            format!("asked to run another program, {path}, which the emulator does not run")
+        }
         Outcome::Killed {
             signal,
             message,
@@ -199,10 +227,17 @@ fn called(call: &SystemCallRecord) -> String {
 ///
 /// @param result The result.
 ///
+/// @param observation The options for the other files.
+///
 /// @return Nothing.
 ///
 /// @retval `Err(io::Error)` The destination failed.
-fn write_text(out: &mut dyn Write, name: &str, result: &Run) -> io::Result<()> {
+fn write_text(
+    out: &mut dyn Write,
+    name: &str,
+    result: &Run,
+    observation: &ObservationOptions,
+) -> io::Result<()> {
     writeln!(out, "file         {name}")?;
     writeln!(out, "outcome      {}", describe(&result.outcome))?;
     if let Some(instructions) = result.instructions {
@@ -220,7 +255,30 @@ fn write_text(out: &mut dyn Write, name: &str, result: &Run) -> io::Result<()> {
             writeln!(out, "  {}  {}", piece.stream, escape_data(line))?;
         }
     }
-    unknown_and_missing(out, &result.unknown_system_calls, &result.missing_files)
+    write_calls(out, &result.system_calls)?;
+    unknown_and_missing(out, &result.unknown_system_calls, &result.missing_files)?;
+    let coverage = result.coverage.as_ref();
+    write_files(out, observation, result.trace.as_ref(), coverage)
+}
+
+/// @brief Writes the system calls, one in each line.
+///
+/// @param out Destination.
+///
+/// @param calls The calls.
+///
+/// @return Nothing.
+///
+/// @retval `Err(io::Error)` The destination failed.
+fn write_calls(out: &mut dyn Write, calls: &SystemCalls) -> io::Result<()> {
+    if calls.total == 0 {
+        return Ok(());
+    }
+    writeln!(out, "\nsystem calls: {}", calls.total)?;
+    for call in calls.calls.iter().take(SHOWN) {
+        writeln!(out, "  {}  {call}", call.address)?;
+    }
+    more(out, calls.total, calls.calls.len().min(SHOWN))
 }
 
 /// @brief Writes what the emulator lacked, if it did.

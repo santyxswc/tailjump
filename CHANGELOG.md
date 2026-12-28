@@ -14,6 +14,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Thirty-two system calls that a C library and small programs make, about the process, its clocks, its limits, signals, terminals and files. A signal handler is kept and never called. `connect` and `sendto` fail as in a machine without a network, and the library keeps the address that they were given.
 - A virtual clock that advances with the instructions, and random bytes from a seed, which the new option `--seed` of `tailjump run` and `tailjump unpack` changes. Two runs with the same options give the same report.
 - `cargo xtask syscall-diff` also compares every static sample, packed or not, up to its end.
+- `tailjump run --raw` runs shellcode: a file that is code and nothing else, at `--base` and from `--entry`. `unpack --raw` finds what shellcode that decrypts itself hides, and `disasm --raw` lists it.
+- The report of `tailjump run` has the system calls of the program with what their arguments mean: paths, names of flags, data, and the family, the address and the port of a socket. It has them also for the calls that the emulator does not have, so it says where a program wanted to connect. The new fields of `tailjump.run/1` are `format`, `os`, `arch`, `system_calls`, `trace` and `coverage`.
+- `execve` and `execveat`. The run ends there with the new outcome `executed`, which has the path and the arguments of the other program, and with exit code 0. They used to return `ENOSYS`.
+- `--trace` in `run` and `unpack` writes a trace in JSON Lines, `tailjump.trace/1`, with three levels: system calls, basic blocks the first time that they run, which is the default, and instructions. It has a limit of bytes, `--max-trace`, and its last record says if it was cut. The report has its hash, which is the same in two runs with the same options.
+- `--cov` in `run` and `unpack` writes the code that was executed in the format of drcov, which Lighthouse and Cartographer read. Code that a packer generated is in modules of its own, and `unpack` adds one for the rebuilt program. `docs/tracing.md` has the formats.
+- `docs/schema` has the JSON Schemas of the reports of `run` and `unpack` and of the trace. The tests check real output against them.
+- `tailjump-trace`, a `no_std` crate with the records of a trace, its writer, its reader, its hash and the coverage.
+- In the library, `run_with` and `unpack_with` take an `Observation`, and `Program::load_raw` maps bare code. In `tailjump-core`, `Both` joins two observers, and `Transfer` has the length of the branch. In `tailjump-linux`, `describe` says what a system call asks for, and `exec_raw` starts bare code. In `tailjump-unpack`, `Session::run_with` takes a `Watcher`.
+- A fuzz target for the reader of traces, and four pieces of shellcode among the samples.
 
 ### Changed
 

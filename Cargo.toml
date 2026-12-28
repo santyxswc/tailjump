@@ -17,6 +17,7 @@ tailjump-core = { path = "crates/tailjump-core", version = "0.4.0" }
 tailjump-decode-iced = { path = "crates/tailjump-decode-iced", version = "0.4.0" }
 tailjump-elf = { path = "crates/tailjump-elf", version = "0.4.0" }
 tailjump-linux = { path = "crates/tailjump-linux", version = "0.4.0" }
+tailjump-trace = { path = "crates/tailjump-trace", version = "0.4.0" }
 tailjump-unpack = { path = "crates/tailjump-unpack", version = "0.4.0" }
 tailjump-unpack-elf = { path = "crates/tailjump-unpack-elf", version = "0.4.0" }
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
@@ -67,6 +68,12 @@ layer = "guest"
 depends-on = ["tailjump-core", "tailjump-elf"]
 external = []
 
+# What a trace says of a system call or a file comes from whoever knows it.
+[workspace.metadata.layers.tailjump-trace]
+layer = "guest"
+depends-on = ["tailjump-core"]
+external = []
+
 # The engine knows no file format and no system. `cargo xtask layers` also has
 # this in its code, so changing the entry is not enough.
 [workspace.metadata.layers.tailjump-unpack]
@@ -86,6 +93,7 @@ depends-on = [
     "tailjump-decode-iced",
     "tailjump-elf",
     "tailjump-linux",
+    "tailjump-trace",
     "tailjump-unpack",
     "tailjump-unpack-elf",
 ]

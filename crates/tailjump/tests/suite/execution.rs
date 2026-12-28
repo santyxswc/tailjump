@@ -149,6 +149,9 @@ fn an_instruction_that_is_not_supported_is_described() {
     let run = result(b"\x90\x0f\x77", &RunOptions::default());
     let expected = json!({
         "schema": "tailjump.run/1",
+        "format": "elf64",
+        "os": "linux",
+        "arch": "x86-64",
         "outcome": {
             "kind": "unsupported_instruction",
             "address": "0x401001",
@@ -159,6 +162,9 @@ fn an_instruction_that_is_not_supported_is_described() {
         "output": [],
         "unknown_system_calls": { "total": 0, "first": [] },
         "missing_files": { "total": 0, "first": [] },
+        "system_calls": { "total": 0, "calls": [] },
+        "trace": null,
+        "coverage": null,
     });
     assert_eq!(report(&run), expected);
 }

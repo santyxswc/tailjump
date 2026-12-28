@@ -33,9 +33,29 @@ pub(super) const CURRENT_DIRECTORY: u64 = 0xffff_ff9c;
 fn run(context: &mut Context<'_>, arguments: &[u64; 6]) -> Answer {
     let [directory, address, flags, ..] = *arguments;
     let path = open::path(context, address)?;
+    from_directory(context, directory, &path)?;
+    open::open(context, &path, flags)
+}
+
+/// @brief Checks the descriptor from which a path starts.
+///
+/// @param context What a system call receives.
+///
+/// @param directory The descriptor.
+///
+/// @param path The path. If it starts at the root, the descriptor is not used.
+///
+/// @return Nothing.
+///
+/// @retval `Err(Errno)` It is not open, or it is not a directory. None is.
+pub(super) fn from_directory(
+    context: &mut Context<'_>,
+    directory: u64,
+    path: &[u8],
+) -> Result<(), Errno> {
     if !path.starts_with(b"/") && directory & 0xffff_ffff != CURRENT_DIRECTORY {
         context.process.descriptors.get(directory)?;
-        return Err(Errno::Enotdir.into());
+        return Err(Errno::Enotdir);
     }
-    open::open(context, &path, flags)
+    Ok(())
 }

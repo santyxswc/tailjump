@@ -37,7 +37,7 @@ use core::ops::ControlFlow;
 use tailjump_core::cpu::Cpu;
 use tailjump_core::exec::Exception;
 use tailjump_core::inst::Decoder;
-use tailjump_core::machine::{Budget, Exhausted, Exit, Machine, Transfer, TransferKind};
+use tailjump_core::machine::{Both, Budget, Exhausted, Exit, Machine, Transfer, TransferKind};
 use tailjump_core::mem::{AddressSpace, ObjectId, PageSpan};
 
 use crate::candidate::{Candidate, Rank};
@@ -47,6 +47,7 @@ use crate::layer::{LayerSummary, Transition};
 use crate::limits::{AnalysisLimit, AnalysisLimits};
 use crate::tracker::{Arrival, Stop, Tracker, Visit};
 use crate::verdict::{PackerType, Verdict, classify, decide};
+use crate::watcher::Watcher;
 
 /// @brief Distance from which a jump to code of the same layer is far.
 const FAR: u64 = 4096;
@@ -541,10 +542,12 @@ impl<D: Decoder + Clone, S: System> Running<D, S> {
 
     /// @brief Answers a system call, and records what it did.
     ///
+    /// @param watcher Who looks at it.
+    ///
     /// @return Nothing.
     ///
     /// @retval `Err(Ending)` The program does not continue.
-    fn call(&mut self) -> Result<(), Ending<S::End>> {
+    fn call<W: Watcher<S>>(&mut self, watcher: &mut W) -> Result<(), Ending<S::End>> {
         // The instruction has two bytes.
         let instruction = self.machine.cpu().rip().wrapping_sub(2);
         // A call that finds no memory cannot be made again, so there has to be
@@ -552,7 +555,9 @@ impl<D: Decoder + Clone, S: System> Running<D, S> {
         while self.is_nearly_full() && self.drop_snapshot() {}
         let mut effects = Effects::default();
         let (cpu, space) = self.machine.parts_mut();
+        watcher.calling(cpu, space, &mut self.system);
         let answer = self.system.call(cpu, space, &mut effects);
+        watcher.called(cpu, &mut self.system, answer.is_break());
         self.tracker.forget();
         for (object, from) in effects.cut {
             self.tracker.kernel_resized(object, from);
@@ -604,10 +609,16 @@ impl<D: Decoder + Clone, S: System> Running<D, S> {
     ///
     /// @param\[in,out\] budget How long it can be.
     ///
+    /// @param watcher Who looks at it.
+    ///
     /// @return Why it returned.
     ///
     /// @retval `Err(Ending)` The run is over.
-    fn advance(&mut self, budget: &mut Budget) -> Result<(), Ending<S::End>> {
+    fn advance<W: Watcher<S>>(
+        &mut self,
+        budget: &mut Budget,
+        watcher: &mut W,
+    ) -> Result<(), Ending<S::End>> {
         let before = self.machine.executed();
         loop {
             let executed = self.machine.executed();
@@ -626,15 +637,23 @@ impl<D: Decoder + Clone, S: System> Running<D, S> {
                 instructions: budget.instructions.min(ahead),
                 slice,
             };
-            let exit = self.machine.run(&mut part, &mut self.tracker);
+            let mut both = Both::new(&mut self.tracker, watcher);
+            let exit = self.machine.run(&mut part, &mut both);
+            let (stop, look) = both.take();
             let spent = self.machine.executed().saturating_sub(executed);
             budget.instructions = budget.instructions.saturating_sub(spent);
+            if let Some(look) = look {
+                watcher.stopped(look, self.machine.cpu(), self.machine.space());
+            }
             match exit {
-                Exit::Hook(Stop::Visit { address, length }) => {
-                    self.attend(address, length).map_err(Ending::Limit)?;
-                }
-                Exit::Hook(Stop::Full) => self.make_room().map_err(Ending::Limit)?,
-                Exit::Syscall => self.call()?,
+                Exit::Hook(_) => match stop {
+                    Some(Stop::Visit { address, length }) => {
+                        self.attend(address, length).map_err(Ending::Limit)?;
+                    }
+                    Some(Stop::Full) => self.make_room().map_err(Ending::Limit)?,
+                    None => {}
+                },
+                Exit::Syscall => self.call(watcher)?,
                 Exit::Slice => return Ok(()),
                 Exit::Exception(exception) => return Err(Ending::Exception(exception)),
                 Exit::Unsupported { length, mnemonic } => {
@@ -703,8 +722,21 @@ impl<D: Decoder + Clone, S: System> Session<Running<D, S>> {
     ///
     /// @return Why it returned. Once it is over, it stays over.
     pub fn run(&mut self, budget: &mut Budget) -> Pause {
+        self.run_with(budget, &mut ())
+    }
+
+    /// @brief Runs the program while somebody looks at it. What is found is the
+    /// same as with [`run`](Self::run).
+    ///
+    /// @param\[in,out\] budget How long it can run. The instructions are taken
+    /// away from it.
+    ///
+    /// @param watcher Who looks at it.
+    ///
+    /// @return Why it returned. Once it is over, it stays over.
+    pub fn run_with<W: Watcher<S>>(&mut self, budget: &mut Budget, watcher: &mut W) -> Pause {
         if self.state.ending.is_none() {
-            self.state.ending = self.state.advance(budget).err();
+            self.state.ending = self.state.advance(budget, watcher).err();
         }
         if self.state.ending.is_some() {
             Pause::Over

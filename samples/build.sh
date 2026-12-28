@@ -321,6 +321,24 @@ for origin in libc clock float; do
     done
 done
 
+# Bare code, for tailjump run --raw and samples/raw.sh. The one that connects is
+# never executed here.
+mkdir "$out/raw"
+for name in write read connect; do
+    nasm -f bin -o "$out/raw/$name.bin" "src/shellcode/$name.asm"
+done
+# The program of the other layers, encrypted, after the code that decrypts it.
+nasm -f bin "$(next payload)" -DKEY=0x21 -o "$out/raw/encoded.bin" src/unpacking/xor.asm
+cp "$hidden/payload" "$out/raw/encoded.program"
+for name in write read encoded; do
+    nasm -f elf64 -DCODE="\"$out/raw/$name.bin\"" -o "$tools/raw-$name.o" src/shellcode/program.asm
+    ld -N --no-warn-rwx-segments -o "$tools/raw-$name" "$tools/raw-$name.o"
+    expected='hello from tailjump'
+    [ "$name" != read ] || expected=
+    output=$("$tools/raw-$name") || die "the shellcode $name fails"
+    [ "$output" = "$expected" ] || die "the shellcode $name prints $output"
+done
+
 add_program hello-asm plain 'nasm, static, no libc'
 add_program hello-asm-writable plain 'nasm, static, one segment that is writable and executable'
 add_program bss-asm lookalike 'nasm, static, a segment without contents in the file'

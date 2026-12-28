@@ -6,11 +6,14 @@ The `tailjump` command. It inspects, disassembles and unpacks x86-64 ELF files f
 tailjump info <FILE> [--format text|json] [--max-size BYTES]
 tailjump disasm <FILE> [--format text|json] [--max-size BYTES]
                 [--start-address ADDR | --entry] [--stop-address ADDR]
-                [--max-instructions COUNT]
+                [--max-instructions COUNT] [--raw [--base ADDR]]
 tailjump run <FILE> [--format text|json] [--max-size BYTES]
              [--max-instructions COUNT] [--timeout SECONDS] [--max-output BYTES]
              [--seed NUMBER] [--strict-syscalls] [--program-path PATH]
-             [--argv0 NAME] [--env NAME=VALUE]... [--clear-env] [-- ARGS...]
+             [--argv0 NAME] [--env NAME=VALUE]... [--clear-env]
+             [--raw [--base ADDR] [--entry OFFSET]]
+             [--trace TRACE [--trace-detail calls|blocks|instructions] [--max-trace BYTES]]
+             [--cov COVERAGE] [-- ARGS...]
 tailjump unpack <FILE> [-o OUT] [--report REPORT] [--oep ADDR]
                 [--lookahead COUNT] [the options of run] [-- ARGS...]
 tailjump support [--format md|json]
@@ -26,7 +29,7 @@ The line `packing` says `packed`, `inconclusive` or `not packed`. It is a heuris
 
 `--max-instructions` is ten million unless it is given. A listing that reaches it ends there, says so, and exits with 5.
 
-`run` executes a static program and reports how it ended, what it wrote and which system calls and files it asked for in vain. It stops after 500 million instructions, 60 seconds or 1 MiB of output unless other limits are given. The program receives what follows `--`, and sees `/home/user/program` as its path unless `--program-path` or `--argv0` say something else. Static programs in C run to their end, also packed with UPX, unless they print floating-point numbers. The time and the random bytes that they see are always the same: `--seed` gives other bytes. [This document](https://github.com/santyxswc/tailjump/blob/main/docs/running.md) says what runs, and describes the report.
+`run` executes a static program and reports how it ended, what it wrote and what it asked the kernel for: each system call with its paths, flags and network addresses, and which of those calls and files do not exist in the emulator. It stops after 500 million instructions, 60 seconds or 1 MiB of output unless other limits are given. The program receives what follows `--`, and sees `/home/user/program` as its path unless `--program-path` or `--argv0` say something else. Static programs in C run to their end, also packed with UPX, unless they print floating-point numbers. The time and the random bytes that they see are always the same: `--seed` gives other bytes. [This document](https://github.com/santyxswc/tailjump/blob/main/docs/running.md) says what runs, and describes the report.
 
 `unpack` runs a packed program inside the emulator, finds where the original one starts, and writes it to `-o` as a new file. It says why it chose that address, and what the other candidates were. Without `-o` it only reports.
 
@@ -37,11 +40,15 @@ The line `packing` says `packed`, `inconclusive` or `not packed`. It is a heuris
 
 [This document](https://github.com/santyxswc/tailjump/blob/main/docs/unpacking.md) has the method, what it unpacks and what it does not, and the report. It works with static programs. Dynamically linked ones and libraries are not unpacked yet.
 
+`--raw` says that the file is bare code, such as shellcode, and not an executable. It goes to `0x400000` unless `--base` says something else, and starts at its first byte or at `--entry` bytes from there. If a program asks for another one with `execve`, the run ends there and the report says which one.
+
+`--trace` writes what the program does to a new file, one JSON object in each line: its system calls, the changes of its memory, and each block of code the first time that it runs. `--trace-detail` chooses less or more. The file is cut at `--max-trace`, 64 MiB unless it is given, and its last record says so. `--cov` writes the code that was executed in the format of drcov, which Lighthouse and Cartographer read. `unpack` has these options too, and its coverage has the rebuilt program. [This document](https://github.com/santyxswc/tailjump/blob/main/docs/tracing.md) has the format and how to open the coverage. Both files are created as those of `unpack`: only for their owner, and never in the place of another one.
+
 `support` lists the instructions and the system calls that the emulator has.
 
 ## Output
 
-`--format json` writes one object with the schema `tailjump.info/1`, described in the [library](https://github.com/santyxswc/tailjump/tree/main/crates/tailjump). `disasm` writes one object in each line, with the schema `tailjump.disasm/1` in the first one. `run` writes one object with the schema `tailjump.run/1`, `unpack` one with `tailjump.unpack/1`, and `support` one with `tailjump.support/1`. If there is no result, the object has the schema `tailjump.error/1`:
+`--format json` writes one object with the schema `tailjump.info/1`, described in the [library](https://github.com/santyxswc/tailjump/tree/main/crates/tailjump). `disasm` writes one object in each line, with the schema `tailjump.disasm/1` in the first one. `run` writes one object with the schema `tailjump.run/1`, `unpack` one with `tailjump.unpack/1`, and `support` one with `tailjump.support/1`. The [schemas](https://github.com/santyxswc/tailjump/tree/main/docs/schema) of `run`, `unpack` and the trace are in the repository. If there is no result, the object has the schema `tailjump.error/1`:
 
 ```json
 {
@@ -52,7 +59,7 @@ The line `packing` says `packed`, `inconclusive` or `not packed`. It is a heuris
 }
 ```
 
-`kind` is `refused` for a file that the kernel does not execute, and only then there is an `errno`. `disasm` has three more: `killed_while_loading`, `limit` when the image exceeds a limit of the loader, and `entry_not_executable` when `--entry` is given and the entry point is not in executable memory. `run` and `unpack` have `killed_while_loading`, `limit`, `arguments` when they are too long for a program, and `interpreter` when the file is dynamically linked.
+`kind` is `refused` for a file that the kernel does not execute, and only then there is an `errno`. `disasm` has four more: `killed_while_loading`, `limit` when the image exceeds a limit of the loader, and `entry_not_executable` when `--entry` is given and the entry point is not in executable memory; and `raw_code`. `run` and `unpack` have `killed_while_loading`, `limit`, `arguments` when they are too long for a program, `raw_code` when bare code cannot be where it was asked, and `interpreter` when the file is dynamically linked.
 
 Every other error is one line on the standard error that starts with `tailjump: `. Bytes that a terminal could interpret are written as `\xNN` in all the output, so a file cannot send control sequences to the terminal or add lines to the report.
 
@@ -60,9 +67,9 @@ Every other error is one line on the standard error that starts with `tailjump: 
 
 | Code | Meaning |
 | --- | --- |
-| 0 | `info` described the file, even if the kernel would kill it while loading. `disasm` listed everything that was asked. In `run`, the program ran until it ended by itself; its own exit code is in the report. `unpack` found the original program and rebuilt it, also if it failed afterwards |
-| 1 | The input could not be read, the output could not be written, a file that `unpack` has to create exists already, or an internal error |
-| 2 | The arguments are wrong, or too long for the program that `run` or `unpack` starts |
+| 0 | `info` described the file, even if the kernel would kill it while loading. `disasm` listed everything that was asked. In `run`, the program ran until it ended by itself, or asked for another one; its own exit code is in the report. `unpack` found the original program and rebuilt it, also if it failed afterwards |
+| 1 | The input could not be read, the output could not be written, a file that `run` or `unpack` has to create exists already, or an internal error |
+| 2 | The arguments are wrong, or too long for the program that `run` or `unpack` starts, or bare code cannot be at `--base` |
 | 3 | The input was refused: it is not a program that Linux would execute on x86-64. In `disasm`, `run` and `unpack`, also a file that the kernel would kill while loading, and in `disasm` `--entry` with an entry point outside executable memory |
 | 4 | A limit was exceeded: the input is larger than `--max-size`, or its image exceeds a limit of the loader |
 | 5 | The listing of `disasm` is not complete: it reached `--max-instructions` or the fixed limit of pages of zeros. In `run`, the program reached a limit of instructions, time, output, memory or mappings. In `unpack`, the original program does not fit in the limits of a file |

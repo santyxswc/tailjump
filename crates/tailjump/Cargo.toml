@@ -16,6 +16,7 @@ tailjump-core.workspace = true
 tailjump-decode-iced.workspace = true
 tailjump-elf.workspace = true
 tailjump-linux.workspace = true
+tailjump-trace.workspace = true
 tailjump-unpack.workspace = true
 tailjump-unpack-elf.workspace = true
 serde.workspace = true

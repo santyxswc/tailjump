@@ -21,6 +21,7 @@ Before writing it, the stubs of UPX 3.96, 4.2.4, 5.0.0 and 5.3.1 were followed o
 | Tracking, layers, candidates, snapshots, verdict, dump | `tailjump-unpack` | The processor and the memory of `tailjump-core` |
 | Evidence of a Linux program, rebuilding | `tailjump-unpack-elf` | ELF and the stack of a Linux process |
 | Writing an ELF file | `tailjump-elf` | The format |
+| Traces and coverage of what runs | `tailjump-trace` | The processor and the memory of `tailjump-core` |
 
 The engine does not depend on `tailjump-elf` nor on `tailjump-linux`. `cargo xtask layers` fails if it does, whatever its entry in `Cargo.toml` says, so that another format or system needs no change in it ([ADR 0008](adr/0008-one-platform-now-seams-for-the-others.md)).
 
@@ -51,7 +52,9 @@ A snapshot is a clone of the machine, of the simulated system and of the tracker
 
 ## The kernel and the engine
 
-The engine knows no system. `tailjump` joins it to the simulated Linux: each byte that a system call writes and each file that it maps goes to the tracker, with `dispatch_with`. Permissions and mappings need no event, because the strategies look at the memory itself. A file in memory that is made shorter loses what was known of the rest, since what comes there later is zeros that nobody wrote.
+The engine knows no system. `tailjump` joins it to the simulated Linux: each byte that a system call writes and each file that it maps goes to the tracker, with `dispatch_with`. Whoever watches the run, for a [trace or its coverage](tracing.md), is a `Watcher` next to the tracker: `Both` joins two observers into one, with the events that either of them asked for, and each one gets only its own. The types are known when it is compiled, so without a watcher there is nothing to skip.
+
+Permissions and mappings need no event, because the strategies look at the memory itself. A file in memory that is made shorter loses what was known of the rest, since what comes there later is zeros that nobody wrote.
 
 A file that the program made in memory is followed byte by byte, and one that it only maps counts as written by whoever maps it. UPX 5 writes the program through a mapping of a file in memory and executes it through another, and that needs no rule of its own.
 

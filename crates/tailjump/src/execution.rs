@@ -19,19 +19,24 @@ use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 use tailjump_core::exec::Exception;
 use tailjump_core::machine::{Budget, Exhausted, Exit, Machine};
-use tailjump_core::mem::{Limit, Limits};
+use tailjump_core::mem::{AddressSpace, Limit, Limits};
 use tailjump_decode_iced::IcedDecoder;
 use tailjump_elf::parse;
-use tailjump_linux::binfmt::{Launch, Layout, LoadError, StackError};
+use tailjump_linux::binfmt::{Image, Launch, Layout, LoadError, StackError};
+use tailjump_linux::description;
 use tailjump_linux::exec::{ExecError, Program, Started, exec};
 use tailjump_linux::files;
 use tailjump_linux::process::{Call, Process, Stream, UnknownCalls};
 use tailjump_linux::random::Random;
+use tailjump_linux::raw::{Raw, RawError, exec_raw};
 use tailjump_linux::signal::Signal;
 use tailjump_linux::syscalls::{self, End};
+use tailjump_trace::{Branches, Detail, Everything, Level, Quiet};
 
+use crate::behaviour::SystemCalls;
 use crate::disassembly::{Encoding, SEGMENT_ROOM};
 use crate::finding::Hex;
+use crate::observing::{CoverageSummary, Mappings, Observation, TraceSummary, Watch, Watched};
 use crate::rejected::Rejected;
 use crate::text::FileText;
 
@@ -95,6 +100,40 @@ pub struct RunOptions {
     /// @brief Whether a system call that the emulator does not have ends the
     /// run. By default it returns `ENOSYS` to the program.
     pub strict_syscalls: bool,
+    /// @brief Where to put the file if it is bare code and not an executable.
+    /// By default it has to be an ELF file.
+    pub raw: Option<RawCode>,
+}
+
+/// @brief Where bare code goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct RawCode {
+    /// @brief Address of its first byte, a multiple of 4096.
+    pub base: u64,
+    /// @brief Distance from there to the first instruction.
+    pub entry: u64,
+}
+
+impl Default for RawCode {
+    /// @brief The code at 0x400000, where most programs that are not position
+    /// independent have theirs, from its first byte.
+    ///
+    /// @return The place.
+    fn default() -> Self {
+        Self {
+            base: 0x40_0000,
+            entry: 0,
+        }
+    }
+}
+
+impl RunOptions {
+    /// @brief Names the format that the file has to have.
+    ///
+    /// @return `raw` or `elf64`.
+    pub(crate) const fn format(&self) -> &'static str {
+        if self.raw.is_some() { "raw" } else { "elf64" }
+    }
 }
 
 impl Default for RunOptions {
@@ -114,6 +153,7 @@ impl Default for RunOptions {
             max_output: 1 << 20,
             max_memory: 256 << 20,
             strict_syscalls: false,
+            raw: None,
         }
     }
 }
@@ -128,6 +168,12 @@ impl Default for RunOptions {
 pub struct Run {
     /// @brief Name and version of the report: `tailjump.run/1`.
     pub schema: &'static str,
+    /// @brief Executable format: `elf64`, or `raw` for bare code.
+    pub format: &'static str,
+    /// @brief Operating system of the program.
+    pub os: &'static str,
+    /// @brief Processor of the program.
+    pub arch: &'static str,
     /// @brief How it ended.
     pub outcome: Outcome,
     /// @brief Instructions executed. `None` if the time ended the run, because
@@ -140,6 +186,16 @@ pub struct Run {
     pub unknown_system_calls: UnknownSystemCalls,
     /// @brief The files that the program asked for and do not exist for it.
     pub missing_files: MissingFiles,
+    /// @brief The system calls that the program made, with what their arguments
+    /// mean, whether the emulator has them or not.
+    pub system_calls: SystemCalls,
+    /// @brief The trace, if there is one.
+    pub trace: Option<TraceSummary>,
+    /// @brief Why the trace was not written to its end.
+    #[serde(skip)]
+    pub trace_error: Option<String>,
+    /// @brief The code that was executed, if it was asked for.
+    pub coverage: Option<CoverageSummary>,
 }
 
 /// @brief How a run ended.
@@ -151,6 +207,18 @@ pub enum Outcome {
     Exited {
         /// @brief Its exit code.
         code: u8,
+    },
+    /// @brief The program asked for another one to take its place, with
+    /// `execve`. The emulator does not run it, so this is all that the program
+    /// does by itself.
+    Executed {
+        /// @brief The path of the other program.
+        path: FileText,
+        /// @brief Its arguments, its name first. They are the first 32.
+        arguments: Vec<FileText>,
+        /// @brief Whether something is missing: there are more arguments, or one is
+        /// longer than 256 bytes, or the path is longer than 512.
+        truncated: bool,
     },
     /// @brief The processor raised an exception, and Linux would kill the
     /// program.
@@ -283,6 +351,11 @@ pub enum NoRun {
         /// @brief The path.
         path: FileText,
     },
+    /// @brief The place of the bare code is not valid.
+    RawCode {
+        /// @brief Why.
+        reason: String,
+    },
 }
 
 impl fmt::Display for NoRun {
@@ -303,6 +376,7 @@ impl fmt::Display for NoRun {
             Self::GivenFile { path } => {
                 write!(f, "the path of a file for the program is not valid: {path}")
             }
+            Self::RawCode { reason } => f.write_str(reason),
         }
     }
 }
@@ -344,6 +418,7 @@ impl NoRun {
             Self::Stack(StackError::TooLong | StackError::Nul) | Self::GivenFile { .. } => {
                 "arguments"
             }
+            Self::RawCode { .. } => "raw_code",
             Self::Failed(_) | Self::Stack(_) => "killed_while_loading",
             Self::Interpreter { .. } => "interpreter",
         }
@@ -409,6 +484,8 @@ pub(crate) struct Emulation {
     pub machine: Machine<IcedDecoder>,
     /// @brief What the simulated kernel knows about it.
     pub process: Process,
+    /// @brief Where the program is.
+    pub image: Image,
 }
 
 impl Emulation {
@@ -422,7 +499,6 @@ impl Emulation {
     ///
     /// @retval `Err(NoRun)` It cannot start.
     pub fn load(file: &[u8], options: &RunOptions) -> Result<Self, NoRun> {
-        let elf = parse(file).map_err(|refusal| NoRun::Refused(refusal.into()))?;
         let given = options.files.iter().map(|(_, content)| content.len());
         let pages = given
             .chain([file.len(), options.max_memory])
@@ -432,40 +508,63 @@ impl Emulation {
         let mut arguments = vec![name];
         arguments.extend_from_slice(&options.arguments);
         let mut random = Random::new(options.seed);
-        let started = exec(&Program {
-            file,
-            elf: &elf,
-            launch: Launch {
-                path: &options.program_path,
-                arguments: &arguments,
-                environment: &options.environment,
-                random: random.block(),
-            },
-            files: &options.files,
-            layout: Layout::default(),
-            limits: Limits {
-                pages,
-                mapping_size: u64::MAX,
-                mappings: SEGMENT_ROOM,
-                // What counts is the pages that are written.
-                object_size: u64::MAX,
-                objects: DESCRIPTORS
-                    .saturating_add(options.files.len())
-                    .saturating_add(1),
-            },
-            output_limit: options.max_output,
-        });
+        let launch = Launch {
+            path: &options.program_path,
+            arguments: &arguments,
+            environment: &options.environment,
+            random: random.block(),
+        };
+        let limits = Limits {
+            pages,
+            mapping_size: u64::MAX,
+            mappings: SEGMENT_ROOM,
+            // What counts is the pages that are written.
+            object_size: u64::MAX,
+            objects: DESCRIPTORS
+                .saturating_add(options.files.len())
+                .saturating_add(1),
+        };
+        let started = if let Some(RawCode { base, entry }) = options.raw {
+            exec_raw(&Raw {
+                code: file,
+                base,
+                entry,
+                launch,
+                files: &options.files,
+                layout: Layout::default(),
+                limits,
+                output_limit: options.max_output,
+            })
+        } else {
+            let elf = parse(file).map_err(|refusal| NoRun::Refused(refusal.into()))?;
+            exec(&Program {
+                file,
+                elf: &elf,
+                launch,
+                files: &options.files,
+                layout: Layout::default(),
+                limits,
+                output_limit: options.max_output,
+            })
+            .map_err(RawError::Exec)
+        };
         let Started {
             cpu,
             space,
             process,
-            ..
-        } = started.map_err(|error| no_run(error, options))?;
+            image,
+        } = started.map_err(|error| match error {
+            RawError::Exec(error) => no_run(error, options),
+            error => NoRun::RawCode {
+                reason: error.to_string(),
+            },
+        })?;
         Ok(Self {
             machine: Machine::new(cpu, space, IcedDecoder),
             process: process
                 .with_random(random)
                 .with_strict_calls(options.strict_syscalls),
+            image,
         })
     }
 
@@ -473,20 +572,26 @@ impl Emulation {
     ///
     /// @param options What the program can take.
     ///
+    /// @param watch Who watches it.
+    ///
     /// @return How it ended.
-    fn run(&mut self, options: &RunOptions) -> Outcome {
+    fn run<L: Level>(&mut self, options: &RunOptions, watch: &mut Watch<'_, L>) -> Outcome {
         let start = Instant::now();
         let mut budget = Budget {
             instructions: options.max_instructions,
             slice: SLICE,
         };
+        let mut looks: u32 = 0;
         loop {
-            match self.machine.run(&mut budget, &mut ()) {
+            match self.machine.run(&mut budget, watch) {
                 Exit::Syscall => {
                     let (cpu, space) = self.machine.parts_mut();
-                    let answer = syscalls::dispatch(cpu, space, &mut self.process);
+                    watch.before_call(cpu, space);
+                    let mut maps = Mappings::default();
+                    let answer = syscalls::dispatch_with(cpu, space, &mut self.process, &mut maps);
+                    watch.after_call(cpu, &maps, answer.is_break());
                     if let ControlFlow::Break(end) = answer {
-                        return ended(end);
+                        return ended(end, space);
                     }
                 }
                 Exit::Slice => {}
@@ -499,7 +604,14 @@ impl Emulation {
                     let limit = exhausted.into();
                     return Outcome::Limit { limit };
                 }
-                Exit::Hook(never) => match never {},
+                Exit::Hook(_) => {
+                    watch.look(self.machine.cpu(), self.machine.space());
+                    // Looking at the clock takes longer than the instruction.
+                    looks = looks.wrapping_add(1);
+                    if !looks.is_multiple_of(4096) {
+                        continue;
+                    }
+                }
             }
             // A slice starts again after each system call, so a program that
             // makes many would never reach the end of one.
@@ -631,9 +743,24 @@ fn no_run(error: ExecError, options: &RunOptions) -> NoRun {
 ///
 /// @param end The end.
 ///
+/// @param space The memory of the program.
+///
 /// @return The outcome.
-pub(crate) fn ended(end: End) -> Outcome {
+pub(crate) fn ended(end: End, space: &AddressSpace) -> Outcome {
     match end {
+        End::Executed(call) => {
+            let asked = description::execution(&call, space);
+            let cut = |text: &description::Text| text.more;
+            Outcome::Executed {
+                truncated: asked.more || asked.path.more || asked.arguments.iter().any(cut),
+                path: FileText::new(&asked.path.bytes),
+                arguments: asked
+                    .arguments
+                    .iter()
+                    .map(|argument| FileText::new(&argument.bytes))
+                    .collect(),
+            }
+        }
         End::Exit { code } => Outcome::Exited { code },
         End::Unknown(call) => Outcome::UnsupportedSystemCall(call.into()),
         End::Memory(limit) => Outcome::Limit {
@@ -679,15 +806,108 @@ pub(crate) fn ended(end: End) -> Outcome {
 ///
 /// @retval `Err(NoRun)` The program cannot start.
 pub fn run(file: &[u8], options: &RunOptions) -> Result<Run, NoRun> {
-    let mut emulation = Emulation::load(file, options)?;
-    let outcome = emulation.run(options);
-    let Emulation { machine, process } = emulation;
+    run_with(file, options, Observation::default())
+}
+
+/// @brief Runs a program inside the emulator as [`run()`] does, and writes its
+/// trace or collects its coverage.
+///
+/// ```
+/// use tailjump::{Detail, Observation, RawCode, RunOptions, TraceOptions, run_with};
+///
+/// // mov eax, 60; syscall
+/// let code = b"\xb8\x3c\0\0\0\x0f\x05";
+/// let options = RunOptions { raw: Some(RawCode::default()), ..RunOptions::default() };
+/// let mut trace = Vec::new();
+/// let observation = Observation {
+///     trace: Some(TraceOptions {
+///         output: &mut trace,
+///         detail: Detail::Blocks,
+///         max_bytes: 1 << 20,
+///     }),
+///     coverage: true,
+///     ..Observation::default()
+/// };
+///
+/// let result = run_with(code, &options, observation)?;
+/// assert_eq!(result.system_calls.calls[0].to_string(), "exit(status=0)");
+/// assert_eq!(result.coverage.map(|coverage| coverage.blocks), Some(1));
+/// assert!(trace.starts_with(b"{\"type\":\"start\",\"schema\":\"tailjump.trace/1\""));
+/// # Ok::<(), tailjump::NoRun>(())
+/// ```
+///
+/// @param file Contents of the whole file.
+///
+/// @param options What the program can take and what it receives.
+///
+/// @param observation What to write down.
+///
+/// @return What happened. If the trace could not be written, the run goes on
+/// and [`Run::trace_error`] says why.
+///
+/// @retval `Err(NoRun)` The program cannot start. Nothing was written.
+pub fn run_with(
+    file: &[u8],
+    options: &RunOptions,
+    observation: Observation<'_>,
+) -> Result<Run, NoRun> {
+    let emulation = Emulation::load(file, options)?;
+    let instructions = observation
+        .trace
+        .as_ref()
+        .is_some_and(|trace| trace.detail == Detail::Instructions);
+    let blocks = observation
+        .trace
+        .as_ref()
+        .is_some_and(|trace| trace.detail == Detail::Blocks);
+    // Each level is a machine of its own, without code for what is not wanted.
+    Ok(if instructions {
+        watched::<Everything>(file, emulation, options, observation)
+    } else if blocks || observation.coverage {
+        watched::<Branches>(file, emulation, options, observation)
+    } else {
+        watched::<Quiet>(file, emulation, options, observation)
+    })
+}
+
+/// @brief Runs a program that is in memory, and makes the report.
+///
+/// @param file Contents of the whole file.
+///
+/// @param emulation The program.
+///
+/// @param options What it can take.
+///
+/// @param observation What to write down.
+///
+/// @return What happened.
+fn watched<L: Level>(
+    file: &[u8],
+    mut emulation: Emulation,
+    options: &RunOptions,
+    observation: Observation<'_>,
+) -> Run {
+    let mut watch = Watch::<L>::new(file, &emulation, options, observation);
+    let outcome = emulation.run(options, &mut watch);
+    let Emulation {
+        machine, process, ..
+    } = emulation;
     let timed = Outcome::Limit {
         limit: RunLimit::Time,
     };
-    Ok(Run {
+    let instructions = (outcome != timed).then_some(machine.executed());
+    let Watched {
+        calls,
+        trace,
+        coverage,
+    } = watch.finish(machine.cpu(), &outcome, instructions);
+    let (trace, trace_error) = split(trace);
+    Run {
         schema: "tailjump.run/1",
-        instructions: (outcome != timed).then_some(machine.executed()),
+        format: options.format(),
+        os: "linux",
+        arch: "x86-64",
+        instructions,
         outcome,
         output: process
             .output()
@@ -702,5 +922,24 @@ pub fn run(file: &[u8], options: &RunOptions) -> Result<Run, NoRun> {
             .collect(),
         unknown_system_calls: process.unknown_calls().into(),
         missing_files: process.files().missing().into(),
-    })
+        system_calls: calls,
+        trace,
+        trace_error,
+        coverage: coverage.map(Into::into),
+    }
+}
+
+/// @brief Separates a trace that was written from the reason why one was not.
+///
+/// @param trace What the writer says, if there was one.
+///
+/// @return The description, or the reason.
+pub(crate) fn split(
+    trace: Option<Result<TraceSummary, std::io::Error>>,
+) -> (Option<TraceSummary>, Option<String>) {
+    match trace {
+        None => (None, None),
+        Some(Ok(trace)) => (Some(trace), None),
+        Some(Err(error)) => (None, Some(error.to_string())),
+    }
 }

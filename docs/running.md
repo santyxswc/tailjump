@@ -13,7 +13,13 @@ instructions 8
 
 output
   stdout  hello from tailjump
+
+system calls: 2
+  0x401016  write(fd=1, buf="hello from tailjump\x0a", count=20) = 20
+  0x40101f  exit(status=0)
 ```
+
+[Traces and coverage](tracing.md) have a page of their own.
 
 ## What runs today
 
@@ -35,6 +41,58 @@ What `samples/run.sh` finds in each kind of sample:
 The programs of glibc are three, compiled by the script with the compiler of the development image. It is less evidence than the one about musl.
 
 **A program that fails after an unknown system call may only be reacting to the emulator.** A missing call returns `ENOSYS`, and many programs give up or crash then. Look at the list of unknown calls before believing an exit code or a signal. `--strict-syscalls` stops at the first one instead. The same goes for a file that does not exist for the program.
+
+## What a program asks for
+
+The report has the system calls with what their arguments mean, also those that the emulator does not have. This is `connect.asm`, one of the [samples](../samples/src/shellcode), with the shape of a reverse shell:
+
+```sh
+./dev.sh target/release/tailjump run --raw samples/out/raw/connect.bin
+```
+
+```text
+file         samples/out/raw/connect.bin
+outcome      asked to run another program, /bin/sh, which the emulator does not run
+instructions 42
+output       none
+
+system calls: 6
+  0x40000b  socket(domain=AF_INET, type=SOCK_STREAM, protocol=0) = 3
+  0x40001c  connect(sockfd=3, addr=192.0.2.1:4444, addrlen=16) = -1 ENETUNREACH
+  0x400024  dup2(oldfd=3, newfd=2) = -1 ENOSYS
+  0x400024  dup2(oldfd=3, newfd=1) = -1 ENOSYS
+  0x400024  dup2(oldfd=3, newfd=0) = -1 ENOSYS
+  0x400043  execve(pathname="/bin/sh", argv=["/bin/sh", "-i"], envp=0x0)
+```
+
+That is the start of the output; the list of what the emulator does not have follows. Nothing is connected and no shell starts. The list says what the program wanted, and the name of each argument is the one of the manual of Linux. An argument that points to memory that cannot be read is `unreadable`, and one that is not described is its value. About 110 calls are described. For any other one there are the six registers.
+
+* The JSON report has the first 64 calls with each number, up to 1024, and the number of calls. The text shows the first 50 of those. `--trace` writes all of them.
+* A path is shown up to 512 bytes, and the data of a `write` or of all the pieces of a `writev` up to 64. If there is more, `...` follows. A time that the program gives is `{1 s, 500000000 ns}`. What a call writes for the program, such as a `struct stat`, is only an address.
+* `execve` and `execveat` **end the run**, with code 0, since the program would be replaced by another one that the emulator does not have. The outcome has the path and the arguments. Whether the file exists is not looked at ([ADR 0025](adr/0025-describe-system-calls-and-end-at-execve.md)).
+
+## Shellcode
+
+`--raw` runs a file that is code and nothing else. `unpack` and `disasm` have the option too.
+
+| What | Default | Option |
+| --- | --- | --- |
+| Address of the first byte, a multiple of 4096 | `0x400000` | `--base` |
+| First instruction, as a distance from there | 0 | `--entry`, in `run` and `unpack` |
+
+The memory of the code can be read, written and executed, and so can the stack. Everything else is as for a program, except for what comes from an ELF file: `AT_PHDR` is 0. The registers are zero, so shellcode that expects one of them to have its address, or a socket that is already open, does not work ([ADR 0024](adr/0024-raw-code-as-a-process-without-an-elf-file.md)).
+
+Shellcode that decrypts itself is a packed program, and `unpack --raw` finds what it hides:
+
+```text
+file         samples/out/raw/encoded.bin
+verdict      confirmed, the program starts at 0x40001f
+packer type  I
+outcome      exited with code 0
+instructions 233
+```
+
+It confirms an entry point with the evidence that a program leaves when it starts. Most shellcode does not start as a program does, so `inconclusive` is a common answer for it. The report then has the candidates, and `--oep` takes one of them.
 
 ## How the program starts
 
@@ -78,7 +136,7 @@ What each one does, and what it does not, is in [the list](support/x86-64-linux.
 * **Output.** What goes to descriptors 1 and 2 is in the report, in the order in which it was written. A buffer that can be read only in part is written in part, as Linux does for a file.
 * **Memory.** `mmap` chooses the same addresses as Linux without randomization. What Linux would refuse is an error for the program, and a limit of the emulator ends the run ([ADR 0017](adr/0017-errors-of-linux-and-limits-of-the-emulator.md)).
 * **Files.** The program can open itself, by its path or as `/proc/self/exe`, and the files that the analyst gives with `RunOptions::files` of the library. The command has no option for that yet. It cannot write any of them. Any other path gives `ENOENT`, and is in the report. `memfd_create` makes files in the memory of the emulator, which can be written, mapped and executed.
-* **The network.** A program can make a socket, as in a machine that has no network. `connect` and `sendto` fail with `ENETUNREACH`, also for 127.0.0.1. The library keeps where it wanted to go (`Process::network` in `tailjump-linux`); the report does not have it yet.
+* **The network.** A program can make a socket, as in a machine that has no network. `connect` and `sendto` fail with `ENETUNREACH`, also for 127.0.0.1. The report has where it wanted to go, in the arguments of each call. `Process::network` in `tailjump-linux` has it too, for a program that uses the library without descriptions.
 * **Signals.** A handler is kept and given back, and never called. A program that handles its own `SIGSEGV` or `SIGTRAP` is reported as killed, and on Linux it would go on.
 * **The process** has the number 4242 and one thread. Its input is empty, and its input and outputs are pipes and not a terminal.
 * **Any other call** returns `ENOSYS`, and is in the report with its number, its name and the six registers that can have arguments.
@@ -105,9 +163,9 @@ What was collected until a limit is in the report. Memory that is reserved and n
 
 | Code | Meaning |
 | --- | --- |
-| 0 | The program ran until it ended by itself. Its own exit code is in the report |
-| 1 | The file could not be read, the report could not be written, or an internal error |
-| 2 | The arguments are wrong, or too long for the program |
+| 0 | The program ran until it ended by itself, or asked for another one with `execve`. Its own exit code is in the report |
+| 1 | The file could not be read, the report, the trace or the coverage could not be written, or an internal error |
+| 2 | The arguments are wrong, or too long for the program, or bare code cannot be at `--base` |
 | 3 | Linux would not execute the file, or would kill it while loading |
 | 4 | The file is larger than `--max-size`, or needs more than the emulator gives before it starts |
 | 5 | A limit was reached: instructions, time, output, memory or mappings |
@@ -118,20 +176,24 @@ What was collected until a limit is in the report. Memory that is reserved and n
 
 ## The report in JSON
 
-`--format json` writes one object with the schema `tailjump.run/1`. Two runs of one file with the same arguments and options give the same bytes, in any machine, unless the time ended one of them.
+`--format json` writes one object with the schema `tailjump.run/1`. Two runs of one file with the same arguments and options give the same bytes, in any machine, unless the time ended one of them. [`schema/run-1.schema.json`](schema/run-1.schema.json) describes it, and [`schema/unpack-1.schema.json`](schema/unpack-1.schema.json) the one of `unpack`. A later version can add fields without changing the number of the schema, so a reader ignores those that it does not know.
 
 | Field | Contents |
 | --- | --- |
 | `schema` | `tailjump.run/1` |
+| `format`, `os`, `arch` | `elf64`, or `raw` for bare code; `linux`; `x86-64` |
 | `outcome` | An object with `kind`, and the fields of the next table |
 | `instructions` | How many were executed. `null` if the time ended the run, because the number would change each time |
 | `output` | A list of objects with `stream` (`stdout` or `stderr`) and `data`, in order. Consecutive writes to one stream are together |
 | `unknown_system_calls` | `total`, and `first`: a list of objects with `address`, `number`, `name` (`null` if Linux has no such call) and `arguments` |
 | `missing_files` | `total`, and `first`: a list of the paths that the program asked for and do not exist for it, with the escapes of `data` |
+| `system_calls` | `total`, and `calls`: a list of objects with `index`, the place among all of them, `address`, `number`, `name`, `arguments`, `result` and `error`. An argument has `name`, `value` and `text`, which is `null` if the value says it all, `truncated` if the text has only the start, and `socket` with `family`, `address`, `port` and `path` |
+| `trace`, `coverage` | What was written with `--trace` and `--cov`, or `null` |
 
 | `kind` | Fields |
 | --- | --- |
 | `exited` | `code` |
+| `executed` | `path`, `arguments`, and `truncated` if something of them is missing |
 | `killed` | `signal`, such as `SIGSEGV`; `exception`: `divide_error`, `breakpoint`, `invalid_opcode`, `stack_fault`, `general_protection` or `page_fault`; `message`; `address` of the instruction, or of the next one if it was a breakpoint |
 | `unsupported_instruction` | `address`, `bytes`, `mnemonic` |
 | `unsupported_system_call` | The same as an element of `first` |
@@ -148,7 +210,7 @@ for piece in json.load(sys.stdin)["output"]:
     print(piece["stream"], data)
 ```
 
-A program that does not start gives an object with the schema `tailjump.error/1`. Its `kind` is `refused`, `killed_while_loading`, `limit`, `arguments` or `interpreter`.
+A program that does not start gives an object with the schema `tailjump.error/1`. Its `kind` is `refused`, `killed_while_loading`, `limit`, `arguments`, `raw_code` or `interpreter`.
 
 In the text format, each line of the program goes after the name of its stream, with the same escapes, so it cannot pass for a line of the report. The text format does not say whether the last line ended in a line break.
 
@@ -187,6 +249,6 @@ TAILJUMP_SECCOMP=unconfined ./dev.sh sh -c 'TAILJUMP_KERNEL_DIFF=1 cargo xtask s
 
 It needs the samples (`./dev.sh samples sh samples/build.sh`) and a process without randomization, which is what the variable is for. The count includes the programs of UPX, which are distributed packed, and the programs that were written for this comparison.
 
-`samples/run.sh` runs every static sample both on the processor of the machine and in the emulator, and compares the output and the exit code. They are the same for 51 that are not packed and 366 that are; the other 4 are programs of UPX, which stop at a floating-point number. Some programs were written for this: string instructions, the errors of `write`, the initial stack, two tables of system calls, most of them wrong, whose results have to be the same (131 about memory and files, and 236 about the process, the time and the network), and two programs in C that use the memory, the text functions and the clocks of the library, compiled with musl and with glibc. A third one prints floating-point numbers, and has to stop there. Each program that ends is run twice more, and the two reports have to be the same. Then the script runs every sample, also the dynamic ones, and fails if one ends with a code that is not in the table above. It prints what stops each kind, and the lines that differ if an output is another one. The tables leave out the calls that depend on the settings of the kernel or on the levels of its page tables.
+`samples/run.sh` runs every static sample both on the processor of the machine and in the emulator, and compares the output and the exit code. They are the same for 51 that are not packed and 366 that are; the other 4 are programs of UPX, which stop at a floating-point number. Some programs were written for this: string instructions, the errors of `write`, the initial stack, two tables of system calls, most of them wrong, whose results have to be the same (131 about memory and files, and 236 about the process, the time and the network), and two programs in C that use the memory, the text functions and the clocks of the library, compiled with musl and with glibc. A third one prints floating-point numbers, and has to stop there. Each program that ends is run twice more, and the two reports have to be the same. Then the script runs every sample, also the dynamic ones, and fails if one ends with a code that is not in the table above. It prints what stops each kind, and the lines that differ if an output is another one. `samples/raw.sh` checks what the report says about the shellcode. The tables leave out the calls that depend on the settings of the kernel or on the levels of its page tables.
 
 `crates/tailjump-cli/tests/suite/run.rs` has a test for each promise of the [threat model](threat-model.md) about running. The fuzz target `syscall` makes any sequence of system calls with any argument, and checks that each one changes what it says and nothing else.

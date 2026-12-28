@@ -22,6 +22,7 @@ use tailjump_core::mem::{
 use tailjump_decode_iced::IcedDecoder;
 use tailjump_elf::{SegmentKind, parse};
 use tailjump_linux::binfmt::{self, Layout, LoadError};
+use tailjump_linux::raw::map_code;
 
 use crate::finding::Hex;
 use crate::rejected::Rejected;
@@ -107,6 +108,11 @@ pub enum NoListing {
         /// @brief The entry point in memory.
         entry: Hex,
     },
+    /// @brief The place of the bare code is not valid.
+    RawCode {
+        /// @brief Why.
+        reason: String,
+    },
 }
 
 impl fmt::Display for NoListing {
@@ -122,6 +128,7 @@ impl fmt::Display for NoListing {
             Self::EntryNotExecutable { entry } => {
                 write!(f, "the entry point {entry} is not in executable memory")
             }
+            Self::RawCode { reason } => f.write_str(reason),
         }
     }
 }
@@ -153,6 +160,7 @@ impl Serialize for NoListing {
             Self::Failed(error) if error.is_kill() => "killed_while_loading",
             Self::Failed(_) => "limit",
             Self::EntryNotExecutable { .. } => "entry_not_executable",
+            Self::RawCode { .. } => "raw_code",
         };
         let mut report = serializer.serialize_struct("NoListing", 3)?;
         report.serialize_field("schema", "tailjump.error/1")?;
@@ -211,6 +219,37 @@ impl Program {
             cleared,
             entry: image.entry,
             load_bias: image.load_bias,
+        })
+    }
+
+    /// @brief Maps bare code, such as shellcode, that starts at its first byte.
+    ///
+    /// @param code The code.
+    ///
+    /// @param base Its address, a multiple of 4096.
+    ///
+    /// @return The program. Its load bias is zero.
+    ///
+    /// @retval `Err(NoListing::RawCode)` There is no code, or it cannot be there.
+    pub fn load_raw(code: &[u8], base: u64) -> Result<Self, NoListing> {
+        let limits = Limits {
+            pages: SEGMENT_ROOM,
+            mapping_size: u64::MAX,
+            mappings: SEGMENT_ROOM,
+            object_size: u64::MAX,
+            objects: 1,
+        };
+        let layout = Layout::default();
+        let bounds = layout.bounds().ok_or(LoadError::NoFreeRange { size: 0 })?;
+        let mut space = AddressSpace::new(bounds, limits);
+        let image = map_code(&mut space, code, base, 0).map_err(|error| NoListing::RawCode {
+            reason: error.to_string(),
+        })?;
+        Ok(Self {
+            space,
+            cleared: Vec::new(),
+            entry: image.entry,
+            load_bias: 0,
         })
     }
 

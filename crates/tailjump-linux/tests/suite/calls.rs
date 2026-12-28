@@ -20,6 +20,7 @@ use tailjump_core::mem::{
     Access, AddressSpace, Backing, Limits, Overlap, PAGE_SIZE, PageId, PageRange, Permissions,
 };
 use tailjump_linux::binfmt::Layout;
+use tailjump_linux::description::{describe, execution};
 use tailjump_linux::effects::{Effect, Observer};
 use tailjump_linux::files::{Files, MissingFiles};
 use tailjump_linux::network::NetworkRequests;
@@ -33,10 +34,10 @@ pub const MEMORY: u64 = 0x10_0000;
 pub const OUTPUT_LIMIT: usize = 0x5000;
 
 /// @brief The numbers of the system calls that there are, and one that is not.
-pub const NUMBERS: [u64; 50] = [
-    0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 20, 25, 26, 35, 39, 41, 42, 44, 60,
-    63, 77, 89, 96, 97, 102, 104, 107, 108, 110, 158, 186, 201, 218, 228, 230, 231, 257, 267, 273,
-    302, 318, 319, 5000,
+pub const NUMBERS: [u64; 52] = [
+    0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 20, 25, 26, 35, 39, 41, 42, 44, 59,
+    60, 63, 77, 89, 96, 97, 102, 104, 107, 108, 110, 158, 186, 201, 218, 228, 230, 231, 257, 267,
+    273, 302, 318, 319, 322, 5000,
 ];
 
 /// @brief `writev`, which writes to the outputs as `write` does.
@@ -325,6 +326,8 @@ impl Session {
         let pages = self.mapped_pages();
         let unknown = self.process.unknown_calls().total();
 
+        assert!(describe(&Call::of(&cpu), &self.space).len() <= 6);
+
         let mut told = Told(Vec::new());
         let flow = dispatch_with(&mut cpu, &mut self.space, &mut self.process, &mut told);
         check_effects(&space, &self.space, &told.0);
@@ -401,6 +404,10 @@ impl Session {
             ControlFlow::Break(End::Exit { code }) => {
                 assert!(matches!(number, 60 | 231));
                 assert_eq!(code, arguments[0].to_le_bytes()[0]);
+            }
+            ControlFlow::Break(End::Executed(call)) => {
+                assert!(matches!(number, 59 | 322));
+                assert_ne!(execution(&call, &self.space).path.bytes, b"");
             }
             ControlFlow::Break(End::Unknown(_)) => assert!(self.strict && !known),
             // The memory of the emulator can end at any time.

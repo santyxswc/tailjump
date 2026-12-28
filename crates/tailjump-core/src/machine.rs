@@ -11,7 +11,8 @@
 //!
 //! [`Machine::run`] executes until something needs attention, and returns the
 //! reason as an [`Exit`]. Whoever owns the machine decides what to do about it
-//! and calls again. While the machine runs, [`Hooks`] can observe it.
+//! and calls again. While the machine runs, [`Hooks`] can observe it, and [`Both`]
+//! joins two of them.
 //!
 //! ```
 //! use tailjump_core::exec::Exception;
@@ -60,6 +61,7 @@
 //!
 //! [`AddressSpace`]: crate::mem::AddressSpace
 
+mod both;
 mod cache;
 mod exit;
 mod hooks;
@@ -67,6 +69,7 @@ mod hooks;
 use core::fmt;
 use core::ops::ControlFlow;
 
+pub use both::{Both, Stopped};
 pub use exit::{Budget, Exhausted, Exit};
 pub use hooks::{After, Before, Events, Hooks, Transfer, TransferKind, Write};
 
@@ -303,6 +306,7 @@ impl<D: Decoder> Machine<D> {
         if H::EVENTS.contains(Events::TRANSFER) && effect.jumped {
             let event = Transfer {
                 from: address,
+                length: inst.length(),
                 to: self.cpu.rip(),
                 kind: match inst.mnemonic() {
                     Mnemonic::Call => TransferKind::Call,

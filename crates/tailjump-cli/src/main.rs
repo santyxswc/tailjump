@@ -32,6 +32,7 @@ mod disasm;
 mod exit;
 mod info;
 mod input;
+mod observing;
 mod output;
 mod run;
 mod support;

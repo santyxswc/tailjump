@@ -17,7 +17,9 @@
 //! * [`Program::load`] maps a file as the kernel does, and [`Program::sweep`]
 //!   disassembles its executable memory one [`Line`] at a time.
 //! * [`run()`] executes a program inside the emulator and returns a [`Run`]: how
-//!   it ended and what it wrote. [`support()`] lists what the emulator has.
+//!   it ended, what it wrote and what it asked the kernel for. [`run_with()`]
+//!   also writes a trace and collects the coverage. [`support()`] lists what the
+//!   emulator has.
 //! * [`unpack()`] does the same with a packed program, finds where the original
 //!   one starts and returns an [`Unpacking`], with a file made from its memory.
 //!
@@ -45,30 +47,34 @@
     clippy::as_conversions
 )]
 
+mod behaviour;
 mod disassembly;
 mod entropy;
 mod execution;
 mod finding;
 mod indicators;
 mod inspection;
+mod observing;
 mod packing;
 mod rejected;
 mod support;
 mod text;
 mod unpacking;
 
+pub use behaviour::{ArgumentReport, SocketReport, SystemCallReport, SystemCalls};
 pub use disassembly::{
     Encoding, ImageSummary, Line, NoListing, Program, SkipReason, Stop, Summary, Sweep,
     SweepOptions,
 };
 pub use entropy::{COMPRESSED_ENTROPY, COMPRESSED_WINDOW};
 pub use execution::{
-    MissingFiles, NoRun, Outcome, Piece, Run, RunLimit, RunOptions, SystemCallRecord,
-    UnknownSystemCalls, run,
+    MissingFiles, NoRun, Outcome, Piece, RawCode, Run, RunLimit, RunOptions, SystemCallRecord,
+    UnknownSystemCalls, run, run_with,
 };
 pub use finding::{Finding, Hex, Value};
 pub use indicators::{HIGH_ENTROPY, UPX_MAGIC};
 pub use inspection::{HeaderSummary, Inspection, SegmentSummary, Verdict, inspect};
+pub use observing::{CoverageSummary, ModuleReport, Observation, TraceOptions, TraceSummary};
 pub use packing::{
     Attribution, COMPRESSED_RUN, Measured, Packing, PackingVerdict, RESERVED_MEMORY,
 };
@@ -76,11 +82,12 @@ pub use rejected::Rejected;
 pub use support::{InstructionSupport, Support, SystemCallSupport, support};
 pub use tailjump_elf::{Errno, Refusal};
 pub use tailjump_linux::binfmt::{LoadError, StackError};
+pub use tailjump_trace::Detail;
 pub use tailjump_unpack::{AnalysisLimits, Doubt};
 pub use text::{FileText, escape_data, escape_text};
 pub use unpacking::{
     BranchRecord, CandidateRecord, EvidenceRecord, LayerRecord, RebuiltFile, RegionRecord,
-    TransitionRecord, UnpackOptions, UnpackVerdict, Unpacking, unpack,
+    TransitionRecord, UnpackOptions, UnpackVerdict, Unpacking, unpack, unpack_with,
 };
 
 /// @brief Makes the example of the README a doctest.

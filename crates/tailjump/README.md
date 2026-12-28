@@ -105,6 +105,8 @@ fn original(file: &[u8]) -> Result<Option<Vec<u8>>, NoRun> {
 
 `Unpacking` serializes to the report with the schema `tailjump.unpack/1`, described in [the document about unpacking](https://github.com/santyxswc/tailjump/blob/main/docs/unpacking.md#the-report-in-json) with the method, the results and how it fails.
 
+`run_with` and `unpack_with` also take an `Observation`: where to write a trace, how much it has, and whether to collect the code that was executed for a tool that shows coverage. [The document about traces](https://github.com/santyxswc/tailjump/blob/main/docs/tracing.md) has both formats. With `RunOptions::raw` the file is bare code, such as shellcode, and not an ELF file.
+
 ## Packing
 
 `packing` says whether the file looks packed. It is a heuristic, described with its measurements and its limits in [the triage document](https://github.com/santyxswc/tailjump/blob/main/docs/triage.md).

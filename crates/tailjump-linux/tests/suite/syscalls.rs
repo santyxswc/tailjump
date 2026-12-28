@@ -92,6 +92,7 @@ fn the_table_has_a_name_for_each_number_and_no_number_twice() {
         (41, "socket"),
         (42, "connect"),
         (44, "sendto"),
+        (59, "execve"),
         (60, "exit"),
         (63, "uname"),
         (77, "ftruncate"),
@@ -116,6 +117,7 @@ fn the_table_has_a_name_for_each_number_and_no_number_twice() {
         (302, "prlimit64"),
         (318, "getrandom"),
         (319, "memfd_create"),
+        (322, "execveat"),
     ];
     assert_eq!(names, expected);
 }

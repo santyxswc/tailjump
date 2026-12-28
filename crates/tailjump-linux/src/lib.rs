@@ -14,7 +14,9 @@
 //!   stack.
 //! * [`syscalls`]: answers the system calls of the program.
 //! * [`effects`]: what those calls do to the memory, for whoever has to know.
+//! * [`description`]: what those calls ask for, in words.
 //! * [`exec`]: all of that at once, up to a process that is ready to run.
+//! * [`raw`]: the same for code that is in no file, such as shellcode.
 //! * [`process`]: what the simulated kernel keeps for it, such as its output.
 //! * [`files`]: the only files that it can open.
 //! * [`network`]: where it wanted to connect.
@@ -43,6 +45,7 @@ extern crate alloc;
 
 pub mod binfmt;
 pub mod clock;
+pub mod description;
 mod descriptors;
 pub mod effects;
 pub mod errno;
@@ -52,6 +55,7 @@ mod limits;
 pub mod network;
 pub mod process;
 pub mod random;
+pub mod raw;
 pub mod signal;
 pub mod syscalls;
 

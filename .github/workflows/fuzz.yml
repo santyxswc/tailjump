@@ -1,7 +1,7 @@
 # @file fuzz.yml
 # @brief Fuzzes the parser, the loader, the decoder, the disassembly, the
-#        execution of instructions and the system calls on hostile input: briefly on every change
-#        to them, longer once a week.
+#        execution of instructions, the system calls and the traces on hostile
+#        input: briefly on every change to them, longer once a week.
 # @author Santiago Caicedo
 # @date 2026-12-24
 # @since 0.1.0
@@ -18,6 +18,7 @@ on:
       - "crates/tailjump-decode-iced/**"
       - "crates/tailjump-elf/**"
       - "crates/tailjump-linux/**"
+      - "crates/tailjump-trace/**"
       - "crates/tailjump-unpack/**"
       - "crates/tailjump-unpack-elf/**"
       - "fuzz/**"
@@ -29,6 +30,7 @@ on:
       - "crates/tailjump-decode-iced/**"
       - "crates/tailjump-elf/**"
       - "crates/tailjump-linux/**"
+      - "crates/tailjump-trace/**"
       - "crates/tailjump-unpack/**"
       - "crates/tailjump-unpack-elf/**"
       - "fuzz/**"
@@ -56,9 +58,9 @@ defaults:
 
 jobs:
   fuzz:
-    name: Fuzz the parser, the loader, the decoder, the emulator and the unpacker
+    name: Fuzz the parser, the loader, the decoder, the emulator, the unpacker and the traces
     runs-on: ubuntu-24.04
-    # Eleven targets of ten minutes once a week, and the builds.
+    # Twelve targets of ten minutes once a week, and the builds.
     timeout-minutes: 150
     steps:
       - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1

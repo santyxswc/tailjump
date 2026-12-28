@@ -10,43 +10,21 @@
 //! @brief Tests of the unpack command.
 
 use std::fs;
-use std::path::{Path, PathBuf};
 
 use crate::mutation::mutate;
+use crate::observing::{free, text};
 use crate::random::Random;
 use crate::support::{command, complaint, json, program, program_with, stdout, write};
 
 /// @brief Writes `exit(7)` in memory and jumps to it.
 ///
 /// @return The file.
-fn packed() -> Vec<u8> {
+pub fn packed() -> Vec<u8> {
     // mov rax, imm64; mov [0x400180], rax; mov dword [0x400188], imm32;
     // mov ecx, 0x400180; jmp rcx
     let code = b"\x48\xb8\xb8\x3c\0\0\0\x40\xb7\x07\x48\x89\x04\x25\x80\x01\x40\0\
         \xc7\x04\x25\x88\x01\x40\0\x0f\x05\0\0\xb9\x80\x01\x40\0\xff\xe1";
     program_with(code, 0x200)
-}
-
-/// @brief A path of the tests where there is nothing.
-///
-/// @param name Name of the file, which no other test uses.
-///
-/// @return The path.
-fn free(name: &str) -> PathBuf {
-    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
-    if fs::symlink_metadata(&path).is_ok() {
-        fs::remove_file(&path).expect("it is a file of the last run");
-    }
-    path
-}
-
-/// @brief The text of a path.
-///
-/// @param path The path.
-///
-/// @return The text.
-fn text(path: &Path) -> &str {
-    path.to_str().expect("the directory is UTF-8")
 }
 
 #[test]
