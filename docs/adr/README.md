@@ -40,5 +40,6 @@ Decisions that shape tailjump, written in the [MADR](https://adr.github.io/madr/
 | [0037](0037-compare-with-other-tools-in-an-image-apart.md) | Compare with other tools on the same samples, in an image apart, with one judge |
 | [0038](0038-count-the-fuzzing-that-was-done.md) | Count the processor time of the fuzzing that was done, and do not promise it |
 | [0039](0039-the-least-number-of-cases-is-for-each-encoding.md) | Ask for a least number of cases for each encoding, and not for each instruction |
+| [0040](0040-a-demonstration-that-is-text.md) | Show the tool with a script and its output as text |
 
 A record is not edited once accepted, except to fix errors. A decision that changes gets a new record that supersedes the old one.

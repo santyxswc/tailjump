@@ -13,6 +13,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `cargo xtask bench --rivals`, which measures whole processes of tailjump, QEMU and blink. The table in `docs/performance.md` was made by hand before.
 - `cargo xtask difftest --least N` fails if an encoding has fewer than N cases that both sides answered. The CI asks for 10,000. Before, it made 10,000 cases of each instruction, and those of its encodings were not counted.
 - A ledger of the fuzzing: the processor time, the executions and the last failure of each target, added up over the campaigns. A campaign can be started by hand with a length, and has a job for each target with several processes.
+- `docs/architecture.md`: the parts of tailjump, which one can know which, and where another system would fit.
+- `docs/writeup`: why "write, then execute" does not find the entry point of UPX, and what does, in English and in Spanish.
+- `docs/labbook.md`: every group of the results as solved, not solved with its cause, or out of scope. `cargo xtask labbook` makes it from the tables, and fails if a gap has no cause.
+- `demo/demo.sh`, a demonstration that prints its commands. The CI repeats it and compares what it prints.
+- `cargo xtask links` checks the links between the documents, without network.
+
+### Changed
+
+- The README, in both languages, says what 1.0 does, what it was tried against and what it does not do.
 
 ## [0.7.0] - 2026-12-28
 

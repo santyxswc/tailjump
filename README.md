@@ -8,74 +8,40 @@ An x86-64 user-mode emulator and a generic ELF unpacker, written in Rust. A pack
 
 The name is the reverse-engineering term for the last jump of a packer's stub: the one that hands control to the program it was hiding.
 
-> **Status: early.** Version 0.7 inspects ELF files, says whether they look packed, disassembles them, runs static C programs and shellcode in the emulator, and unpacks static and dynamic programs packed with UPX. What exists is [`tailjump-elf`](crates/tailjump-elf), a parser that accepts what the Linux kernel loads ([how it follows the loader](docs/elf-loading.md)), and the [`tailjump`](crates/tailjump-cli) command: `info` describes an ELF file and `disasm` lists its instructions, without executing it, `run` executes it inside the emulator and says what it asked the system for, and `unpack` rebuilds the program that it hides. Both can write a trace and the coverage. The decisions the project starts from are recorded in [`docs/adr`](docs/adr/README.md) and the threats it has to withstand in [`docs/threat-model.md`](docs/threat-model.md).
+> **Status: 1.0, with a narrow scope.** It unpacks 64-bit Linux programs, static and dynamic, and runs static ones and shellcode in the emulator. [What 1.0 covers and what it does not](docs/adr/0001-scope-of-1-0.md) was written down before the first version. It was measured on UPX, also with changed headers and changed stubs, and on one packer written to deceive it. It was not measured on real malware or on other packers. The command line, its exit codes and its JSON reports follow [Semantic Versioning](https://semver.org).
+
+This file was packed with UPX and then edited, so `upx -d` refuses it:
+
+```text
+$ upx -d -o by-upx packed
+upx: packed: NotPackedException: not packed by UPX
+
+$ tailjump unpack packed -o unpacked
+verdict      confirmed, the program starts at 0x4010e8
+instructions 4917279
+rebuilt      unpacked
+
+$ segments unpacked
+0x0000000000401000  16844 bytes  f35a0abedc885386232dcff0c07580fa
+
+$ segments before
+0x0000000000401000  16844 bytes  f35a0abedc885386232dcff0c07580fa
+```
+
+*Some lines of [the whole session](demo/unpack.txt), with the hash of one of the four segments. `segments` is a function of [the script](demo/README.md) that makes it, and the CI repeats it on every change.*
 
 ## Try it
 
-Only Docker is needed. This builds the command and the sample programs, and describes one packed with UPX:
+Only Docker is needed. This builds the command and the sample programs, and unpacks one:
 
 ```sh
 ./dev.sh images && ./dev.sh fetch
 ./dev.sh cargo build --release --locked -p tailjump-cli
 ./dev.sh samples sh samples/build.sh
-./dev.sh target/release/tailjump info samples/out/hello-static.upx-5.3.1
-```
-
-```text
-format       elf64 linux x86-64
-type         ET_EXEC
-entry        0x407660
-headers      5 program, 0 section
-verdict      runs: the kernel would load the file and start it; whether the program works is not known
-packing      packed: there is compressed data next to code, and a place in memory to unpack it
-packer       UPX 5.31, by marks that anybody can forge or erase
-
-signs of packing (what the answer is based on)
-  compressed_code  2816 of the 9008 bytes in executable segments look compressed or encrypted, in one run that starts at offset 0x1800
-  reserved_memory  segment 0 has 0x47f0 bytes of memory without contents, and no bytes of the file that are only its own, as the place where a program is unpacked
-```
-
-That is part of the output. `info` shows the headers, what the Linux kernel would do with the file, the malformed fields the kernel ignores, and whether the file looks packed. That last answer is a heuristic, and [its limits are written down](docs/triage.md). It does not execute the file, and it escapes every byte of the file before printing it. `--format json` writes the same report for programs. The exit codes are in the [README of the command](crates/tailjump-cli/README.md).
-
-`disasm` shows the instructions as they would be in memory after the kernel loaded the file, which works without a section table. This is the start of the stub of the same file:
-
-```sh
-./dev.sh target/release/tailjump disasm --entry samples/out/hello-static.upx-5.3.1
-```
-
-A `!` marks what the emulator does not execute yet. The listing is compared with that of `objdump` on every sample, and [the differences are published](docs/disassembly.md).
-
-`run` executes a program inside the emulator, never on your machine:
-
-```sh
-./dev.sh target/release/tailjump run samples/out/hello-asm
-```
-
-```text
-file         samples/out/hello-asm
-confinement  Landlock and seccomp
-outcome      exited with code 0
-instructions 8
-
-output
-  stdout  hello from tailjump
-
-system calls: 2
-  0x401016  write(fd=1, buf="hello from tailjump\x0a", count=20) = 20
-  0x40101f  exit(status=0)
-```
-
-It has limits of instructions, time, memory and output, and everything the program writes is escaped. Today it is enough for static programs in C, plain or packed with UPX, unless they use x87, as those that print floating-point numbers do. [What runs, what does not and why](docs/running.md) is written down.
-
-`unpack` goes one step further: it finds where the original program starts and writes it to a new file.
-
-```sh
 ./dev.sh target/release/tailjump unpack samples/out/hello-asm.upx-5.3.1.all-edits -o hello
 ```
 
 ```text
-file         samples/out/hello-asm.upx-5.3.1.all-edits
-confinement  Landlock and seccomp
 verdict      confirmed, the program starts at 0x401000
 packer type  III
 outcome      exited with code 0
@@ -95,97 +61,156 @@ candidates
        +2  last_transition: it is the last time that execution enters a layer, and it never goes back to older code
 ```
 
-That is part of the output. The sample was edited so that `upx -d` refuses it. The new file has the same segments as the program before it was packed, and runs. On 576 samples in C, Rust and Go, static and dynamic, from four releases of UPX, with eleven ways to hide them and with five stubs that no release has, [the entry point and the segments are right](docs/unpacking.md). `upx -d` unpacks 339 of them. Libraries are not unpacked yet. The output of unpacking malware is malware, so the file is private and cannot be executed until you say so.
+That is part of the output. The report has the evidence for and against every address that was considered. If the evidence is not enough, the answer is "inconclusive" and there is no file. The new file is private, and cannot be executed until you say so.
 
-`run --raw` takes shellcode, and the report says what it wants. This one was written for the tests, and connects to an address reserved for documentation:
+The other commands:
 
-```sh
-./dev.sh target/release/tailjump run --raw samples/out/raw/connect.bin
-```
+| Command | What it does |
+| --- | --- |
+| `tailjump info FILE` | Shows the headers, what the Linux kernel would do with the file, and [whether it looks packed](docs/triage.md). It executes nothing |
+| `tailjump disasm FILE` | Lists the instructions as they would be in memory, without a section table. [Compared with `objdump`](docs/disassembly.md) |
+| `tailjump run FILE` | [Runs a static program](docs/running.md) in the emulator, and says what it wrote and what it asked the system for |
+| `tailjump run --raw FILE` | The same with shellcode: where it wanted to connect, and what it wanted to start |
+| `tailjump support` | Lists [the instructions and the system calls](docs/support/x86-64-linux.md) that the emulator has |
+| `tailjump doctor` | Says whether this machine can confine the process |
 
-```text
-outcome      asked to run another program, /bin/sh, which the emulator does not run
+`run` and `unpack` can write [a trace and the coverage](docs/tracing.md), the second one in the format that Lighthouse and Cartographer read. All of them write JSON too, and escape everything that comes from the sample. The exit codes are in the [README of the command](crates/tailjump-cli/README.md).
 
-system calls: 6
-  0x40000b  socket(domain=AF_INET, type=SOCK_STREAM, protocol=0) = 3
-  0x40001c  connect(sockfd=3, addr=192.0.2.1:4444, addrlen=16) = -1 ENETUNREACH
-  0x400043  execve(pathname="/bin/sh", argv=["/bin/sh", "-i"], envp=0x0)
-```
-
-That is part of the output. `run` and `unpack` can also write [a trace and the coverage](docs/tracing.md) of what ran, the second one in the format that Lighthouse and Cartographer read.
-
-## Install and verify
+### Install and verify
 
 Each [release](https://github.com/santyxswc/tailjump/releases) has a static binary for Linux on x86-64 and on arm64. It needs no installation and no libraries. With the [GitHub CLI](https://cli.github.com), logged in:
 
 ```sh
-archive=tailjump-0.7.0-x86_64-unknown-linux-musl.tar.gz   # or aarch64
-gh release download v0.7.0 --repo santyxswc/tailjump --pattern "$archive" --pattern SHA256SUMS
+archive=tailjump-1.0.0-x86_64-unknown-linux-musl.tar.gz   # or aarch64
+gh release download v1.0.0 --repo santyxswc/tailjump --pattern "$archive" --pattern SHA256SUMS
 sha256sum --check --ignore-missing SHA256SUMS
 gh attestation verify "$archive" --repo santyxswc/tailjump \
   --signer-workflow santyxswc/tailjump/.github/workflows/build-release.yml
 tar -xzf "$archive"
 ```
 
-`gh attestation verify` fails unless the archive was built by the release workflow of this repository. Next to the binary, `licenses/` has the license files of the third-party crates it is built with. [`docs/supply-chain.md`](docs/supply-chain.md) explains how to verify without a connection, how to check the bill of materials, how to build the same archive yourself, and what these checks do not cover.
+`gh attestation verify` fails unless the archive was built by the release workflow of this repository.
 
-From 0.7.0 there is also a container image for both, with the same programs, their licenses and nothing else: no shell, no libraries, and a user that is not root. `mkdir results` first:
+There is also a container image for both, with the same programs, their licenses and nothing else: no shell, no libraries, and a user that is not root. This verifies it, and unpacks a file. `mkdir results` first:
 
 ```sh
-image=ghcr.io/santyxswc/tailjump:0.7.0
+image=ghcr.io/santyxswc/tailjump:1.0.0
+gh attestation verify "oci://$image" --repo santyxswc/tailjump \
+  --signer-workflow santyxswc/tailjump/.github/workflows/build-release.yml
 docker run --rm --network none --read-only --cap-drop ALL \
   --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
   --volume "$PWD/packed-program:/sample:ro" --volume "$PWD/results:/out" \
   "$image" unpack /sample -o /out/original --report /out/report.json
 ```
 
-The options take away the network, the capabilities and the rest of the file system, around a process that [confines itself](docs/adr/0033-confine-the-process-before-the-analysis.md) too. `--user` is there so that the results are yours. `docker run --rm "$image" doctor` says whether the confinement works in your container. How to verify the image, and pin it by its digest, is [in the same document](docs/supply-chain.md#the-container-image).
-
-## Why another emulator
-
-Emulating x86-64 is not new: Unicorn, Qiling, blink and mwemu do it. Repairing a UPX file whose header was tampered with is not new either: static tools do it as long as the stub and the compressed blocks are intact. This project sets out to do three things differently.
-
-- **The analyzer is treated as software that processes hostile input.** No `unsafe` of its own, deterministic runs, a limit on every resource, and no path by which the code that handles the sample can open a file or a socket on the host. The process also confines itself with Landlock and seccomp before it looks at the file, and does not look if it cannot ([ADR 0033](docs/adr/0033-confine-the-process-before-the-analysis.md)). `tailjump doctor` says whether a machine can.
-- **Fidelity is measured.** Every supported instruction is compared with the real CPU and with a second emulator, on random states, and the differences that remain are published.
-- **Two tables say where it fails.** One lists what it unpacks and what it does not, across UPX versions, compression methods, tampered headers and a packer written for the purpose. The other lists the techniques by which a sample can tell it is being emulated, and which of them work. Both exist: [what is unpacked and how it fails](docs/unpacking.md), and [what finds the emulator](docs/anti-emulation.md).
-
-Unpacking does not rely on the packer's metadata. The emulator follows every byte the sample writes and later executes, so a header that makes `upx -d` give up changes nothing.
+[`docs/supply-chain.md`](docs/supply-chain.md) explains how to verify without a connection, how to pin the image by its digest, how to check the bill of materials, how to build the same archive yourself, and what these checks do not cover.
 
 ## How it is built
 
-- **Layers with one direction.** The CPU knows nothing of ELF or Linux, the simulated kernel knows nothing of unpacking, and the command line decides nothing. A check on the dependency graph enforces it.
-- **What touches the sample has no standard library.** Those crates are `no_std` and forbid `unsafe`: they have no way to reach the host ([ADR 0004](docs/adr/0004-no-std-and-no-unsafe-for-what-touches-the-sample.md)).
-- **The CPU returns instead of calling back.** It runs until something needs attention (a system call, a fault, a limit) and says why; the loop outside decides what happens next ([ADR 0003](docs/adr/0003-exits-instead-of-callbacks.md)).
-- **It is an interpreter, and it is measured.** About 50 million instructions per second, and 35 while it unpacks. [The numbers, how they were taken and what is faster](docs/performance.md) are next to what checks the tests: changes made on purpose, bounded proofs and fuzzing ([ADR 0036](docs/adr/0036-recent-pages-and-a-speed-guard-of-counts.md)).
-- **The ELF parser accepts what the Linux kernel loads**, and nothing it would refuse. It reads the program headers and never needs the section table, which packed files do not have ([ADR 0006](docs/adr/0006-own-elf-parser-that-accepts-what-the-kernel-loads.md)).
-- **Linux first, with the seams for other systems left open** ([ADR 0008](docs/adr/0008-one-platform-now-seams-for-the-others.md)).
+- **What was seen outweighs what the sample says.** The unpacker follows every byte that the sample writes and later executes, and does not rely on the metadata of the packer. Each arrival at new code is a candidate, and the verdict comes when the run is over, with evidence that has to be about how a program starts. [How it is unpacked](docs/unpacking.md), [ADR 0019](docs/adr/0019-candidates-and-a-verdict-by-evidence.md), [ADR 0027](docs/adr/0027-what-was-seen-outweighs-what-the-sample-says.md)
+- **The analyzer is treated as software that processes hostile input.** What touches the sample has no standard library and no `unsafe`, so it has no way to open a file or a socket. Every resource has a limit. [ADR 0004](docs/adr/0004-no-std-and-no-unsafe-for-what-touches-the-sample.md)
+- **The process confines itself** with Landlock and seccomp before it looks at the file, and does not look if it cannot. [ADR 0033](docs/adr/0033-confine-the-process-before-the-analysis.md)
+- **Layers with one direction.** The processor knows nothing of ELF or Linux, the simulated kernel knows nothing of unpacking, and the command line decides nothing. A check on the dependency graph enforces it. [Architecture](docs/architecture.md)
+- **The processor returns instead of calling back.** It runs until something needs attention and says why. [ADR 0003](docs/adr/0003-exits-instead-of-callbacks.md)
+- **The ELF parser accepts what the Linux kernel loads**, and nothing it would refuse. It never needs the section table, which packed files do not have. [ADR 0006](docs/adr/0006-own-elf-parser-that-accepts-what-the-kernel-loads.md)
+- **Two runs give the same report.** Time is counted in instructions, and random bytes come from a seed. [ADR 0022](docs/adr/0022-determinism-and-the-virtual-clock.md)
+
+The [threat model](docs/threat-model.md) has each threat with its control and the test that shows it, and what is not promised. All the decisions are in [`docs/adr`](docs/adr/README.md). [Why "write, then execute" does not find the entry point of UPX](docs/writeup/finding-the-oep-of-upx.en.md) tells how the unpacker came to be this way, with its mistakes.
+
+## What it was tried against
+
+**Unpacking.** 576 packed programs in C, Rust and Go, from four releases of UPX and from five versions of it whose stub was changed. "Right" means the entry point, every byte of the segments, and that the new file runs. [All the tables](docs/unpacking.md#the-results-on-upx)
+
+| Packed programs | Samples | Right | `upx -d` |
+| --- | ---: | ---: | ---: |
+| Static, as UPX made them | 174 | 174 | 174 |
+| Static, edited afterwards | 196 | 196 | 41 |
+| Static, other compilers | 48 | 48 | 48 |
+| Packed with another stub | 70 | 70 | 21 |
+| Dynamic, as UPX made them | 46 | 46 | 46 |
+| Dynamic, edited afterwards | 42 | 42 | 9 |
+| **All** | **576** | **576** | **339** |
+| Libraries | 13 | **0** | 13 |
+
+When the headers are intact `upx -d` is the better tool: it gives back the whole file, with the sections and the symbols that are never in memory.
+
+**A packer that lies.** [`toypack`](docs/toypack.md) belongs to this repository and has nothing in common with UPX. Without lies, its 132 combinations are right. When a step of it says that it is the program, of 640 files 484 are right, 96 are inconclusive, and **60 get a wrong answer that is confirmed**. [Who can forge each signal](docs/unpacking.md#who-can-forge-each-signal)
+
+**Samples that look for the emulator.** 35 techniques, each one a program that runs on a real processor and in the emulator. [The whole table](docs/anti-emulation.md)
+
+| Result | Techniques |
+| --- | ---: |
+| Do not find it | 16 |
+| **Find it** | 13 |
+| **End the run** before the program can say anything | 6 |
+
+**Fidelity.** Each instruction is compared with a real processor and with Unicorn, on random states: 950,000 cases of one instruction and 750,467 steps in sequences, without a difference that is not explained. The known differences are published. [Fidelity](docs/fidelity.md)
+
+**Speed.** Millions of instructions per second, on one processor of a desktop. It is an interpreter, and others that compile are faster. [The method, and the comparison with Unicorn, QEMU and blink](docs/performance.md)
+
+| Program | `run` | `unpack` |
+| --- | ---: | ---: |
+| A loop of three instructions | 48.9 | 42.6 |
+| A C program packed by UPX with NRV2B | 49.3 | 34.2 |
+| The same, with LZMA | 47.5 | 35.3 |
+| A static C program | 46.6 | 34.7 |
+
+**Other tools.** <!-- EVALUATION: the summary of docs/evaluation.md goes here. No numbers until it is integrated. --> The comparison with other tools on the same files is in [`docs/evaluation.md`](docs/evaluation.md).
+
+The [lab book](docs/labbook.md) has every group of these results as solved, not solved with its cause, or out of scope.
 
 ## Where it is going
 
-| Version | What it adds |
+Nothing here has a date. These are the gaps that are known, and what each one would take:
+
+| Gap | What it takes |
 | --- | --- |
-| 0.1 | Strict ELF64 parser with its fuzzing target, `tailjump info`, and the release pipeline: reproducible build, bill of materials and signed provenance |
-| 0.2 | Loading as the kernel does it, memory with mappings and permissions, a disassembler, and packing triage in `info` |
-| 0.3 | The integer instruction set, with differential tests against the real CPU and Unicorn |
-| 0.4 | The Linux system calls a packer stub uses, and the unpacker: the UPX matrix with tampered headers |
-| 0.5 | Enough fidelity to run static C programs, execution traces, and a behaviour report for raw shellcode |
-| 0.6 | A packer written for the purpose, with several layers and a decoy, and the anti-emulation matrix |
-| 0.7 | Self-confinement of the process, a fuzzing campaign, mutation testing and published performance |
-| 1.0 | Comparison with existing tools on the same corpus |
+| Libraries are not unpacked | To do what the dynamic linker does before it calls the stub. [Why](docs/unpacking.md#why-libraries-are-not-unpacked) |
+| The 60 forged cases | A difference between that lie and what programs do every day. None is known |
+| Techniques that find the emulator and are cheap to answer, such as the vDSO, `/proc/self/maps` or `sched_getaffinity` | One answer at a time. [What each one costs](docs/anti-emulation.md#what-closing-each-gap-would-cost) |
+| Speed | To follow blocks and not instructions. [ADR 0036](docs/adr/0036-recent-pages-and-a-speed-guard-of-counts.md) |
+| Windows and macOS | A large project, and only some of the doors are open. [Where another system would fit](docs/architecture.md#where-another-system-would-fit) |
+
+What each version added is in the [changelog](CHANGELOG.md).
 
 ## Limitations today
 
-Many. `run` has the [instructions and system calls of this list](docs/support/x86-64-linux.md), so dynamically linked programs do not start, and those that use x87, or most operations with floating-point numbers, stop there. `disasm` is a linear sweep, so data inside code is shown as instructions. `unpack` has only been measured on UPX and on [a packer written to deceive it](docs/toypack.md), and it does not unpack libraries. Dynamic programs are unpacked but never started. A packer that knows how it decides [can still make it wrong](docs/unpacking.md#who-can-forge-each-signal). What 1.0 will and will not cover is in [ADR 0001](docs/adr/0001-scope-of-1-0.md). In short: 64-bit static ELF files for Linux on x86-64; no Windows or macOS samples, no 32-bit code, no threads, no x87 or AVX.
+- **Two packers.** `unpack` was measured on UPX and on a packer of this repository. It says nothing about others. Programs that are unpacked in pieces while they run, and protectors that use a virtual machine, are out of scope.
+- **Libraries are not unpacked.** None gets a wrong answer that is confirmed.
+- **The entry point is a verdict, and evidence can be forged.** A packer that leaves the program complete, takes every sign of a start away from it and then lies is believed. Those are the 60.
+- **Many things find the emulator.** It announces an old processor, a system call costs nothing, and addresses are not random. A quiet sample is not an innocent one.
+- **No x87, no AVX, and few operations with floating-point numbers.** The emulator has [97 kinds of instructions and 52 system calls](docs/support/x86-64-linux.md). A program that uses x87, or another instruction that is missing, stops there, and the report says at which one. One that uses AVX gets `SIGILL`, as on the old processor that is announced. One that needs another system call gets `ENOSYS`.
+- **Signals are stored and not delivered.** A program that handles its own `SIGSEGV` or `SIGTRAP` is reported as killed.
+- **No threads, no other processes and no network.** What a program wanted from them is in the report.
+- **Dynamic programs are unpacked and never started.** The run ends when their dynamic linker is about to start.
+- **Programs of Go and Rust are unpacked and do not run to their end.** [What stops each kind](docs/running.md#what-runs-today)
+- **A large program packed with LZMA can need more patience.** From about 2 MB on, `--lookahead` and `--max-instructions` are the way out. [How it fails](docs/unpacking.md#how-it-fails)
+- **`disasm` is a linear sweep**, so data inside code is shown as instructions.
+- **Linux only, from 5.13 on.** Without Landlock and seccomp it does not look at a file, unless it gets `--no-sandbox`.
 
 tailjump is an emulator with declared limits, not a malware sandbox. That a sample unpacks says nothing about whether it is benign.
+
+## Development
+
+Everything runs in containers, without network, and nothing is installed on your machine:
+
+```sh
+./dev.sh cargo test --workspace --locked      # the tests
+./dev.sh cargo clippy --workspace --all-targets --locked -- -D warnings
+./dev.sh cargo xtask layers                   # which crate can know which
+./dev.sh cargo xtask difftest                 # the emulator against this processor and Unicorn
+./dev.sh sh -c 'TAILJUMP_KERNEL_DIFF=1 cargo run --release --locked -p xtask -- matrix'
+```
+
+[`CONTRIBUTING.md`](CONTRIBUTING.md) has the rest: the samples, the fuzzing, how to add an instruction, and what a change needs.
+
+### Feedback and contributing
+
+Questions, bug reports and feature requests go to the [issue tracker](https://github.com/santyxswc/tailjump/issues). [`CONTRIBUTING.md`](CONTRIBUTING.md) explains [what a bug report needs](CONTRIBUTING.md#reporting-bugs) and how to send a change. Never report a security problem in a public issue: use the private form described in [`SECURITY.md`](SECURITY.md).
 
 ## Responsible use
 
 Analyze only binaries you are authorised to analyze, and handle real malware only in an isolated virtual machine without network access. The output of unpacking malware is malware. Reverse engineering software can breach its licence, and accessing systems without permission is a crime in most places; in Colombia, Ley 1273 de 2009.
-
-## Feedback and contributing
-
-Questions, bug reports and feature requests go to the [issue tracker](https://github.com/santyxswc/tailjump/issues). [`CONTRIBUTING.md`](CONTRIBUTING.md) explains [what a bug report needs](CONTRIBUTING.md#reporting-bugs) and how to send a change. Never report a security problem in a public issue: use the private form described in [`SECURITY.md`](SECURITY.md). Changes between versions are in [`CHANGELOG.md`](CHANGELOG.md).
 
 ## License
 

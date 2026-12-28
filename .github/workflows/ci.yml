@@ -67,6 +67,11 @@ jobs:
         run: cargo xtask doc-style
       - name: Check that docs/support says what the emulator executes
         run: cargo xtask support --check
+      # Without network, so only the links inside the repository.
+      - name: Check that the links between the documents lead somewhere
+        run: cargo xtask links
+      - name: Check that docs/labbook.md says what the tables of results say
+        run: cargo xtask labbook
 
   test:
     name: Tests
@@ -340,6 +345,9 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Run the shellcode in the emulator and check what the report says
         run: ./dev.sh sh samples/raw.sh
+      # What the demonstration prints is in the repository, and it has to be true.
+      - name: Repeat the demonstration and compare what it prints
+        run: ./dev.sh sh demo/demo.sh unpack | diff demo/unpack.txt -
 
   samples-kernel:
     name: Compare the samples with the running kernel

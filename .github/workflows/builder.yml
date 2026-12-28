@@ -17,6 +17,7 @@ on:
       - "samples/*.sh"
       - "samples/compare/*.sh"
       - "samples/src/upx/**"
+      - "demo/*.sh"
       - "fuzz/*.sh"
       - ".github/workflows/builder.yml"
   pull_request:
@@ -26,6 +27,7 @@ on:
       - "samples/*.sh"
       - "samples/compare/*.sh"
       - "samples/src/upx/**"
+      - "demo/*.sh"
       - "fuzz/*.sh"
       - ".github/workflows/builder.yml"
 
@@ -53,7 +55,7 @@ jobs:
       - name: Lint Dockerfiles
         run: '"$RUNNER_TEMP/bin/hadolint" builder/dev.Dockerfile builder/samples.Dockerfile builder/compare.Dockerfile'
       - name: Lint shell scripts
-        run: '"$RUNNER_TEMP/bin/shellcheck" dev.sh builder/*.sh samples/*.sh samples/compare/*.sh samples/src/upx/*.sh fuzz/*.sh'
+        run: '"$RUNNER_TEMP/bin/shellcheck" dev.sh builder/*.sh samples/*.sh samples/compare/*.sh samples/src/upx/*.sh fuzz/*.sh demo/*.sh'
 
   images:
     name: Build images
