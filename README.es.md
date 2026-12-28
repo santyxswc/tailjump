@@ -83,8 +83,8 @@ Los demás comandos:
 Cada [versión publicada](https://github.com/santyxswc/tailjump/releases) trae un binario estático para Linux en x86-64 y en arm64. No hay que instalarlo ni necesita bibliotecas. Con la [CLI de GitHub](https://cli.github.com) y la sesión iniciada:
 
 ```sh
-archive=tailjump-0.7.0-x86_64-unknown-linux-musl.tar.gz   # o aarch64
-gh release download v0.7.0 --repo santyxswc/tailjump --pattern "$archive" --pattern SHA256SUMS
+archive=tailjump-1.0.0-x86_64-unknown-linux-musl.tar.gz   # o aarch64
+gh release download v1.0.0 --repo santyxswc/tailjump --pattern "$archive" --pattern SHA256SUMS
 sha256sum --check --ignore-missing SHA256SUMS
 gh attestation verify "$archive" --repo santyxswc/tailjump \
   --signer-workflow santyxswc/tailjump/.github/workflows/build-release.yml
@@ -98,7 +98,7 @@ Los crates también están en [crates.io](https://crates.io/crates/tailjump-cli)
 También hay una imagen de contenedor para las dos arquitecturas, con los mismos programas, sus licencias y nada más: sin shell, sin bibliotecas y con un usuario que no es root. Esto la verifica y desempaqueta un archivo. Antes, `mkdir results`:
 
 ```sh
-image=ghcr.io/santyxswc/tailjump:0.7.0
+image=ghcr.io/santyxswc/tailjump:1.0.0
 gh attestation verify "oci://$image" --repo santyxswc/tailjump \
   --signer-workflow santyxswc/tailjump/.github/workflows/build-release.yml
 docker run --rm --network none --read-only --cap-drop ALL \
