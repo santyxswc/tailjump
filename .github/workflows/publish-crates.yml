@@ -31,9 +31,12 @@ on:
         type: boolean
         default: false
   # A change to the publication is tried without publishing: the crates of
-  # the pull request are packaged and built, and so are the placeholders.
+  # the pull request are packaged and built, and so are the placeholders. A
+  # manifest is such a change: it can add a crate or a dependency.
   pull_request:
     paths:
+      - "Cargo.toml"
+      - "crates/*/Cargo.toml"
       - ".github/workflows/publish-crates.yml"
       - "builder/publish.sh"
       - "builder/reserved.txt"

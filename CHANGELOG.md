@@ -14,6 +14,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `confinement` in the reports of `run` and `unpack`, in JSON and in the text, says which one there was.
 - `tailjump-sandbox`, a crate with the confinement and with files that have no name until they are complete.
 - `testing/confined`, a program that confines itself and then tries what is forbidden. The tests see the kernel refuse it, with each of the two layers alone.
+- A container image, `ghcr.io/santyxswc/tailjump`, for amd64 and arm64. It is made from the archives of the release and has the program, the licenses and nothing else. Its provenance and its bills of materials are signed. `docs/supply-chain.md` says how to run it and how to verify it.
+- The CI runs all the tests on arm64 too, except for the comparison with the processor of the machine.
+- `cargo xtask layers` fails if a crate that ships cannot be published, or if a tool can. `builder/publish.sh` takes the order of publication from the manifests.
 
 ### Changed
 

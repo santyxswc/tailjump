@@ -65,6 +65,10 @@ struct Dependency {
 
 /// @brief What the check needs to know about one member of the workspace.
 #[derive(Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "they are separate facts, and each one has its own rule"
+)]
 struct Member {
     /// @brief Name of the package.
     name: String,
@@ -76,6 +80,8 @@ struct Member {
     no_std: bool,
     /// @brief Whether its manifest has `lints.workspace = true`.
     inherits_lints: bool,
+    /// @brief Whether it can be published.
+    published: bool,
 }
 
 /// @brief The workspace, as cargo and the manifests describe it.
@@ -196,6 +202,10 @@ impl Workspace {
                 no_std,
                 inherits_lints: setting(&manifest, "lints", "workspace") == Some("true")
                     || setting(&manifest, "", "lints.workspace") == Some("true"),
+                // Cargo gives the registries that are allowed, or null for any.
+                published: package["publish"]
+                    .as_array()
+                    .is_none_or(|registries| !registries.is_empty()),
             });
         }
 
@@ -428,8 +438,19 @@ fn check_dependencies(
 /// @param found Receives the violations.
 fn check_contents(member: &Member, layer: Layer, forbids_unsafe: bool, found: &mut Vec<String>) {
     let name = &member.name;
+    // `builder/publish.sh` publishes what a manifest allows. A crate that ships
+    // and is left out would only be missed by the one that depends on it, in
+    // the middle of a publication.
     if layer == Layer::Tool {
+        if member.published {
+            found.push(format!(
+                "{name}: is a tool and does not set `publish = false`"
+            ));
+        }
         return;
+    }
+    if !member.published {
+        found.push(format!("{name}: is shipped and sets `publish = false`"));
     }
     if !member.inherits_lints {
         found.push(format!(

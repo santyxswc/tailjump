@@ -17,6 +17,7 @@ on:
     paths:
       - ".github/workflows/build-release.yml"
       - ".github/workflows/release.yml"
+      - "builder/image.sh"
       - "builder/install-tool.sh"
       - "builder/licenses/**"
       - "builder/release.sh"
@@ -82,16 +83,59 @@ jobs:
     needs: check
     permissions:
       contents: read
-      id-token: write # used only by the job that attests, which only runs for a tag
+      id-token: write # used only by the jobs that attest, which only run for a tag
       attestations: write # the same
     uses: $/.github/workflows/build-release.yml
     with:
       attest: ${{ github.event_name == 'push' }}
       version: ${{ needs.check.outputs.version }}
 
+  # Before the release is published, because that cannot be undone and this can:
+  # if it fails, there is no release yet. Running it again pushes the same
+  # digest. No checkout: the only job that can write to the registry runs no
+  # code of the repository.
+  image:
+    name: Push the image
+    needs: [check, build]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      packages: write # push the image to ghcr.io
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.check.outputs.version }}
+      IMAGE: ghcr.io/santyxswc/tailjump
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+          path: image
+      # skopeo reads the credentials of Docker.
+      - name: Log in to the registry
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Push the image, unless the version has another one
+        run: |
+          digest=$(cat "image/tailjump-$VERSION-image.digest")
+          if skopeo inspect --raw "docker://$IMAGE:$VERSION" > there.json; then
+            there=sha256:$(sha256sum < there.json | cut -d' ' -f1)
+            if [ "$there" != "$digest" ]; then
+              echo "::error::$IMAGE:$VERSION exists and is $there. If its release was never published, delete that version of the package and run this again"
+              exit 1
+            fi
+          fi
+          skopeo copy --all --preserve-digests \
+            "oci-archive:image/tailjump-$VERSION-image.tar:$VERSION" "docker://$IMAGE:$VERSION"
+          skopeo inspect --raw "docker://$IMAGE:$VERSION" > pushed.json
+          echo "${digest#sha256:}  pushed.json" | sha256sum --check --strict
+          echo "\`$IMAGE:$VERSION@$digest\`" >> "$GITHUB_STEP_SUMMARY"
+
   publish:
     name: Publish
-    needs: [check, build]
+    needs: [check, build, image]
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -112,6 +156,10 @@ jobs:
           pattern: "{release,signature}-*"
           path: dist
           merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+          path: image
       # The signatures are not in the list: they are checked with the archives.
       - name: Write the checksums
         working-directory: dist
@@ -126,6 +174,7 @@ jobs:
         env:
           CHANGES: ${{ needs.check.outputs.notes }}
         run: |
+          digest=$(cat "image/tailjump-$VERSION-image.digest")
           printf '## Changes\n\n%s\n\n' "$CHANGES" > notes.md
           cat >> notes.md <<NOTES
           ## Verify the download
@@ -140,6 +189,19 @@ jobs:
             --signer-workflow $GH_REPO/.github/workflows/build-release.yml \\
             --source-ref refs/tags/$TAG --deny-self-hosted-runners
           gh release verify $TAG --repo $GH_REPO
+          \`\`\`
+
+          ## Container image
+
+          The same programs, for amd64 and arm64:
+
+          \`\`\`sh
+          image=ghcr.io/santyxswc/tailjump@$digest
+          gh attestation verify "oci://\$image" --repo $GH_REPO \\
+            --signer-workflow $GH_REPO/.github/workflows/build-release.yml \\
+            --source-ref refs/tags/$TAG --deny-self-hosted-runners
+          docker run --rm --network none --read-only --cap-drop ALL \\
+            --security-opt no-new-privileges "\$image" doctor
           \`\`\`
 
           What each command proves, and how to build the same archive yourself: [docs/supply-chain.md](https://github.com/$GH_REPO/blob/$TAG/docs/supply-chain.md).
@@ -233,3 +295,70 @@ jobs:
             sleep 10
           done
           exit 1
+
+  # The same for the image, from the registry. It is another job so that one
+  # cannot hide what the other says.
+  verify-image:
+    name: Verify the image that was pushed
+    needs: [check, publish]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      attestations: read # fetch the attestations to verify
+      packages: read # pull the image, which is private until the owner says otherwise
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.check.outputs.version }}
+      IMAGE: ghcr.io/santyxswc/tailjump
+      SIGNER: santyxswc/tailjump/.github/workflows/build-release.yml
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - name: Log in to the registry
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Find the image of the version
+        id: image
+        run: |
+          skopeo inspect --raw "docker://$IMAGE:$VERSION" > image.json
+          jq --exit-status '[.manifests[].platform.architecture] == ["amd64", "arm64"]' image.json
+          echo "digest=sha256:$(sha256sum < image.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Verify the provenance of the image
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          gh attestation verify "oci://$IMAGE@$DIGEST" --repo "$GH_REPO" \
+            --signer-workflow "$SIGNER" --source-ref "refs/tags/$TAG" \
+            --deny-self-hosted-runners
+      # Each platform has the bill of materials of its archive.
+      - name: Verify the bills of materials of the image
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          gh release download "$TAG" --pattern '*.cdx.json' --dir published
+          gh attestation verify "oci://$IMAGE@$DIGEST" --repo "$GH_REPO" \
+            --signer-workflow "$SIGNER" --source-ref "refs/tags/$TAG" \
+            --deny-self-hosted-runners \
+            --predicate-type https://cyclonedx.org/bom --format json > signed.json
+          for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+            jq --exit-status --slurpfile sbom "published/tailjump-$VERSION-$target.cdx.json" \
+              'any(.[]; .verificationResult.statement.predicate == $sbom[0])' signed.json
+          done
+      - name: Run it
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          docker run --rm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges "$IMAGE@$DIGEST" doctor
+      # The registry makes a new package private, and only its owner can change
+      # that, once and in the browser. Then run this job again.
+      - name: Check that anybody can pull it
+        run: |
+          if ! skopeo inspect --raw --no-creds "docker://$IMAGE:$VERSION" > /dev/null; then
+            echo "::error::$IMAGE is not public. Change it in the settings of the package, and run this job again"
+            exit 1
+          fi

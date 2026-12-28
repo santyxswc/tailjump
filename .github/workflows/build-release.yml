@@ -1,5 +1,6 @@
 # @file build-release.yml
-# @brief Builds the binaries of a release, and is the only workflow that does.
+# @brief Builds the binaries of a release and the image that contains them, and
+#        is the only workflow that does.
 # @author Santiago Caicedo
 # @date 2026-12-24
 # @since 0.1.0
@@ -13,7 +14,7 @@ on:
   workflow_call:
     inputs:
       attest:
-        description: Sign the provenance and the bill of materials of each archive
+        description: Sign the provenance and the bill of materials of each archive and of the image
         type: boolean
         required: true
       version:
@@ -148,3 +149,175 @@ jobs:
           path: dist/${{ env.NAME }}.tar.gz.sigstore.json
           if-no-files-found: error
           retention-days: 7
+
+  # The image has the programs of the archives. This job compiles nothing, so
+  # what is signed as an archive is what runs in the container.
+  image:
+    name: Make the image
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - name: Check the archives against the checksums of the build
+        working-directory: dist
+        run: sha256sum --check --strict ./*.sha256
+      - name: Make the image twice and compare
+        run: |
+          {
+            echo '```'
+            builder/image.sh build "$VERSION" dist image
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      # The release pushes the image with this tool and these options. Here it
+      # goes to a directory, also in a pull request, and has to arrive with the
+      # same digest.
+      - name: Copy the image as the release does
+        run: |
+          skopeo copy --all --preserve-digests \
+            "oci-archive:image/tailjump-$VERSION-image.tar:$VERSION" "oci:$RUNNER_TEMP/copy:$VERSION"
+          copied=$(jq --raw-output '.manifests[0].digest' "$RUNNER_TEMP/copy/index.json")
+          test "$copied" = "$(cat "image/tailjump-$VERSION-image.digest")"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image
+          path: image/
+          if-no-files-found: error
+          retention-days: 7
+
+  # Each platform on its own processor, which also makes the image again: two
+  # machines have to agree on the digest.
+  try-image:
+    name: Try the image on ${{ matrix.arch }}
+    needs: image
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    env:
+      VERSION: ${{ inputs.version }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+          path: image
+      - name: Make the image on this machine and compare
+        run: |
+          builder/image.sh build "$VERSION" dist again
+          cmp "image/tailjump-$VERSION-image.digest" "again/tailjump-$VERSION-image.digest"
+      - name: Run it as the documentation says
+        run: |
+          {
+            echo '```'
+            builder/image.sh try "$VERSION" "image/tailjump-$VERSION-image-$ARCH.tar"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      # To know, and not a condition: a release does not depend on Podman.
+      - name: Say what Podman does with it
+        if: github.event_name == 'pull_request' && matrix.arch == 'amd64'
+        continue-on-error: true
+        run: |
+          podman load --input "image/tailjump-$VERSION-image-$ARCH.tar"
+          {
+            echo '```'
+            podman --version
+            podman run --rm --network none --read-only --cap-drop ALL \
+              --security-opt no-new-privileges "tailjump:$VERSION-$ARCH" doctor
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # As the job that signs the archives: no checkout, and nothing is executed.
+  # The digest is known before the image is anywhere, so this job needs no
+  # access to the registry.
+  attest-image:
+    name: Attest the image
+    needs: [image, try-image]
+    if: inputs.attest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # prove to Sigstore which workflow is signing
+      attestations: write # store the signed attestations in the repository
+    env:
+      VERSION: ${{ inputs.version }}
+      IMAGE: ghcr.io/santyxswc/tailjump
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+          path: image
+      - name: Check the bills of materials against the checksums of the build
+        working-directory: dist
+        run: sha256sum --check --strict ./*.sha256
+      # The digest is that of the list of platforms, which has the digests of
+      # everything else.
+      - name: Calculate the digest of the image
+        id: image
+        run: |
+          mkdir layout
+          tar --extract --file="image/tailjump-$VERSION-image.tar" --directory=layout
+          digest=$(jq --raw-output '.manifests[0].digest' layout/index.json)
+          [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "${digest#sha256:}  layout/blobs/sha256/${digest#sha256:}" | sha256sum --check --strict
+          test "$digest" = "$(cat "image/tailjump-$VERSION-image.digest")"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Attest how the image was built
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.image.outputs.digest }}
+      - name: Attest what the image contains on x86-64
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.image.outputs.digest }}
+          sbom-path: dist/tailjump-${{ env.VERSION }}-x86_64-unknown-linux-musl.cdx.json
+      - name: Attest what the image contains on arm64
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.image.outputs.digest }}
+          sbom-path: dist/tailjump-${{ env.VERSION }}-aarch64-unknown-linux-musl.cdx.json

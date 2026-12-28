@@ -33,7 +33,7 @@ The first two boundaries are held by crates built without the standard library a
 
 ## Threats and controls
 
-Each test in this table is planned, like the control it checks. Until the version in the Status column is released, the threat has no control. When a row names several versions, the control arrives in parts.
+A control that is not in place has the version in which it is planned in the Status column, and until then the threat has no such control. When a row says both, the control arrived in part.
 
 | Threat | Control | How it is tested | Status |
 | --- | --- | --- | --- |

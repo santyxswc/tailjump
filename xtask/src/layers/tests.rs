@@ -20,11 +20,13 @@ const INHERITS: &str = "[package]\nname = \"x\"\n\n[lints]\nworkspace = true\n";
 /// @brief Root manifest that forbids unsafe code.
 const FORBIDS: &str = "[workspace.lints.rust]\nunsafe_code = \"forbid\"\n";
 
-/// @brief Describes a package as cargo does.
+/// @brief Describes a package as cargo does. The one called `task` is not
+/// published.
 fn package(name: &str, dependencies: &[Value]) -> Value {
     json!({
         "id": format!("path+file:///w/{name}#0.1.0"),
         "name": name,
+        "publish": if name == "task" { json!([]) } else { Value::Null },
         "manifest_path": format!("/w/{name}/Cargo.toml"),
         "dependencies": dependencies,
         "targets": [
@@ -304,6 +306,32 @@ fn unsafe_code_is_forbidden_in_what_is_shipped() {
         [
             "elf: `unsafe_code = \"forbid\"` is missing in [workspace.lints.rust]",
             "cli: `unsafe_code = \"forbid\"` is missing in [workspace.lints.rust]",
+        ]
+    );
+}
+
+#[test]
+fn what_is_shipped_is_published_and_nothing_else() {
+    let layers = json!({
+        "elf": entry("guest", &[], &[]),
+        "cli": entry("host", &["elf"], &[]),
+        "task": entry("tool", &[], &[]),
+    });
+    let mut packages = [
+        package("elf", &[]),
+        package("cli", &[member("elf", &Value::Null)]),
+        package("task", &[]),
+    ];
+    // One registry is enough to be published.
+    packages[1]["publish"] = json!(["crates-io"]);
+    assert_eq!(check(&packages, &layers), [""; 0]);
+    packages[0]["publish"] = json!([]);
+    packages[2]["publish"] = Value::Null;
+    assert_eq!(
+        check(&packages, &layers),
+        [
+            "elf: is shipped and sets `publish = false`",
+            "task: is a tool and does not set `publish = false`",
         ]
     );
 }

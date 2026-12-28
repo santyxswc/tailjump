@@ -52,6 +52,42 @@ gh release verify-asset "$tag" "$archive" --repo santyxswc/tailjump
 
 The release workflow runs these checks on the published files after every release. If its last job is red, do not use that release.
 
+### The container image
+
+From 0.7.0, `ghcr.io/santyxswc/tailjump` has an image for each version, for amd64 and arm64. It is made from the archives of the release, and nothing is compiled for it. [ADR 0034](adr/0034-an-image-made-from-the-released-archives.md) has the reasons.
+
+A tag can be moved, and a digest cannot. The notes of the release have the digest. This passes only if the release workflow of this repository made that image, from that tag:
+
+```sh
+image=ghcr.io/santyxswc/tailjump@sha256:...   # from the notes of the release
+gh attestation verify "oci://$image" --repo santyxswc/tailjump \
+  --signer-workflow santyxswc/tailjump/.github/workflows/build-release.yml \
+  --source-ref refs/tags/v0.7.0 --deny-self-hosted-runners
+```
+
+With `--predicate-type https://cyclonedx.org/bom` it checks the bills of materials, one for each platform. They are those of the archives.
+
+Run it with less than Docker gives by default. It needs no network and no capability, and it writes only where you say:
+
+```sh
+mkdir -p results
+docker run --rm --network none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
+  --volume "$PWD/packed-program:/sample:ro" --volume "$PWD/results:/out" \
+  "$image" unpack /sample -o /out/original --report /out/report.json
+```
+
+* **`--user`** makes the results yours. Without it the program is the user 65532, who probably cannot write in your directory or read a private sample.
+* **The filter of Docker can stay.** tailjump confines itself inside of the container, with its own filter and with Landlock, and both filters apply. `docker run --rm "$image" doctor` says whether it works. It does with the default filter of Docker 29, and with `--security-opt seccomp=unconfined`, which is not needed.
+* **If the container forbids Landlock,** as older versions of Docker and Podman do, there is no analysis and the exit code is 9. Update it. `--no-sandbox` leaves only the container around the sample.
+
+To calculate the digest, put both archives of the release in `dist` and run the script that made it. It needs no Docker:
+
+```sh
+gh release download v0.7.0 --repo santyxswc/tailjump --pattern '*.tar.gz' --dir dist
+builder/image.sh build 0.7.0 dist image
+```
+
 ### Build it yourself
 
 Signatures say who built a binary. Building it again says whether it matches the source, without trusting the builder. With Docker, for x86-64:
@@ -67,7 +103,7 @@ The result should be the line of that archive in `SHA256SUMS`. If only the archi
 
 One thing outside the sources takes part in the result: the path of `cargo-auditable`. Cargo mixes the path of a program that wraps the compiler into the symbol names of the crates of the workspace, so the same sources give a slightly different binary when the tool is installed somewhere else. The script refuses to build unless it is at `/usr/local/bin/cargo-auditable`, which is where the development image and the release workflow have it. This was found by comparing the first build of the workflow with a local one.
 
-The archive also has a `licenses/` directory, with the license files of every third-party crate that takes part in the build. The script stops if a crate has none. The package of `iced-x86` declares the MIT license and carries no file with its text, so that text is kept in [`builder/licenses/`](../builder/licenses/README.md), taken from the repository of the crate at the commit its package was built from, and only used for that exact version. The notices of the Rust standard library and of musl, which are linked in too, are not there yet.
+The archive, and the image, also have a `licenses/` directory, with the license files of every third-party crate that takes part in the build. The script stops if a crate has none. The package of `iced-x86` declares the MIT license and carries no file with its text, so that text is kept in [`builder/licenses/`](../builder/licenses/README.md), taken from the repository of the crate at the commit its package was built from, and only used for that exact version. The notices of the Rust standard library and of musl, which are linked in too, are not there yet.
 
 The binary carries the list of the crates it was compiled from, so tools such as `cargo audit bin` can check it for known vulnerabilities long after the release.
 
@@ -81,25 +117,26 @@ The binary carries the list of the crates it was compiled from, so tools such as
 | Admission of dependencies | Allowed licenses, one registry, no C code in what ships, no open advisories, and an audit or a recorded exemption for each crate | `deny.toml`, `supply-chain/` |
 | Builds without network | On a developer's machine, build scripts and macros of dependencies run in a container with no network and no access to the user's files | `dev.sh`, [ADR 0009](adr/0009-development-tools-in-containers-without-network.md) |
 | Signed commits | `main` only accepts signed commits, through a pull request with its checks green | Branch protection |
-| Workflow permissions | Tokens start with read access or none. Only the job that publishes can write to the repository, and it runs no code from it. Workflows are linted by actionlint and zizmor | `.github/workflows/` |
+| Workflow permissions | Tokens start with read access or none. Only the job that publishes can write to the repository, and only the one that pushes the image to the registry. Neither runs code from it. Workflows are linted by actionlint and zizmor | `.github/workflows/` |
 | Reproducible build | Each target is compiled twice, from different directories and with different registry paths, and one different byte stops the release. The linker is the one of the pinned toolchain and the tools are at fixed paths, so the machine does not take part | `builder/release.sh` |
-| Publication on crates.io | A workflow started by hand and approved in a protected environment. The crates are packaged and built in a job without credentials, the job that publishes compiles nothing and checks that its packages are the ones that were built, and a last job compares the checksums that the registry serves with them. The first publication of a name needs a token; after it the registry is told to accept only the identity of that workflow, and the token is revoked | `.github/workflows/publish-crates.yml`, `builder/publish.sh` |
+| Publication on crates.io | A workflow started by hand and approved in a protected environment. The list of crates and their order come from the manifests. The crates are packaged and built in a job without credentials, the job that publishes compiles nothing and checks that its packages are the ones that were built, and a last job compares the checksums that the registry serves with them. The first publication of a name needs a token; after it the registry is told to accept only the identity of that workflow, and the token is revoked | `.github/workflows/publish-crates.yml`, `builder/publish.sh` |
 | Bill of materials | CycloneDX, read from the crate list inside the binary: what was compiled and not what the manifests allow. Crates that only run during the build, such as macros, are not in it | `builder/release.sh` |
 | Signed provenance | A record of the commit, the workflow and the run that produced each archive, signed with a short-lived certificate issued to the workflow. There is no signing key to steal | `.github/workflows/build-release.yml` |
 | Isolated signing | The job that compiles cannot sign. Another one, which runs no code of the project, checks the files and signs them | `.github/workflows/build-release.yml` |
+| Image without a build | The container image is written from the archives, twice and on two machines, and has to have the same digest. It has the program and the licenses, and no base image | `builder/image.sh`, `.github/workflows/build-release.yml` |
 | Immutable releases | Once published, the files cannot be replaced and the tag cannot be moved | Repository settings, `.github/workflows/release.yml` |
 
 ### The dependencies in numbers
 
-`Cargo.lock` names 49 third-party crates. Of them, 20 take part in building what ships or in the project's own tasks, and 29 are there only for the differential tests: Unicorn, what compiles it and binds it, and `libc`. `cargo vet` compares them with the audits published by six organizations: Bytecode Alliance, Embark Studios, Google, ISRG, Mozilla and Zcash.
+`Cargo.lock` names 59 third-party crates. Of them, 34 take part in building what ships or in the project's own tasks, and 25 are there only for the differential tests: Unicorn, and what compiles it and binds it. `cargo vet` compares them with the audits published by six organizations: Bytecode Alliance, Embark Studios, Google, ISRG, Mozilla and Zcash.
 
-| State | The 20 | Only for the differential tests |
+| State | The 34 | Only for the differential tests |
 | --- | --- | --- |
-| Fully audited | 2 (`heck` and `quote`) | 8 |
+| Fully audited | 4 (`errno`, `heck`, `quote` and `windows-link`) | 7 |
 | Audited from an exempted version onward | 2 (`serde_json` and `spin`) | 0 |
-| Exempted | 16 | 21 |
+| Exempted | 28 | 18 |
 
-That makes 39 exemptions in `supply-chain/config.toml`. What is only for the differential tests has to meet a lower bar, `safe-to-run` and not `safe-to-deploy`, because it runs in a container without network and never on the machine of a user. **An exemption is not an audit:** it records that the crate was accepted without one. The two audited crates only run during the build. In version 0.1, ten of the 20 end up in the binary. From the next one there are 13, because `tailjump disasm` brings the instruction decoder, `iced-x86`, and the two crates it needs, `lazy_static` and `spin`. None of the 13 is fully audited.
+That makes 48 exemptions in `supply-chain/config.toml`. What is only for the differential tests has to meet a lower bar, `safe-to-run` and not `safe-to-deploy`, because it runs in a container without network and never on the machine of a user. **An exemption is not an audit:** it records that the crate was accepted without one. `heck` and `quote` only run during the build, and `errno` and `windows-link` are not compiled for Linux. 21 of the 34 end up in the binary, and none of the 21 is fully audited. Eight of them came with the confinement of the process: `bitflags`, `enumflags2`, `landlock`, `libc`, `linux-raw-sys`, `rustix`, `seccompiler` and `thiserror`.
 
 ## Against known frameworks
 
@@ -142,7 +179,7 @@ The [published result](https://scorecard.dev/viewer/?uri=github.com/santyxswc/ta
 | Code-Review, Contributors | Low, and accurate: one person maintains the project, and nobody else approves the changes |
 | Maintained | Low until the repository is 90 days old |
 | CII-Best-Practices | The project has the passing badge of OpenSSF Best Practices, [project 18891](https://www.bestpractices.dev/projects/18891). The answers are kept in `.bestpractices.json` |
-| Packaging | Not addressed: there is no package in a registry yet |
+| Packaging | The container image is published by the release workflow, from 0.7.0 |
 
 ### Unicorn
 
@@ -157,7 +194,7 @@ One of the two references of the [differential tests](fidelity.md) is C code und
 - **Most dependencies are unaudited.** See the numbers above.
 - **The fuzz targets are outside part of the admission rules.** They are a workspace of their own, `fuzz/`. Its lock file is checked for advisories, licenses and sources, but `cargo vet` does not read it, and the ban on C code does not apply there, because libFuzzer is C++. Nothing in it reaches a release.
 - **Outgoing connections of the CI are recorded and not blocked.** harden-runner is in audit mode: it would show a strange connection afterwards.
-- **Nothing is on crates.io yet.** The workflow that publishes there exists and has not run. Until it does, the archives on the GitHub releases page are the only published form.
+- **Nothing is on crates.io yet.** The workflow that publishes there exists and has not run. Until it does, the archives on the GitHub releases page and the container image are the only published forms.
 - **GitHub is trusted.** It hosts the source, runs the build and signs the result. The reproducible build is the only check that does not depend on it.
 - **Two builds on one machine share its flaws.** They find differences caused by paths and by chance, and not a compiler that is itself compromised.
 - **One person can change anything.** No second person has to approve a change to the code or to this pipeline.
