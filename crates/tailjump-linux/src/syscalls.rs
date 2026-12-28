@@ -49,6 +49,8 @@ mod arch_prctl;
 mod brk;
 mod clock;
 mod close;
+mod execve;
+mod execveat;
 mod exit;
 mod exit_group;
 mod ftruncate;
@@ -160,6 +162,10 @@ impl From<ObjectError> for Failure {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum End {
+    /// @brief The program asked for another one to take its place. The memory
+    /// still has the path and the arguments. See
+    /// [`execution`](crate::description::execution).
+    Executed(Call),
     /// @brief It asked to end.
     Exit {
         /// @brief The lower 8 bits of what it said, which is what its parent
@@ -225,6 +231,7 @@ pub static TABLE: &[SystemCall] = &[
     socket::SOCKET,
     socket::CONNECT,
     socket::SEND,
+    execve::CALL,
     exit::CALL,
     uname::CALL,
     ftruncate::CALL,
@@ -249,6 +256,7 @@ pub static TABLE: &[SystemCall] = &[
     prlimit64::CALL,
     getrandom::CALL,
     memfd_create::CALL,
+    execveat::CALL,
 ];
 
 /// @brief Answers the system call that the registers describe, for a caller that
@@ -290,20 +298,7 @@ pub fn dispatch_with(
     process: &mut Process,
     observer: &mut dyn Observer,
 ) -> ControlFlow<End> {
-    // The bytes in memory order, so the first four are EAX.
-    let [a, b, c, d, ..] = cpu.gpr(Gpr::Rax).to_le_bytes();
-    let call = Call {
-        number: u32::from_le_bytes([a, b, c, d]),
-        arguments: [
-            cpu.gpr(Gpr::Rdi),
-            cpu.gpr(Gpr::Rsi),
-            cpu.gpr(Gpr::Rdx),
-            cpu.gpr(Gpr::R10),
-            cpu.gpr(Gpr::R8),
-            cpu.gpr(Gpr::R9),
-        ],
-        next: cpu.rip(),
-    };
+    let call = Call::of(cpu);
     let known = TABLE.iter().find(|known| known.number == call.number);
     let mut context = Context {
         cpu,

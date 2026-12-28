@@ -138,6 +138,7 @@ Any other one returns `ENOSYS` and is in the report, or ends the run with `--str
 | 41 | `socket` | local sockets, TCP and UDP, which reach nothing |
 | 42 | `connect` | nothing can be reached |
 | 44 | `sendto` | nothing can be reached |
+| 59 | `execve` | ends the run: the report has the path and the arguments of the program that was asked for, and nothing is executed |
 | 60 | `exit` | ends the program, which has one thread |
 | 63 | `uname` | always the same names: Linux 6.18.0 on a machine called `localhost` |
 | 77 | `ftruncate` | memfds |
@@ -162,3 +163,4 @@ Any other one returns `ENOSYS` and is in the report, or ends the run with `--str
 | 302 | `prlimit64` | usual limits; a new one is kept and given back, and limits nothing |
 | 318 | `getrandom` | bytes that come from the seed of the run |
 | 319 | `memfd_create` | without huge pages; the seals are accepted and there is no call to use them |
+| 322 | `execveat` | as `execve`, also with the descriptor of a file in memory |

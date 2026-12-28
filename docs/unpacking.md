@@ -253,7 +253,7 @@ It takes about two minutes. It fails if fewer samples are right than what is rec
 | `dropped_candidates` | How many are not in the list. It has the best 64 |
 | `layers` | For each one, the bytes `written` and `executed`, its `frames`, and its `regions` in memory at the end |
 | `transitions` | `from`, `to`, how many times, and where the `first` one arrived |
-| `outcome`, `instructions`, `unknown_system_calls`, `missing_files` | As in [the report of `run`](running.md#the-report-in-json). `outcome` has one more `kind`, `settled`, when nothing new happened for a long time, and its `limit` can be `tracking`, `layers` or `candidates` too |
+| `outcome`, `instructions`, `unknown_system_calls`, `missing_files`, `trace`, `coverage` | As in [the report of `run`](running.md#the-report-in-json). `outcome` has one more `kind`, `settled`, when nothing new happened for a long time, and its `limit` can be `tracking`, `layers` or `candidates` too |
 
 What the program writes is not in this report. `tailjump run` shows it.
 

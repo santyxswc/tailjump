@@ -8,7 +8,7 @@ Un emulador de x86-64 en modo usuario y un desempaquetador genérico de ELF, esc
 
 El nombre es el término de ingeniería inversa para el último salto del stub de un packer: el que entrega el control al programa que escondía.
 
-> **Estado: inicial.** La versión 0.4 inspecciona archivos ELF, dice si parecen empaquetados, los desensambla, corre programas estáticos pequeños en el emulador y desempaqueta programas estáticos empaquetados con UPX. Lo que existe es [`tailjump-elf`](crates/tailjump-elf), un parser que acepta lo que carga el kernel de Linux ([cómo sigue al cargador](docs/elf-loading.md)), y el comando [`tailjump`](crates/tailjump-cli): `info` describe un archivo ELF y `disasm` lista sus instrucciones, sin ejecutarlo, `run` lo ejecuta dentro del emulador y `unpack` reconstruye el programa que esconde. Las decisiones de las que parte el proyecto están en [`docs/adr`](docs/adr/README.md) y las amenazas que tiene que resistir en [`docs/threat-model.md`](docs/threat-model.md).
+> **Estado: inicial.** La versión 0.4 inspecciona archivos ELF, dice si parecen empaquetados, los desensambla, corre programas estáticos pequeños en el emulador y desempaqueta programas estáticos empaquetados con UPX. Lo que existe es [`tailjump-elf`](crates/tailjump-elf), un parser que acepta lo que carga el kernel de Linux ([cómo sigue al cargador](docs/elf-loading.md)), y el comando [`tailjump`](crates/tailjump-cli): `info` describe un archivo ELF y `disasm` lista sus instrucciones, sin ejecutarlo, `run` lo ejecuta dentro del emulador y `unpack` reconstruye el programa que esconde. El shellcode, las trazas y la cobertura están en el código fuente y todavía no en una versión publicada. Las decisiones de las que parte el proyecto están en [`docs/adr`](docs/adr/README.md) y las amenazas que tiene que resistir en [`docs/threat-model.md`](docs/threat-model.md).
 
 ## Pruébalo
 
@@ -58,6 +58,10 @@ instructions 8
 
 output
   stdout  hello from tailjump
+
+system calls: 2
+  0x401016  write(fd=1, buf="hello from tailjump\x0a", count=20) = 20
+  0x40101f  exit(status=0)
 ```
 
 Tiene límites de instrucciones, tiempo, memoria y salida, y escapa todo lo que escribe el programa. Hoy alcanza para programas estáticos en C, normales o empaquetados con UPX, salvo que trabajen con números de coma flotante. Está documentado [qué corre, qué no y por qué](docs/running.md) (en inglés).
@@ -90,6 +94,23 @@ candidates
 ```
 
 Eso es parte de la salida. La muestra fue alterada para que `upx -d` la rechace. El archivo nuevo tiene los mismos segmentos que el programa antes de empaquetarlo, y corre. En las 370 muestras estáticas, de cuatro versiones de UPX y con once formas de esconderlas, solas y juntas, [el punto de entrada y los segmentos siempre son los correctos](docs/unpacking.md) (en inglés); los programas dinámicos y las bibliotecas todavía no se desempaquetan. Lo que sale de desempaquetar malware es malware, así que el archivo es privado y no se puede ejecutar hasta que tú lo digas.
+
+`run --raw` recibe shellcode, y el informe dice qué quiere hacer. Este se escribió para las pruebas, y se conecta a una dirección reservada para documentación:
+
+```sh
+./dev.sh target/release/tailjump run --raw samples/out/raw/connect.bin
+```
+
+```text
+outcome      asked to run another program, /bin/sh, which the emulator does not run
+
+system calls: 6
+  0x40000b  socket(domain=AF_INET, type=SOCK_STREAM, protocol=0) = 3
+  0x40001c  connect(sockfd=3, addr=192.0.2.1:4444, addrlen=16) = -1 ENETUNREACH
+  0x400043  execve(pathname="/bin/sh", argv=["/bin/sh", "-i"], envp=0x0)
+```
+
+Eso es parte de la salida. `run` y `unpack` también pueden escribir [una traza y la cobertura](docs/tracing.md) (en inglés) de lo que corrió, la segunda en el formato que leen Lighthouse y Cartographer.
 
 ## Instalar y verificar
 

@@ -137,7 +137,7 @@ jobs:
         run: >-
           cargo build --locked --target x86_64-unknown-none
           -p tailjump-core -p tailjump-decode-iced -p tailjump-elf -p tailjump-linux
-          -p tailjump-unpack -p tailjump-unpack-elf
+          -p tailjump-trace -p tailjump-unpack -p tailjump-unpack-elf
 
   other-hosts:
     name: Type-check for Windows and macOS
@@ -276,6 +276,8 @@ jobs:
             ./dev.sh sh samples/run.sh
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Run the shellcode in the emulator and check what the report says
+        run: ./dev.sh sh samples/raw.sh
       # Each one hides a program that is known: where it starts, its bytes and
       # that the file made from its memory runs on this processor.
       - name: Unpack the samples that unpack themselves

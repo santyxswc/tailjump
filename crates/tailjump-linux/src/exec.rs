@@ -141,6 +141,21 @@ impl fmt::Display for ExecError {
 
 impl Error for ExecError {}
 
+impl From<ObjectError> for ExecError {
+    /// @brief Wraps an error about an object that was not made.
+    ///
+    /// @param error The error.
+    ///
+    /// @return The reason.
+    fn from(error: ObjectError) -> Self {
+        match error {
+            ObjectError::Limit(limit) => Self::Limit(limit),
+            // Creating one gives no other error.
+            _ => Self::Limit(Limit::Objects),
+        }
+    }
+}
+
 impl From<LoadError> for ExecError {
     /// @brief Wraps an error of the loader.
     ///
@@ -181,11 +196,7 @@ fn files(
 ) -> Result<Files, ExecError> {
     let mut files = Files::new(program.launch.path, object);
     for (index, (path, content)) in program.files.iter().enumerate() {
-        let object = space.create_object(content).map_err(|error| match error {
-            ObjectError::Limit(limit) => ExecError::Limit(limit),
-            // Creating one gives no other error.
-            _ => ExecError::Limit(Limit::Objects),
-        })?;
+        let object = space.create_object(content)?;
         files = files
             .with(path, object)
             .map_err(|_| ExecError::Path(index))?;
@@ -210,6 +221,26 @@ pub fn exec(program: &Program<'_>) -> Result<Started, ExecError> {
     if let Some(path) = &image.interpreter {
         return Err(ExecError::Interpreter(path.clone()));
     }
+    start(program, space, image)
+}
+
+/// @brief Makes the rest of a process whose image is in memory.
+///
+/// @param program The program.
+///
+/// @param space The memory, with the image and the first part of the stack.
+///
+/// @param image Where the image is.
+///
+/// @return The processor, the memory and the process.
+///
+/// @retval `Err(ExecError)` It cannot start.
+pub(crate) fn start(
+    program: &Program<'_>,
+    mut space: AddressSpace,
+    image: Image,
+) -> Result<Started, ExecError> {
+    let layout = &program.layout;
     // If there is no place for the vDSO, the kernel kills the process.
     if layout.vdso_size > 0 {
         let size = layout.vdso_size;

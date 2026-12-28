@@ -22,22 +22,25 @@ use tailjump_core::cpu::Cpu;
 use tailjump_core::machine::{Budget, Machine, Transfer, TransferKind};
 use tailjump_core::mem::{AddressSpace, Backing, ObjectId};
 use tailjump_decode_iced::IcedDecoder;
+use tailjump_elf::SegmentKind;
 use tailjump_linux::effects::{Effect, Observer};
 use tailjump_linux::process::{Call, Process};
 use tailjump_linux::syscalls::{End, dispatch_with};
+use tailjump_trace::{Branches, Coverage, Detail, Everything, Level, Look, Quiet};
 use tailjump_unpack::evidence::{Evidence, Group};
 use tailjump_unpack::session::AtEntry;
 use tailjump_unpack::{
     AnalysisLimit, AnalysisLimits, Candidate, Config, Effects, Ending, LayerSummary, Pause,
-    Session, Standing, System, Transition, Verdict,
+    Session, Standing, System, Transition, Verdict, Watcher,
 };
 use tailjump_unpack_elf::{ReuseHeader, SynthesizeHeader, strategies};
 
 use crate::execution::{
     Emulation, MissingFiles, NoRun, Outcome, RunLimit, RunOptions, SLICE, UnknownSystemCalls,
-    ended, killed, unsupported,
+    ended, killed, split, unsupported,
 };
 use crate::finding::Hex;
+use crate::observing::{CoverageSummary, Mappings, Observation, TraceSummary, Watch, Watched};
 
 /// @brief How to unpack a program.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,6 +120,13 @@ pub struct Unpacking {
     pub unknown_system_calls: UnknownSystemCalls,
     /// @brief The files that the program asked for and do not exist for it.
     pub missing_files: MissingFiles,
+    /// @brief The trace, if there is one.
+    pub trace: Option<TraceSummary>,
+    /// @brief Why the trace was not written to its end.
+    #[serde(skip)]
+    pub trace_error: Option<String>,
+    /// @brief The code that was executed, if it was asked for.
+    pub coverage: Option<CoverageSummary>,
 }
 
 /// @brief Whether the start of the original program was found.
@@ -307,6 +317,8 @@ struct Linux {
     own: BTreeSet<ObjectId>,
     /// @brief When the analysis has to end. `None` if it is too far away.
     deadline: Option<Instant>,
+    /// @brief What the last call did to the mappings.
+    mappings: Mappings,
 }
 
 /// @brief Turns what the kernel does to the memory into what the engine wants
@@ -316,15 +328,18 @@ struct Notes<'a> {
     own: &'a mut BTreeSet<ObjectId>,
     /// @brief Where the engine reads.
     effects: &'a mut Effects,
+    /// @brief Where whoever watches the run reads.
+    mappings: &'a mut Mappings,
 }
 
 impl Observer for Notes<'_> {
     /// @brief Receives a change.
     ///
-    /// @param _call The system call. The engine knows where it is.
+    /// @param call The system call. The engine knows where it is.
     ///
     /// @param effect The change.
-    fn observe(&mut self, _call: &Call, effect: &Effect) {
+    fn observe(&mut self, call: &Call, effect: &Effect) {
+        self.mappings.observe(call, effect);
         match *effect {
             Effect::Write { address, span } => {
                 self.effects.wrote(address, span);
@@ -364,8 +379,12 @@ impl System for Linux {
         if self.is_late() {
             return ControlFlow::Break(Stopped::Time);
         }
-        let own = &mut self.own;
-        let mut notes = Notes { own, effects };
+        self.mappings = Mappings::default();
+        let mut notes = Notes {
+            own: &mut self.own,
+            effects,
+            mappings: &mut self.mappings,
+        };
         dispatch_with(cpu, space, &mut self.process, &mut notes).map_break(Stopped::Kernel)
     }
 }
@@ -380,6 +399,41 @@ impl Linux {
     }
 }
 
+impl<L: Level> Watcher<Linux> for Watch<'_, L> {
+    /// @brief Looks at the machine.
+    ///
+    /// @param _stop It has nothing else to say.
+    ///
+    /// @param cpu The registers.
+    ///
+    /// @param space The memory.
+    fn stopped(&mut self, _stop: Look, cpu: &Cpu, space: &AddressSpace) {
+        self.look(cpu, space);
+    }
+
+    /// @brief Describes the call.
+    ///
+    /// @param cpu The registers.
+    ///
+    /// @param space The memory.
+    ///
+    /// @param _system Not used.
+    fn calling(&mut self, cpu: &Cpu, space: &AddressSpace, _system: &mut Linux) {
+        self.before_call(cpu, space);
+    }
+
+    /// @brief Finishes the description.
+    ///
+    /// @param cpu The registers.
+    ///
+    /// @param system The system, which knows what the call did.
+    ///
+    /// @param ended Whether the program does not continue.
+    fn called(&mut self, cpu: &Cpu, system: &mut Linux, ended: bool) {
+        self.after_call(cpu, &system.mappings, ended);
+    }
+}
+
 /// @brief Explains why a run is over.
 ///
 /// @param ending What the engine says, or `None` if the time ended it.
@@ -390,7 +444,7 @@ impl Linux {
 fn outcome(ending: Option<Ending<Stopped>>, machine: &Machine<IcedDecoder>) -> Outcome {
     let limit = match ending {
         None | Some(Ending::System(Stopped::Time)) => RunLimit::Time,
-        Some(Ending::System(Stopped::Kernel(end))) => return ended(end),
+        Some(Ending::System(Stopped::Kernel(end))) => return ended(end, machine.space()),
         Some(Ending::Lookahead) => return Outcome::Settled,
         Some(Ending::Exception(exception)) => return killed(&exception, machine),
         Some(Ending::Unsupported { length, mnemonic }) => {
@@ -599,12 +653,123 @@ fn rebuild(
 ///
 /// @retval `Err(NoRun)` The program cannot start.
 pub fn unpack(file: &[u8], options: &UnpackOptions) -> Result<Unpacking, NoRun> {
+    unpack_with(file, options, Observation::default())
+}
+
+/// @brief Unpacks a program as [`unpack()`] does, and writes its trace or
+/// collects its coverage.
+///
+/// The coverage has a module for the rebuilt program, so it can be opened next
+/// to it.
+///
+/// @param file Contents of the whole file.
+///
+/// @param options What it can take, and what the program receives.
+///
+/// @param observation What to write down.
+///
+/// @return What was found, which does not depend on what is written down.
+///
+/// @retval `Err(NoRun)` The program cannot start. Nothing was written.
+pub fn unpack_with(
+    file: &[u8],
+    options: &UnpackOptions,
+    observation: Observation<'_>,
+) -> Result<Unpacking, NoRun> {
     let start = Instant::now();
-    let Emulation { machine, process } = Emulation::load(file, &options.run)?;
+    let emulation = Emulation::load(file, &options.run)?;
+    let detail = observation.trace.as_ref().map(|trace| trace.detail);
+    Ok(match detail {
+        Some(Detail::Instructions) => {
+            analyse::<Everything>(file, emulation, options, observation, start)
+        }
+        Some(Detail::Blocks) => analyse::<Branches>(file, emulation, options, observation, start),
+        _ if observation.coverage => {
+            analyse::<Branches>(file, emulation, options, observation, start)
+        }
+        _ => analyse::<Quiet>(file, emulation, options, observation, start),
+    })
+}
+
+/// @brief Rebuilds the program from its start.
+///
+/// @param entry The start, if one was accepted.
+///
+/// @param options What the analysis can take.
+///
+/// @return The file.
+///
+/// @retval `Err(String)` Why there is none.
+fn rebuilt(
+    entry: Option<Session<AtEntry<IcedDecoder, Linux>>>,
+    options: &UnpackOptions,
+) -> Result<RebuiltFile, String> {
+    match entry {
+        Some(entry) => rebuild(&entry, options.max_file),
+        None if options.entry.is_some() => {
+            Err("execution did not arrive at new code in the address that was chosen".to_owned())
+        }
+        None => Err("no entry point is confirmed".to_owned()),
+    }
+}
+
+/// @brief Adds the rebuilt program to the coverage.
+///
+/// @param\[in,out\] coverage The coverage.
+///
+/// @param file The program.
+///
+/// @param address Address in memory of its first instruction.
+///
+/// @param name Its name.
+fn add_rebuilt(coverage: &mut Coverage, file: &RebuiltFile, address: u64, name: &[u8]) {
+    let Ok(elf) = tailjump_elf::parse(&file.contents) else {
+        return;
+    };
+    // Where the header says, or at some distance if it can be anywhere.
+    let bias = address.wrapping_sub(file.entry.0);
+    let segments = elf.segments().iter();
+    let parts: Vec<_> = segments
+        // What nobody can access is a hole that the program had reserved.
+        .filter(|segment| segment.kind() == SegmentKind::Load && segment.p_flags & 7 != 0)
+        .map(|segment| {
+            let start = segment.p_vaddr.wrapping_add(bias);
+            start..start.saturating_add(segment.p_memsz)
+        })
+        .collect();
+    coverage.add_view(name, &parts, address);
+}
+
+/// @brief Analyses a program that is in memory, and makes the report.
+///
+/// @param file Contents of the whole file.
+///
+/// @param emulation The program.
+///
+/// @param options What it can take.
+///
+/// @param observation What to write down.
+///
+/// @param start When it started.
+///
+/// @return What was found.
+fn analyse<L: Level>(
+    file: &[u8],
+    emulation: Emulation,
+    options: &UnpackOptions,
+    mut observation: Observation<'_>,
+    start: Instant,
+) -> Unpacking {
+    let rebuilt_name = observation.rebuilt_name.take();
+    let mut watch = Watch::<L>::new(file, &emulation, &options.run, observation);
+    let Emulation {
+        machine, process, ..
+    } = emulation;
     let system = Linux {
         process,
         own: BTreeSet::new(),
         deadline: start.checked_add(options.run.timeout),
+        mappings: Mappings::default(),
     };
     let config = Config {
         limits: options.limits,
@@ -617,7 +782,8 @@ pub fn unpack(file: &[u8], options: &UnpackOptions) -> Result<Unpacking, NoRun> 
         instructions: options.run.max_instructions,
         slice: SLICE,
     };
-    while session.run(&mut budget) == Pause::Slice && !session.system().is_late() {}
+    while session.run_with(&mut budget, &mut watch) == Pause::Slice && !session.system().is_late() {
+    }
 
     let machine = session.machine().clone();
     let process = session.system().process.clone();
@@ -632,13 +798,7 @@ pub fn unpack(file: &[u8], options: &UnpackOptions) -> Result<Unpacking, NoRun> 
         Verdict::Chosen { .. } => true,
         _ => false,
     };
-    let rebuilt = match entry.filter(|_| accepted) {
-        Some(entry) => rebuild(&entry, options.max_file),
-        None if options.entry.is_some() => {
-            Err("execution did not arrive at new code in the address that was chosen".to_owned())
-        }
-        None => Err("no entry point is confirmed".to_owned()),
-    };
+    let rebuilt = rebuilt(entry.filter(|_| accepted), options);
     let (file, no_file) = match rebuilt {
         Ok(file) => (Some(file), None),
         Err(reason) => (None, Some(reason)),
@@ -664,9 +824,23 @@ pub fn unpack(file: &[u8], options: &UnpackOptions) -> Result<Unpacking, NoRun> 
         },
         Verdict::NothingGenerated => UnpackVerdict::NothingGenerated,
     };
-    Ok(Unpacking {
+    let instructions = (outcome != timed).then_some(report.executed);
+    let Watched {
+        trace,
+        mut coverage,
+        ..
+    } = watch.finish(machine.cpu(), &outcome, instructions);
+    if let (Some(coverage), Some(file)) = (&mut coverage, &file)
+        && let UnpackVerdict::Confirmed { address, .. } | UnpackVerdict::Chosen { address, .. } =
+            verdict
+    {
+        let name = rebuilt_name.as_deref().unwrap_or(b"unpacked");
+        add_rebuilt(coverage, file, address.0, name);
+    }
+    let (trace, trace_error) = split(trace);
+    Unpacking {
         schema: "tailjump.unpack/1",
-        format: "elf64",
+        format: options.run.format(),
         os: "linux",
         arch: "x86-64",
         verdict,
@@ -678,9 +852,12 @@ pub fn unpack(file: &[u8], options: &UnpackOptions) -> Result<Unpacking, NoRun> 
         dropped_candidates: report.dropped_candidates,
         layers: report.layers.into_iter().map(Into::into).collect(),
         transitions: report.transitions.into_iter().map(Into::into).collect(),
-        instructions: (outcome != timed).then_some(report.executed),
+        instructions,
         outcome,
         unknown_system_calls: process.unknown_calls().into(),
         missing_files: process.files().missing().into(),
-    })
+        trace,
+        trace_error,
+        coverage: coverage.map(Into::into),
+    }
 }

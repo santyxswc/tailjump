@@ -1,0 +1,621 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/santyxswc/tailjump/blob/main/docs/schema/run-1.schema.json",
+  "title": "tailjump.run/1",
+  "description": "The report of `tailjump run --format json`. A new version of the program can add properties, so a reader has to ignore those that it does not know. Any other change has a new number.",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "const": "tailjump.run/1"
+    },
+    "format": {
+      "enum": [
+        "elf64",
+        "raw"
+      ],
+      "description": "The format of the file. Bare code is raw."
+    },
+    "os": {
+      "const": "linux"
+    },
+    "arch": {
+      "const": "x86-64"
+    },
+    "outcome": {
+      "$ref": "#/$defs/outcome"
+    },
+    "instructions": {
+      "description": "Instructions that were executed, or null if the time ended the run.",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "integer",
+          "description": "How many.",
+          "minimum": 0
+        }
+      ]
+    },
+    "output": {
+      "type": "array",
+      "description": "What the program wrote, in order.",
+      "items": {
+        "type": "object",
+        "description": "Bytes that it wrote to one stream.",
+        "properties": {
+          "stream": {
+            "enum": [
+              "stdout",
+              "stderr"
+            ]
+          },
+          "data": {
+            "type": "string",
+            "description": "The bytes, escaped."
+          }
+        },
+        "required": [
+          "stream",
+          "data"
+        ]
+      }
+    },
+    "unknown_system_calls": {
+      "$ref": "#/$defs/unknown_system_calls"
+    },
+    "missing_files": {
+      "$ref": "#/$defs/missing_files"
+    },
+    "system_calls": {
+      "type": "object",
+      "description": "What the program asked the kernel for.",
+      "properties": {
+        "total": {
+          "type": "integer",
+          "description": "How many calls it made.",
+          "minimum": 0
+        },
+        "calls": {
+          "type": "array",
+          "description": "The first 64 calls with each number, up to 1024, in order.",
+          "items": {
+            "type": "object",
+            "description": "A system call.",
+            "properties": {
+              "index": {
+                "type": "integer",
+                "description": "Its place among all the calls, from 1.",
+                "minimum": 0
+              },
+              "address": {
+                "$ref": "#/$defs/hex",
+                "description": "Address of the instruction."
+              },
+              "number": {
+                "type": "integer",
+                "description": "Its number.",
+                "minimum": 0
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Its name in Linux."
+              },
+              "arguments": {
+                "type": "array",
+                "description": "Its arguments. Those of a call that is not described are the six registers.",
+                "items": {
+                  "type": "object",
+                  "description": "An argument.",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "description": "Its name in the manual of Linux, or the register."
+                    },
+                    "value": {
+                      "$ref": "#/$defs/hex",
+                      "description": "The value of the register."
+                    },
+                    "text": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "What it means, escaped, or null if the value says it all."
+                    },
+                    "truncated": {
+                      "type": "boolean",
+                      "description": "It is there and true if the text has only the start."
+                    },
+                    "socket": {
+                      "type": "object",
+                      "description": "The address of a socket.",
+                      "properties": {
+                        "family": {
+                          "type": "string",
+                          "description": "inet, inet6, unix, or the number of another family."
+                        },
+                        "address": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "The address of the machine."
+                        },
+                        "port": {
+                          "description": "The port.",
+                          "oneOf": [
+                            {
+                              "type": "null"
+                            },
+                            {
+                              "type": "integer",
+                              "description": "The port.",
+                              "minimum": 0,
+                              "maximum": 65535
+                            }
+                          ]
+                        },
+                        "path": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "The path of a socket of this machine, escaped."
+                        }
+                      },
+                      "required": [
+                        "family",
+                        "address",
+                        "port",
+                        "path"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "value",
+                    "text"
+                  ]
+                }
+              },
+              "result": {
+                "description": "What it returned, or null if the program did not continue.",
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/$defs/hex"
+                  }
+                ]
+              },
+              "error": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The name of the error that it returned."
+              }
+            },
+            "required": [
+              "index",
+              "address",
+              "number",
+              "name",
+              "arguments",
+              "result",
+              "error"
+            ]
+          }
+        }
+      },
+      "required": [
+        "total",
+        "calls"
+      ]
+    },
+    "trace": {
+      "description": "The trace, if one was asked for.",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/trace"
+        }
+      ]
+    },
+    "coverage": {
+      "description": "The coverage, if it was asked for.",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/coverage"
+        }
+      ]
+    }
+  },
+  "required": [
+    "schema",
+    "format",
+    "os",
+    "arch",
+    "outcome",
+    "instructions",
+    "output",
+    "unknown_system_calls",
+    "missing_files",
+    "system_calls",
+    "trace",
+    "coverage"
+  ],
+  "$defs": {
+    "hex": {
+      "type": "string",
+      "pattern": "^0x[0-9a-f]+$",
+      "description": "A number of 64 bits in hexadecimal, without leading zeros."
+    },
+    "outcome": {
+      "description": "How the run ended.",
+      "oneOf": [
+        {
+          "type": "object",
+          "description": "The program ended by itself.",
+          "properties": {
+            "kind": {
+              "const": "exited"
+            },
+            "code": {
+              "type": "integer",
+              "description": "Its exit code.",
+              "minimum": 0,
+              "maximum": 255
+            }
+          },
+          "required": [
+            "kind",
+            "code"
+          ]
+        },
+        {
+          "type": "object",
+          "description": "The program asked for another one to take its place. The emulator does not run it.",
+          "properties": {
+            "kind": {
+              "const": "executed"
+            },
+            "path": {
+              "type": "string",
+              "description": "The path of the other program, escaped."
+            },
+            "arguments": {
+              "type": "array",
+              "description": "Its arguments, escaped. They are the first 32.",
+              "items": {
+                "type": "string"
+              }
+            },
+            "truncated": {
+              "type": "boolean",
+              "description": "Whether something of it is missing."
+            }
+          },
+          "required": [
+            "kind",
+            "path",
+            "arguments",
+            "truncated"
+          ]
+        },
+        {
+          "type": "object",
+          "description": "An exception killed the program.",
+          "properties": {
+            "kind": {
+              "const": "killed"
+            },
+            "signal": {
+              "type": "string",
+              "description": "The signal of Linux."
+            },
+            "exception": {
+              "type": "string",
+              "description": "The exception of the processor."
+            },
+            "message": {
+              "type": "string",
+              "description": "A sentence about it."
+            },
+            "address": {
+              "$ref": "#/$defs/hex",
+              "description": "Address of the instruction."
+            }
+          },
+          "required": [
+            "kind",
+            "signal",
+            "exception",
+            "message",
+            "address"
+          ]
+        },
+        {
+          "type": "object",
+          "description": "The emulator does not have an instruction.",
+          "properties": {
+            "kind": {
+              "const": "unsupported_instruction"
+            },
+            "address": {
+              "$ref": "#/$defs/hex",
+              "description": "Its address."
+            },
+            "bytes": {
+              "type": "string",
+              "description": "Its bytes in hexadecimal."
+            },
+            "mnemonic": {
+              "type": "string",
+              "description": "Its name."
+            }
+          },
+          "required": [
+            "kind",
+            "address",
+            "bytes",
+            "mnemonic"
+          ]
+        },
+        {
+          "type": "object",
+          "description": "The emulator does not have a system call, and the run was strict.",
+          "properties": {
+            "kind": {
+              "const": "unsupported_system_call"
+            },
+            "address": {
+              "$ref": "#/$defs/hex",
+              "description": "Address of the instruction."
+            },
+            "number": {
+              "type": "integer",
+              "description": "Its number.",
+              "minimum": 0
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Its name in Linux, or null if Linux does not have it."
+            },
+            "arguments": {
+              "type": "array",
+              "description": "The six registers.",
+              "items": {
+                "$ref": "#/$defs/hex"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "address",
+            "number",
+            "name",
+            "arguments"
+          ]
+        },
+        {
+          "type": "object",
+          "description": "Something reached its limit.",
+          "properties": {
+            "kind": {
+              "const": "limit"
+            },
+            "limit": {
+              "enum": [
+                "instructions",
+                "time",
+                "output",
+                "memory",
+                "mappings",
+                "tracking",
+                "layers",
+                "candidates"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "limit"
+          ]
+        },
+        {
+          "type": "object",
+          "description": "The program did nothing new for a long time. Only an analysis ends in this way.",
+          "properties": {
+            "kind": {
+              "const": "settled"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    },
+    "unknown_system_calls": {
+      "type": "object",
+      "description": "The system calls that the emulator does not have.",
+      "properties": {
+        "total": {
+          "type": "integer",
+          "description": "How many there were.",
+          "minimum": 0
+        },
+        "first": {
+          "type": "array",
+          "description": "The first 256.",
+          "items": {
+            "type": "object",
+            "description": "A system call that the emulator does not have.",
+            "properties": {
+              "address": {
+                "$ref": "#/$defs/hex",
+                "description": "Address of the instruction."
+              },
+              "number": {
+                "type": "integer",
+                "description": "Its number.",
+                "minimum": 0
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Its name in Linux, or null if Linux does not have it."
+              },
+              "arguments": {
+                "type": "array",
+                "description": "The six registers.",
+                "items": {
+                  "$ref": "#/$defs/hex"
+                }
+              }
+            },
+            "required": [
+              "address",
+              "number",
+              "name",
+              "arguments"
+            ]
+          }
+        }
+      },
+      "required": [
+        "total",
+        "first"
+      ]
+    },
+    "missing_files": {
+      "type": "object",
+      "description": "The files that the program asked for and do not exist for it.",
+      "properties": {
+        "total": {
+          "type": "integer",
+          "description": "How many times.",
+          "minimum": 0
+        },
+        "first": {
+          "type": "array",
+          "description": "The first 256 paths, escaped.",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "total",
+        "first"
+      ]
+    },
+    "trace": {
+      "type": "object",
+      "description": "The trace that was written next to the report.",
+      "properties": {
+        "schema": {
+          "const": "tailjump.trace/1"
+        },
+        "detail": {
+          "enum": [
+            "calls",
+            "blocks",
+            "instructions"
+          ]
+        },
+        "records": {
+          "type": "integer",
+          "description": "Its records.",
+          "minimum": 0
+        },
+        "bytes": {
+          "type": "integer",
+          "description": "Its bytes.",
+          "minimum": 0
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "The hash of what it says. It is not that of its bytes."
+        },
+        "cut": {
+          "type": "boolean",
+          "description": "Whether it reached its limit before the end of the run."
+        }
+      },
+      "required": [
+        "schema",
+        "detail",
+        "records",
+        "bytes",
+        "sha256",
+        "cut"
+      ]
+    },
+    "coverage": {
+      "type": "object",
+      "description": "The coverage that was written next to the report.",
+      "properties": {
+        "blocks": {
+          "type": "integer",
+          "description": "Its blocks.",
+          "minimum": 0
+        },
+        "dropped": {
+          "type": "integer",
+          "description": "Blocks that are not in the file.",
+          "minimum": 0
+        },
+        "modules": {
+          "type": "array",
+          "description": "Its modules. The first one is the program.",
+          "items": {
+            "type": "object",
+            "description": "A module.",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Its name."
+              },
+              "start": {
+                "$ref": "#/$defs/hex",
+                "description": "Its first address."
+              },
+              "end": {
+                "$ref": "#/$defs/hex",
+                "description": "The address after the last one."
+              }
+            },
+            "required": [
+              "name",
+              "start",
+              "end"
+            ]
+          }
+        }
+      },
+      "required": [
+        "blocks",
+        "dropped",
+        "modules"
+      ]
+    }
+  }
+}

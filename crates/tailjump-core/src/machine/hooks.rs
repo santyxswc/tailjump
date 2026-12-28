@@ -102,6 +102,9 @@ pub enum TransferKind {
 pub struct Transfer {
     /// @brief Address of the branch.
     pub from: u64,
+    /// @brief Size of the branch in bytes. What was executed in a row ends
+    /// where it does.
+    pub length: u8,
     /// @brief Address of the instruction that comes now. Nothing says yet that
     /// it can be executed.
     pub to: u64,

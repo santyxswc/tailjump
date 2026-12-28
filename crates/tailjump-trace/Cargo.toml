@@ -1,0 +1,21 @@
+[package]
+name = "tailjump-trace"
+description = "Execution traces and coverage for the tailjump x86-64 emulator: an event model, a bounded JSON Lines writer and reader, and a drcov exporter"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme = "README.md"
+keywords = ["trace", "coverage", "drcov", "emulator", "no-std"]
+categories = ["no-std", "emulators"]
+
+[dependencies]
+tailjump-core = { workspace = true }
+
+[dev-dependencies]
+tailjump-decode-iced = { workspace = true }
+
+[lints]
+workspace = true

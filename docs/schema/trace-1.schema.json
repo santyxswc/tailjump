@@ -1,0 +1,429 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/santyxswc/tailjump/blob/main/docs/schema/trace-1.schema.json",
+  "title": "tailjump.trace/1",
+  "description": "One line of a file of `tailjump run --trace`, in JSON Lines. The first record is `start` and the last one is `end`, or `cut` if the trace reached its limit. A new version of the program can add properties, so a reader has to ignore those that it does not know. Any other change has a new number.",
+  "oneOf": [
+    {
+      "type": "object",
+      "description": "What was run and how.",
+      "properties": {
+        "type": {
+          "const": "start"
+        },
+        "schema": {
+          "const": "tailjump.trace/1"
+        },
+        "detail": {
+          "enum": [
+            "calls",
+            "blocks",
+            "instructions"
+          ]
+        },
+        "format": {
+          "type": "string",
+          "description": "elf64 or raw."
+        },
+        "os": {
+          "type": "string",
+          "description": "The operating system."
+        },
+        "arch": {
+          "type": "string",
+          "description": "The processor."
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "The hash of the file."
+        },
+        "size": {
+          "type": "integer",
+          "description": "Its size.",
+          "minimum": 0
+        },
+        "program": {
+          "type": "string",
+          "description": "The path that the program sees, escaped."
+        },
+        "entry": {
+          "$ref": "#/$defs/hex",
+          "description": "The first instruction."
+        },
+        "seed": {
+          "$ref": "#/$defs/hex",
+          "description": "The seed of the random bytes. It is not there if there is none."
+        },
+        "limits": {
+          "type": "object",
+          "description": "What the run could take.",
+          "properties": {
+            "instructions": {
+              "type": "integer",
+              "description": "Instructions.",
+              "minimum": 0
+            },
+            "memory": {
+              "type": "integer",
+              "description": "Bytes of memory.",
+              "minimum": 0
+            },
+            "output": {
+              "type": "integer",
+              "description": "Bytes of output.",
+              "minimum": 0
+            },
+            "trace": {
+              "type": "integer",
+              "description": "Bytes of this file.",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "instructions",
+            "memory",
+            "output",
+            "trace"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "schema",
+        "detail",
+        "format",
+        "os",
+        "arch",
+        "sha256",
+        "size",
+        "program",
+        "entry",
+        "limits"
+      ]
+    },
+    {
+      "type": "object",
+      "description": "Memory was mapped. Those before the first instruction are the program as it was loaded.",
+      "properties": {
+        "type": {
+          "const": "map"
+        },
+        "start": {
+          "$ref": "#/$defs/hex",
+          "description": "The first address."
+        },
+        "end": {
+          "$ref": "#/$defs/hex",
+          "description": "The address after the last one."
+        },
+        "permissions": {
+          "type": "string",
+          "description": "Three letters, as in /proc/PID/maps: r, w and x, or a hyphen."
+        },
+        "source": {
+          "type": "string",
+          "description": "program, file or anonymous."
+        },
+        "offset": {
+          "$ref": "#/$defs/hex",
+          "description": "Where it starts in the file."
+        }
+      },
+      "required": [
+        "type",
+        "start",
+        "end",
+        "permissions",
+        "source"
+      ]
+    },
+    {
+      "type": "object",
+      "description": "Memory was unmapped.",
+      "properties": {
+        "type": {
+          "const": "unmap"
+        },
+        "start": {
+          "$ref": "#/$defs/hex",
+          "description": "The first address."
+        },
+        "end": {
+          "$ref": "#/$defs/hex",
+          "description": "The address after the last one."
+        }
+      },
+      "required": [
+        "type",
+        "start",
+        "end"
+      ]
+    },
+    {
+      "type": "object",
+      "description": "Memory has other permissions.",
+      "properties": {
+        "type": {
+          "const": "protect"
+        },
+        "start": {
+          "$ref": "#/$defs/hex",
+          "description": "The first address."
+        },
+        "end": {
+          "$ref": "#/$defs/hex",
+          "description": "The address after the last one."
+        },
+        "permissions": {
+          "type": "string",
+          "description": "Three letters, as in /proc/PID/maps: r, w and x, or a hyphen."
+        }
+      },
+      "required": [
+        "type",
+        "start",
+        "end",
+        "permissions"
+      ]
+    },
+    {
+      "type": "object",
+      "description": "Instructions that were executed in a row, the first time that they were.",
+      "properties": {
+        "type": {
+          "const": "block"
+        },
+        "address": {
+          "$ref": "#/$defs/hex",
+          "description": "The first one."
+        },
+        "size": {
+          "type": "integer",
+          "description": "Their bytes.",
+          "minimum": 0
+        },
+        "exit": {
+          "enum": [
+            "jump",
+            "conditional",
+            "call",
+            "return",
+            "system_call",
+            "end"
+          ],
+          "description": "What came after them."
+        },
+        "to": {
+          "$ref": "#/$defs/hex",
+          "description": "Where the branch went the first time."
+        }
+      },
+      "required": [
+        "type",
+        "address",
+        "size",
+        "exit"
+      ]
+    },
+    {
+      "type": "object",
+      "description": "An instruction that was executed.",
+      "properties": {
+        "type": {
+          "const": "instruction"
+        },
+        "address": {
+          "$ref": "#/$defs/hex",
+          "description": "Its address."
+        },
+        "bytes": {
+          "type": "string",
+          "pattern": "^([0-9a-f]{2})+$",
+          "description": "Its bytes."
+        },
+        "times": {
+          "type": "integer",
+          "description": "How many times in a row, if it is not one.",
+          "minimum": 0
+        },
+        "registers": {
+          "type": "object",
+          "description": "The registers that changed, with their new values. Those of 128 bits, xmm0 to xmm15, are one number whose lowest byte is the first one in memory.",
+          "additionalProperties": {
+            "$ref": "#/$defs/hex"
+          }
+        },
+        "write": {
+          "type": "object",
+          "description": "The memory that it wrote.",
+          "properties": {
+            "address": {
+              "$ref": "#/$defs/hex",
+              "description": "The first byte."
+            },
+            "length": {
+              "type": "integer",
+              "description": "How many bytes.",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "address",
+            "length"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "address",
+        "bytes"
+      ]
+    },
+    {
+      "type": "object",
+      "description": "A system call, after it was answered.",
+      "properties": {
+        "type": {
+          "const": "system_call"
+        },
+        "address": {
+          "$ref": "#/$defs/hex",
+          "description": "Address of the instruction."
+        },
+        "number": {
+          "type": "integer",
+          "description": "Its number.",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string",
+          "description": "Its name in Linux."
+        },
+        "arguments": {
+          "type": "array",
+          "description": "Its arguments.",
+          "items": {
+            "type": "object",
+            "description": "An argument.",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Its name."
+              },
+              "value": {
+                "$ref": "#/$defs/hex",
+                "description": "The value of the register."
+              },
+              "text": {
+                "type": "string",
+                "description": "What it means, escaped."
+              }
+            },
+            "required": [
+              "name",
+              "value"
+            ]
+          }
+        },
+        "result": {
+          "$ref": "#/$defs/hex",
+          "description": "What it returned. It is not there if the program did not continue."
+        },
+        "error": {
+          "type": "string",
+          "description": "The name of the error."
+        }
+      },
+      "required": [
+        "type",
+        "address",
+        "number",
+        "arguments"
+      ]
+    },
+    {
+      "type": "object",
+      "description": "An exception that ended the program.",
+      "properties": {
+        "type": {
+          "const": "exception"
+        },
+        "address": {
+          "$ref": "#/$defs/hex",
+          "description": "Address of the instruction."
+        },
+        "name": {
+          "type": "string",
+          "description": "Its name."
+        },
+        "message": {
+          "type": "string",
+          "description": "A sentence about it."
+        }
+      },
+      "required": [
+        "type",
+        "address",
+        "name",
+        "message"
+      ]
+    },
+    {
+      "type": "object",
+      "description": "The run ended.",
+      "properties": {
+        "type": {
+          "const": "end"
+        },
+        "outcome": {
+          "type": "string",
+          "description": "The kind of outcome, as in the report."
+        },
+        "code": {
+          "type": "integer",
+          "description": "The exit code of the program.",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "string",
+          "description": "The limit that was reached."
+        },
+        "instructions": {
+          "type": "integer",
+          "description": "Instructions that were executed. It is not there if the time ended the run.",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "type",
+        "outcome"
+      ]
+    },
+    {
+      "type": "object",
+      "description": "The trace reached its limit, and the run went on without it.",
+      "properties": {
+        "type": {
+          "const": "cut"
+        },
+        "limit": {
+          "type": "integer",
+          "description": "The limit in bytes.",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "type",
+        "limit"
+      ]
+    }
+  ],
+  "$defs": {
+    "hex": {
+      "type": "string",
+      "pattern": "^0x[0-9a-f]+$",
+      "description": "A number of 64 bits in hexadecimal, without leading zeros."
+    }
+  }
+}

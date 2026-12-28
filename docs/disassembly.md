@@ -1,6 +1,6 @@
 # Disassembly
 
-`tailjump disasm FILE` prints the instructions of a program as they would be in memory after the Linux kernel loaded it. It executes nothing. This document says what the listing shows, how it was compared with `objdump`, and what it does not prove.
+`tailjump disasm FILE` prints the instructions of a program as they would be in memory after the Linux kernel loaded it. It executes nothing. With `--raw` the file is bare code, such as shellcode, at the address of `--base`. This document says what the listing shows, how it was compared with `objdump`, and what it does not prove.
 
 ## What is disassembled
 

@@ -17,6 +17,7 @@ tailjump-core = { path = "../crates/tailjump-core" }
 tailjump-decode-iced = { path = "../crates/tailjump-decode-iced" }
 tailjump-elf = { path = "../crates/tailjump-elf" }
 tailjump-linux = { path = "../crates/tailjump-linux" }
+tailjump-trace = { path = "../crates/tailjump-trace" }
 tailjump-unpack = { path = "../crates/tailjump-unpack" }
 tailjump-unpack-elf = { path = "../crates/tailjump-unpack-elf" }
 
@@ -93,6 +94,13 @@ bench = false
 [[bin]]
 name = "unpack"
 path = "fuzz_targets/unpack.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "trace"
+path = "fuzz_targets/trace.rs"
 test = false
 doc = false
 bench = false

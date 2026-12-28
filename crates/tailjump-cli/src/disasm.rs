@@ -11,7 +11,7 @@
 
 use std::io::{self, Write};
 
-use tailjump::{Line, NoListing, Program, SkipReason, Stop, Summary, SweepOptions};
+use tailjump::{Line, NoListing, Program, RawCode, SkipReason, Stop, Summary, SweepOptions};
 
 use crate::args::{DisasmOptions, Format};
 use crate::exit::Exit;
@@ -34,7 +34,13 @@ pub fn run(options: &DisasmOptions) -> Exit {
         Ok(input) => input,
         Err(exit) => return exit,
     };
-    let program = match Program::load(&file) {
+    let base = options.base.unwrap_or(RawCode::default().base);
+    let loaded = if options.raw {
+        Program::load_raw(&file, base)
+    } else {
+        Program::load(&file)
+    };
+    let program = match loaded {
         Ok(program) => program,
         Err(error) => return explain(&name, &error, options.format),
     };
@@ -99,6 +105,7 @@ fn explain(name: &str, error: &NoListing, format: Format) -> Exit {
             "would be killed by Linux while loading".to_owned(),
             Exit::Refused,
         ),
+        NoListing::RawCode { .. } => ("cannot be placed in memory".to_owned(), Exit::Usage),
         // The enum is open. The other reason is the entry point.
         _ => ("cannot be started".to_owned(), Exit::Refused),
     };

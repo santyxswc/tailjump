@@ -23,7 +23,8 @@ use tailjump_core::inst::{
     Condition, DecodeError, Decoder, Gpr, Inst, Mnemonic, Operand, Repeat, Width,
 };
 use tailjump_core::machine::{
-    After, Before, Budget, Events, Exhausted, Exit, Hooks, Machine, Transfer, TransferKind, Write,
+    After, Before, Both, Budget, Events, Exhausted, Exit, Hooks, Machine, Stopped, Transfer,
+    TransferKind, Write,
 };
 use tailjump_core::mem::{Limit, Limits, PageId, Permissions};
 
@@ -536,4 +537,60 @@ fn a_machine_is_described_without_its_content() {
     let _ = machine.run(&mut Budget::new(1), &mut ());
     let text = format!("{machine:?}");
     assert!(text.contains("executed: 1"), "{text}");
+}
+
+#[test]
+fn two_observers_see_what_each_one_would_see_alone() {
+    let to = START + 2 * NEXT;
+    let program = [call(to), nop(), store(DATA), syscall()];
+    let mut alone = Watch::new(Events::NONE);
+    assert_eq!(
+        machine(&program).run(&mut plenty(), &mut alone),
+        Exit::Syscall
+    );
+
+    // The second one does not want the other events, and panics if it gets one.
+    let (mut watch, mut branches) = (Watch::new(Events::NONE), Branches::default());
+    let mut both = Both::new(&mut watch, &mut branches);
+    let exit = machine(&program).run(&mut plenty(), &mut both);
+    assert_eq!(exit, Exit::Syscall);
+    assert_eq!(both.take(), (None, None));
+    assert_eq!(watch.seen, alone.seen);
+    assert_eq!(branches.0.len(), 1);
+    assert_eq!(u64::from(branches.0[0].length), NEXT);
+}
+
+#[test]
+fn the_events_of_two_observers_are_those_of_either() {
+    type Pair<'a, A, B> = Both<'a, A, B>;
+    assert_eq!(<Pair<'_, (), ()> as Hooks>::EVENTS, Events::NONE);
+    assert_eq!(<Pair<'_, Branches, ()> as Hooks>::EVENTS, Events::TRANSFER);
+    assert_eq!(<Pair<'_, (), Branches> as Hooks>::EVENTS, Events::TRANSFER);
+    assert_eq!(<Pair<'_, Branches, Watch> as Hooks>::EVENTS, Events::ALL);
+}
+
+#[test]
+fn a_stop_of_one_observer_does_not_hide_the_event_from_the_other() {
+    let mut machine = machine(&[store(DATA), nop()]);
+    let mut first = Watch::new(Events::BEFORE.union(Events::WRITE));
+    let mut second = Watch::new(Events::AFTER);
+    let mut budget = plenty();
+
+    let mut both = Both::new(&mut first, &mut second);
+    assert_eq!(machine.run(&mut budget, &mut both), Exit::Hook(Stopped));
+    assert_eq!(both.take(), (Some('b'), None));
+    assert_eq!(
+        (first.letters(), second.letters()),
+        ("b".into(), "b".into())
+    );
+
+    // Both ask for a stop in one instruction, at different events of it. It is
+    // not announced again to any of them.
+    let mut both = Both::new(&mut first, &mut second);
+    assert_eq!(machine.run(&mut budget, &mut both), Exit::Hook(Stopped));
+    assert_eq!(both.take(), (Some('w'), Some('a')));
+    assert_eq!(
+        (first.letters(), second.letters()),
+        ("wa".into(), "wa".into())
+    );
 }

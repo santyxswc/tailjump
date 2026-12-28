@@ -1,0 +1,13 @@
+{"type":"start","schema":"tailjump.trace/1","detail":"instructions","format":"elf64","os":"linux","arch":"x86-64","sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","size":3,"program":"/home/user/program","entry":"0x401000","limits":{"instructions":500,"memory":4096,"output":100,"trace":1048576}}
+{"type":"map","start":"0x400000","end":"0x402000","permissions":"r-x","source":"program","offset":"0x0"}
+{"type":"map","start":"0x70000000","end":"0x70001000","permissions":"---","source":"anonymous"}
+{"type":"protect","start":"0x70000000","end":"0x70001000","permissions":"rwx"}
+{"type":"instruction","address":"0x401000","bytes":"b83c000000","registers":{"rax":"0x3c","r15":"0xffffffffffffffff","xmm1":"0x1","xmm15":"0xffffffffffffffffffffffffffffff00"}}
+{"type":"instruction","address":"0x401005","bytes":"f3a4","times":4096,"write":{"address":"0x70000000","length":4096}}
+{"type":"block","address":"0x401000","size":12,"exit":"jump","to":"0x70000000"}
+{"type":"block","address":"0x70000000","size":2,"exit":"system_call"}
+{"type":"system_call","address":"0x70000000","number":2,"name":"open","arguments":[{"name":"path","value":"0x401100","text":"/etc/\"\\x1b\u00e9\ud83d\ude00\u000a"},{"name":"flags","value":"0x0"}],"result":"0xfffffffffffffffe","error":"ENOENT"}
+{"type":"system_call","address":"0x70000000","number":9999,"arguments":[]}
+{"type":"unmap","start":"0x70000000","end":"0x70001000"}
+{"type":"exception","address":"0x0","name":"page_fault","message":"nothing is mapped at 0x0"}
+{"type":"end","outcome":"exited","code":3,"instructions":2}

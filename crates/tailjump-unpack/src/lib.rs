@@ -54,6 +54,7 @@ pub mod session;
 mod shadow;
 mod tracker;
 mod verdict;
+mod watcher;
 
 pub use candidate::{Candidate, Departure, Standing};
 pub use dump::{Dump, DumpTooLarge, Piece, Rebuilder, Region};
@@ -61,6 +62,7 @@ pub use layer::{Layer, LayerRegion, LayerSummary, Transition};
 pub use limits::{AnalysisLimit, AnalysisLimits};
 pub use session::{Config, Effects, Ending, Pause, Report, Session, System};
 pub use verdict::{Doubt, PackerType, Verdict};
+pub use watcher::Watcher;
 
 /// @brief Makes the example of the README a doctest.
 #[cfg(doctest)]

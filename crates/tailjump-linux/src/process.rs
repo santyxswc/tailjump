@@ -11,6 +11,9 @@
 
 use alloc::vec::Vec;
 
+use tailjump_core::cpu::Cpu;
+use tailjump_core::inst::Gpr;
+
 use crate::binfmt::Layout;
 use crate::clock::Clock;
 use crate::descriptors::Descriptors;
@@ -126,6 +129,29 @@ pub struct Call {
 }
 
 impl Call {
+    /// @brief Reads the call that a program is making.
+    ///
+    /// @param cpu The registers, after `syscall`.
+    ///
+    /// @return The call.
+    #[must_use]
+    pub fn of(cpu: &Cpu) -> Self {
+        // The bytes in memory order, so the first four are EAX.
+        let [a, b, c, d, ..] = cpu.gpr(Gpr::Rax).to_le_bytes();
+        Self {
+            number: u32::from_le_bytes([a, b, c, d]),
+            arguments: [
+                cpu.gpr(Gpr::Rdi),
+                cpu.gpr(Gpr::Rsi),
+                cpu.gpr(Gpr::Rdx),
+                cpu.gpr(Gpr::R10),
+                cpu.gpr(Gpr::R8),
+                cpu.gpr(Gpr::R9),
+            ],
+            next: cpu.rip(),
+        }
+    }
+
     /// @brief Gives the address of the `syscall` instruction.
     ///
     /// @return The address. The instruction has two bytes.

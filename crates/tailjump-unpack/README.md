@@ -9,6 +9,7 @@ Finds where a packed program really starts, inside the [tailjump](https://github
 * **Snapshots.** The state of the program at the best candidates is kept, and the run goes on to see what happens after them.
 * **Evidence.** Strategies look for evidence about each candidate. The verdict is `Confirmed` with two pieces that are independent, and `Inconclusive` with a reason otherwise. The report has all of it.
 * **Dump.** The memory at the chosen moment. The program has not executed anything.
+* **Watcher.** Somebody else can see the same run, for a trace or its coverage. Without one there is no code for it.
 
 The crate knows no file format and no operating system. [`tailjump-unpack-elf`](https://crates.io/crates/tailjump-unpack-elf) has the evidence that a Linux program leaves and makes an ELF file from the dump. Whoever implements `System` answers the system calls.
 

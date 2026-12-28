@@ -173,6 +173,7 @@ dependencies = [
  "tailjump-decode-iced",
  "tailjump-elf",
  "tailjump-linux",
+ "tailjump-trace",
  "tailjump-unpack",
  "tailjump-unpack-elf",
 ]
@@ -203,6 +204,7 @@ dependencies = [
  "tailjump-decode-iced",
  "tailjump-elf",
  "tailjump-linux",
+ "tailjump-trace",
  "tailjump-unpack",
  "tailjump-unpack-elf",
 ]
@@ -213,6 +215,13 @@ version = "0.4.0"
 dependencies = [
  "tailjump-core",
  "tailjump-elf",
+]
+
+[[package]]
+name = "tailjump-trace"
+version = "0.4.0"
+dependencies = [
+ "tailjump-core",
 ]
 
 [[package]]
