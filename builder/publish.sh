@@ -32,6 +32,13 @@ trusted_environment=crates-io
 # A new crate can be created every ten minutes once the first five are used.
 new_crate_wait=630
 attempts=10
+waits=0
+
+# The crates of a release need each other, and the ones that were published a
+# moment ago are younger than the least age that .cargo/config.toml asks of a
+# dependency. That rule is for the code of others. The lock file still holds
+# every other dependency to its version.
+export CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow
 
 # Prints the usage text.
 usage() {
@@ -152,26 +159,22 @@ published() {
 # Runs cargo on what is left to publish until it works. The arguments are a
 # directory and a cargo command line. Publication is not atomic and the
 # registry limits how often an account creates crates, so a failure that only
-# asks to wait is waited for.
+# asks to wait is waited for. Returns 2 after such a wait: some crates of the
+# command may be on the registry by then, so the caller decides what is left.
 publish_with_patience() {
     directory=$1
     shift
-    attempt=1
-    while :; do
-        if (cd "$directory" && "$@") >"$tmp/log" 2>&1; then
-            cat "$tmp/log"
-            return 0
-        fi
+    if (cd "$directory" && "$@") >"$tmp/log" 2>&1; then
         cat "$tmp/log"
-        [ "$attempt" -lt "$attempts" ] || die "gave up after $attempts attempts"
-        attempt=$((attempt + 1))
-        if grep -q 'too many new crates' "$tmp/log"; then
-            echo "publish: the registry asks to wait, trying again in $new_crate_wait seconds"
-            sleep "$new_crate_wait"
-        else
-            return 1
-        fi
-    done
+        return 0
+    fi
+    cat "$tmp/log"
+    grep -q 'too many new crates' "$tmp/log" || return 1
+    waits=$((waits + 1))
+    [ "$waits" -le "$attempts" ] || die "the registry asked to wait more than $attempts times"
+    echo "publish: the registry asks to wait, trying again in $new_crate_wait seconds"
+    sleep "$new_crate_wait"
+    return 2
 }
 
 # Packages the crates of a workspace and writes them with their checksums.
@@ -218,14 +221,18 @@ publish() {
         # The crates were built from these sources by a job that has no
         # token. Here nothing is compiled, so no code of a dependency runs
         # next to the token.
-        if publish_with_patience "$src" cargo publish --locked --no-verify "$@"; then
-            return 0
-        fi
+        status=0
+        publish_with_patience "$src" cargo publish --locked --no-verify "$@" || status=$?
+        [ "$status" -ne 0 ] || return 0
         # A crate of the set may have been published before the failure, and
-        # the index may take a moment to show it.
-        [ "$round" -lt 3 ] || die "cargo publish keeps failing"
-        round=$((round + 1))
-        sleep 60
+        # the index may take a moment to show it. After a wait that the
+        # registry asked for, what is left is tried again without counting it
+        # as a failure.
+        if [ "$status" -ne 2 ]; then
+            [ "$round" -lt 3 ] || die "cargo publish keeps failing"
+            round=$((round + 1))
+            sleep 60
+        fi
     done
 }
 
@@ -290,8 +297,12 @@ reserve() {
             (cd "$directory" && cargo package)
             continue
         fi
-        publish_with_patience "$directory" cargo publish --no-verify ||
-            die "cannot publish $name"
+        while :; do
+            status=0
+            publish_with_patience "$directory" cargo publish --no-verify || status=$?
+            [ "$status" -eq 2 ] || break
+        done
+        [ "$status" -eq 0 ] || die "cannot publish $name"
     done <"$list"
 }
 
