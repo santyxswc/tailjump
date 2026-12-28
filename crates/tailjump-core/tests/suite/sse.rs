@@ -205,6 +205,35 @@ fn operations_with_a_constant() {
 }
 
 #[test]
+fn shifts_of_each_element() {
+    use Mnemonic::{Pslld, Psrld};
+    for (name, count, result) in [
+        (Pslld, 0, A),
+        (Pslld, 8, 0x0e0d_0c00_0a09_0800_0605_0400_0201_0000),
+        (Pslld, 32, 0),
+        (Pslld, 255, 0),
+        (Psrld, 0, A),
+        (Psrld, 8, 0x000f_0e0d_000b_0a09_0007_0605_0003_0201),
+        (Psrld, 32, 0),
+        (Psrld, 255, 0),
+    ] {
+        let mut machine = machine();
+        machine.run(&inst(name, W128, &[vector(1), Operand::Imm(count)]));
+        assert_eq!(machine.cpu.xmm(xmm(1)), result, "{name} {count}");
+        // The number is the lower half, and the rest does not matter.
+        let by = u128::from(count.unsigned_abs());
+        poke(&mut machine, DATA, by | 7 << 64);
+        machine.cpu.set_xmm(xmm(1), A);
+        machine.run(&inst(name, W128, &[vector(1), fixed(DATA, W128)]));
+        assert_eq!(machine.cpu.xmm(xmm(1)), result, "{name} {count}");
+        // All of its 64 bits count.
+        machine.cpu.set_xmm(xmm(3), 1 << 32);
+        machine.run(&inst(name, W128, &[vector(1), vector(3)]));
+        assert_eq!(machine.cpu.xmm(xmm(1)), 0);
+    }
+}
+
+#[test]
 fn copies_of_128_bits() {
     for name in [Mnemonic::Movdqa, Mnemonic::Movdqu] {
         let mut machine = machine();
@@ -379,6 +408,8 @@ fn a_vector_in_the_wrong_place_is_not_supported() {
         (Mnemonic::Movhps, W64, vec![vector(1), vector(2)]),
         (Mnemonic::Pshufd, W128, vec![vector(1), vector(2)]),
         (Mnemonic::Psrldq, W128, vec![small, imm]),
+        (Mnemonic::Pslld, W128, vec![small, imm]),
+        (Mnemonic::Psrld, W128, vec![vector(1), small]),
     ] {
         let error = machine().refuse(&inst(name, width, &operands));
         assert!(matches!(error, StepError::Unsupported { .. }), "{name}");

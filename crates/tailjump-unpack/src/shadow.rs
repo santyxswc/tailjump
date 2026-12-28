@@ -97,11 +97,13 @@ pub(crate) struct Full;
 
 /// @brief The last instruction that wrote bytes of a layer in a page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Writer {
+pub(crate) struct Writer {
     /// @brief The layer of the bytes.
     layer: u8,
     /// @brief Address of the instruction.
-    instruction: u64,
+    pub instruction: u64,
+    /// @brief The epoch in which it wrote them.
+    pub epoch: u16,
 }
 
 /// @brief What is known about the bytes of a page.
@@ -154,13 +156,11 @@ impl Shadow {
 
     /// @brief Records a write.
     ///
-    /// @param offset Position of the first byte.
-    ///
-    /// @param length Number of bytes.
+    /// @param place Position of the first byte, and number of bytes.
     ///
     /// @param layer The layer that they have now.
     ///
-    /// @param instruction Address of who wrote them.
+    /// @param writer Address of who wrote them, and the current epoch.
     ///
     /// @param frames The frames.
     ///
@@ -169,10 +169,9 @@ impl Shadow {
     #[inline]
     pub fn write(
         &mut self,
-        offset: usize,
-        length: usize,
+        (offset, length): (usize, usize),
         layer: u8,
-        instruction: u64,
+        (instruction, epoch): (u64, u16),
         frames: &Frames,
     ) -> u8 {
         self.refresh(frames);
@@ -185,7 +184,11 @@ impl Shadow {
             *byte = layer | FRESH;
         }
         if let Some(writer) = self.writers.get_mut(usize::from(layer & 3)) {
-            *writer = Some(Writer { layer, instruction });
+            *writer = Some(Writer {
+                layer,
+                instruction,
+                epoch,
+            });
         }
         lost
     }
@@ -194,13 +197,13 @@ impl Shadow {
     ///
     /// @param layer The layer.
     ///
-    /// @return Its address, or `None` if it is not known.
-    pub fn writer(&self, layer: u8) -> Option<u64> {
+    /// @return The instruction, or `None` if it is not known.
+    pub fn writer(&self, layer: u8) -> Option<Writer> {
         self.writers
             .iter()
             .flatten()
             .find(|writer| writer.layer == layer)
-            .map(|writer| writer.instruction)
+            .copied()
     }
 
     /// @brief Gives the epoch in which a byte was executed for the first time.

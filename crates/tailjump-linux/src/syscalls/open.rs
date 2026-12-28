@@ -15,12 +15,13 @@ use super::{Answer, Context, SystemCall, user};
 use crate::descriptors::{Descriptor, Mode, OpenFile};
 use crate::errno::Errno;
 use crate::files::PATH_MAX;
+use crate::proc;
 
 /// @brief The entry of the table.
 pub const CALL: SystemCall = SystemCall {
     number: 2,
-    support: "the program, `/proc/self/exe` and the files that were given, to read; \
-              nothing else exists",
+    support: "the program, `/proc/self/exe`, `/proc/self/status` and the files that were \
+              given, to read; nothing else exists",
     run,
 };
 
@@ -85,32 +86,55 @@ pub(super) fn path(context: &Context<'_>, address: u64) -> Result<Vec<u8>, Errno
 /// @return The descriptor, or why there is none.
 pub(super) fn open(context: &mut Context<'_>, path: &[u8], flags: u64) -> Answer {
     let has = |flag| flags & flag != 0;
-    let process = &mut *context.process;
-    process.descriptors.next()?;
-    let node = process.files.look_up(path)?;
+    context.process.descriptors.next()?;
+    let made = made(context, path);
+    let node = match &made {
+        Some(_) => None,
+        None => Some(context.process.files.look_up(path)?),
+    };
+    let link = node.as_ref().is_some_and(|node| node.link.is_some());
+    let running = node.as_ref().is_some_and(|node| node.running);
     if has(PATH) {
         if has(DIRECTORY) {
             return Err(Errno::Enotdir.into());
         }
     } else if has(CREATE) && has(EXCLUSIVE) {
         return Err(Errno::Eexist.into());
-    } else if has(NO_FOLLOW) && node.link.is_some() {
+    } else if has(NO_FOLLOW) && link {
         return Err(Errno::Eloop.into());
     } else if has(DIRECTORY) {
         return Err(Errno::Enotdir.into());
     } else if flags & 0b11 != 0 || has(TRUNCATE) {
-        let error = if node.running {
+        let error = if running {
             Errno::Etxtbsy
         } else {
             Errno::Eacces
         };
         return Err(error.into());
     }
-    let number = process.descriptors.open(Descriptor::File(OpenFile {
-        object: node.object,
+    let holds = made.is_some();
+    let object = match node {
+        Some(node) => node.object,
+        None => context.space.create_object(&made.unwrap_or_default())?,
+    };
+    let file = Descriptor::File(OpenFile {
+        object,
         position: 0,
         mode: if has(PATH) { Mode::Path } else { Mode::Read },
-        holds: false,
-    }))?;
-    Ok(number)
+        holds,
+    });
+    Ok(context.process.descriptors.open(file)?)
+}
+
+/// @brief Makes a file of `/proc`, if the path leads to one and nobody gave
+/// another file for it.
+///
+/// @param context What a system call receives.
+///
+/// @param path What the program gave.
+///
+/// @return Its contents now, or `None`.
+pub(super) fn made(context: &Context<'_>, path: &[u8]) -> Option<Vec<u8>> {
+    let clean = context.process.files.vacant(path)?;
+    proc::contents(&clean, context.process)
 }

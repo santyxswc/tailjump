@@ -182,7 +182,7 @@ conformant=0
 packed=0
 x87=0
 plain=0
-for program in strings errors stack calls process; do
+for program in strings errors stack calls process generates generates-pie; do
     conform "$out/conformance/$program"
 done
 conform "$out/conformance/stack" one 'two words' '' ../../three

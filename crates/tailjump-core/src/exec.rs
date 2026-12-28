@@ -294,7 +294,13 @@ impl Executor<'_> {
             Mnemonic::Dec => self.modify(alu::dec),
             Mnemonic::Div => self.divide(alu::div),
             Mnemonic::Divss => self.divide_scalars(),
-            Mnemonic::Endbr64 | Mnemonic::Nop => Ok(Flow::Next),
+            // Every access ends before the next one starts, so there is nothing
+            // to wait for.
+            Mnemonic::Endbr64
+            | Mnemonic::Lfence
+            | Mnemonic::Mfence
+            | Mnemonic::Nop
+            | Mnemonic::Sfence => Ok(Flow::Next),
             Mnemonic::Hlt => Err(Exception::GeneralProtection(Protection::Privileged).into()),
             Mnemonic::Idiv => self.divide(alu::idiv),
             Mnemonic::Imul => self.imul(),
@@ -340,7 +346,9 @@ impl Executor<'_> {
             Mnemonic::Pop => self.pop(),
             Mnemonic::Por => self.packed(packed::por),
             Mnemonic::Pshufd => self.packed_by(packed::pshufd),
+            Mnemonic::Pslld => self.shift_elements(packed::pslld),
             Mnemonic::Pslldq => self.shift_vector(packed::pslldq),
+            Mnemonic::Psrld => self.shift_elements(packed::psrld),
             Mnemonic::Psrldq => self.shift_vector(packed::psrldq),
             Mnemonic::Psubb => self.packed(packed::psubb),
             Mnemonic::Punpckhbw => self.packed(packed::punpckhbw),

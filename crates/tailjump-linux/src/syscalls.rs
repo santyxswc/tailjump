@@ -70,6 +70,7 @@ mod open;
 mod openat;
 mod pread64;
 mod prlimit64;
+mod ptrace;
 mod read;
 mod readlink;
 mod readv;
@@ -88,6 +89,7 @@ use tailjump_core::cpu::Cpu;
 use tailjump_core::inst::Gpr;
 use tailjump_core::mem::{AddressSpace, Limit, ObjectError};
 
+pub(crate) use identity::{PARENT_PID, PID};
 pub use names::name;
 
 use crate::effects::{Effects, Observer};
@@ -238,6 +240,7 @@ pub static TABLE: &[SystemCall] = &[
     readlink::CALL,
     clock::DAY,
     prlimit64::OLD,
+    ptrace::CALL,
     identity::USER_ID,
     identity::GROUP_ID,
     identity::EFFECTIVE_USER_ID,

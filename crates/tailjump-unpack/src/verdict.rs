@@ -13,17 +13,21 @@ use alloc::collections::BTreeSet;
 use core::fmt;
 
 use crate::candidate::{Candidate, Standing};
-use crate::evidence::Group;
+use crate::evidence::{Group, OVERTAKEN};
 use crate::tracker::Tracker;
 
 /// @brief Why the best candidate is not confirmed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Doubt {
-    /// @brief There is no evidence of two different groups.
+    /// @brief There is no evidence of two different groups, or none says that a
+    /// program starts ([`Group::is_about_starting`]).
     LittleEvidence,
     /// @brief Another candidate has the same score.
     Tie,
+    /// @brief What was seen later contradicts its evidence: execution went on to
+    /// another place where a program could start, and did not come back.
+    Contradicted,
     /// @brief The snapshot of that moment was dropped, so it cannot be dumped.
     NoSnapshot,
     /// @brief The analysis is not over.
@@ -38,8 +42,11 @@ impl fmt::Display for Doubt {
     /// @return The result of writing.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::LittleEvidence => "there are no two independent pieces of evidence",
+            Self::LittleEvidence => "there are no two independent pieces of evidence with one about how a program starts",
             Self::Tie => "another candidate has the same score",
+            Self::Contradicted => {
+                "execution went on for good to another place where a program could start"
+            }
             Self::NoSnapshot => "the state of the program at that moment was not kept",
             Self::Unfinished => "the analysis is not over",
         })
@@ -122,10 +129,16 @@ pub(crate) fn decide(candidates: &mut [Candidate]) -> Verdict {
             .collect();
         let doubt = if candidate.before.chosen {
             Some(Doubt::NoSnapshot)
-        } else if groups.len() < 2 {
+        } else if groups.len() < 2 || groups.iter().all(|group| !group.is_about_starting()) {
             Some(Doubt::LittleEvidence)
         } else if tie {
             Some(Doubt::Tie)
+        } else if candidate
+            .evidence
+            .iter()
+            .any(|evidence| evidence.signal == OVERTAKEN)
+        {
+            Some(Doubt::Contradicted)
         } else if !candidate.snapshot {
             Some(Doubt::NoSnapshot)
         } else {

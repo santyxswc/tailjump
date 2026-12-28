@@ -259,6 +259,9 @@ fn flags_and_nothing() {
         (Mnemonic::Std, Flags::ALL),
         (Mnemonic::Cld, Flags::STATUS),
         (Mnemonic::Nop, Flags::STATUS),
+        (Mnemonic::Lfence, Flags::STATUS),
+        (Mnemonic::Mfence, Flags::STATUS),
+        (Mnemonic::Sfence, Flags::STATUS),
         (Mnemonic::Endbr64, Flags::STATUS),
     ] {
         let mut machine = start.clone();

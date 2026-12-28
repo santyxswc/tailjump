@@ -493,6 +493,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "toypack"
+version = "0.5.0"
+dependencies = [
+ "tailjump-elf",
+]
+
+[[package]]
 name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -542,6 +549,7 @@ dependencies = [
  "tailjump-decode-iced",
  "tailjump-elf",
  "tailjump-linux",
+ "toypack",
 ]
 
 [[package]]

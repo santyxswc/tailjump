@@ -325,8 +325,11 @@ fn fits_without_choice(inst: &Inst) -> bool {
         | Mnemonic::Endbr64
         | Mnemonic::Hlt
         | Mnemonic::Int3
+        | Mnemonic::Lfence
+        | Mnemonic::Mfence
         | Mnemonic::Nop
         | Mnemonic::Rdtsc
+        | Mnemonic::Sfence
         | Mnemonic::Std
         | Mnemonic::Syscall
         | Mnemonic::Ud2 => width == Width::W64 && inst.operands().is_empty(),
@@ -386,6 +389,11 @@ fn fits_a_vector(inst: &Inst) -> bool {
             whole
                 && matches!(inst.operands(), [to, from, order]
                     if vector(to) && source(from) && byte(order))
+        }
+        Mnemonic::Pslld | Mnemonic::Psrld => {
+            whole
+                && matches!(inst.operands(), [to, by]
+                    if vector(to) && (source(by) || byte(by)))
         }
         Mnemonic::Pslldq | Mnemonic::Psrldq => {
             whole && matches!(inst.operands(), [to, by] if vector(to) && byte(by))

@@ -187,12 +187,17 @@ mnemonics! {
         Lea = "lea",
         /// @brief Copy RBP to RSP and pop RBP. No operands.
         Leave = "leave",
+        /// @brief Wait until every load before it has ended. No operands. Here
+        /// nothing is ever pending, so it does nothing.
+        Lfence = "lfence",
         /// @brief Load a string element. `r, m`, the accumulator and `[rsi]`. RSI
         /// moves by the width, in the direction that DF gives.
         Lods = "lods",
         /// @brief Subtract one from RCX, without changing the flags, and jump if
         /// it is not zero. A target. The form that counts in ECX is not here.
         Loop = "loop",
+        /// @brief As `lfence`, for loads and stores.
+        Mfence = "mfence",
         /// @brief Copy. `r/m, r/m/i`.
         Mov = "mov",
         /// @brief Copy the lower 32 or 64 bits, the instructions `movd` and `movq`.
@@ -258,9 +263,15 @@ mnemonics! {
         /// last operand is the number of an element, the lowest pair for the lowest
         /// element.
         Pshufd = "pshufd",
+        /// @brief Shift each of the 4 elements of 32 bits to the left. `x, i` or
+        /// `x, x/m`, where the number is the lower half. With 32 or more nothing is
+        /// left.
+        Pslld = "pslld",
         /// @brief Shift left by a number of bytes. `x, i`. With 16 or more nothing is
         /// left.
         Pslldq = "pslldq",
+        /// @brief As `pslld`, to the right and with zeros. `x, i` or `x, x/m`.
+        Psrld = "psrld",
         /// @brief Shift right by a number of bytes. `x, i`. With 16 or more nothing is
         /// left.
         Psrldq = "psrldq",
@@ -305,6 +316,8 @@ mnemonics! {
         /// @brief Compare the accumulator with a string element. `r, m`, the
         /// accumulator and `[rdi]`. RDI moves by the width.
         Scas = "scas",
+        /// @brief As `lfence`, for stores.
+        Sfence = "sfence",
         /// @brief Shift left. `r/m, i` or `r/m, cl`. Includes the alias `sal`.
         Shl = "shl",
         /// @brief Shift left, filling with the high bits of a register. `r/m, r, i`

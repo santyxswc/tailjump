@@ -32,6 +32,15 @@ fn element(value: u128, bits: u32, index: u32) -> u64 {
     low.wrapping_shl(unused).wrapping_shr(unused)
 }
 
+/// @brief Takes the lower half.
+///
+/// @param value The register.
+///
+/// @return The half.
+pub fn low(value: u128) -> u64 {
+    element(value, 64, 0)
+}
+
 /// @brief Makes a register from its elements.
 ///
 /// @param bits Size of the elements, 64 at most.
@@ -160,6 +169,34 @@ pub fn pmovmskb(a: u128) -> u64 {
     a.to_be_bytes()
         .into_iter()
         .fold(0, |mask, byte| (mask << 1) | u64::from(byte >> 7))
+}
+
+/// @brief `pslld`.
+///
+/// @param a The register.
+///
+/// @param count How many bits each element moves.
+///
+/// @return The elements moved to the left, or zero with 32 or more.
+pub fn pslld(a: u128, count: u64) -> u128 {
+    let by = u32::try_from(count).unwrap_or(u32::MAX);
+    build(32, |index| {
+        element(a, 32, index).checked_shl(by).unwrap_or_default()
+    })
+}
+
+/// @brief `psrld`.
+///
+/// @param a The register.
+///
+/// @param count How many bits each element moves.
+///
+/// @return The elements moved to the right, or zero with 32 or more.
+pub fn psrld(a: u128, count: u64) -> u128 {
+    let by = u32::try_from(count).unwrap_or(u32::MAX);
+    build(32, |index| {
+        element(a, 32, index).checked_shr(by).unwrap_or_default()
+    })
 }
 
 /// @brief `pslldq`.

@@ -449,8 +449,10 @@ fn what_the_kernel_writes_has_the_layer_after_the_one_of_the_caller() {
     assert_eq!(pair.tracker.byte(&pair.real, address + 100), 0);
     let through_the_other = address + 8 * PAGE_SIZE;
     assert_eq!(
-        pair.tracker.writer(&pair.real, through_the_other, 2),
-        Some(START + 2)
+        pair.tracker
+            .writer(&pair.real, through_the_other, 2)
+            .map(|writer| (writer.instruction, writer.epoch)),
+        Some((START + 2, 0))
     );
 }
 

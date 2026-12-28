@@ -85,7 +85,10 @@ impl OepStrategy for Headers {
     fn on_arrival(&self, scene: &Scene<'_>, found: &mut Vec<Signal>) {
         let address = scene.candidate.address;
         let image = Image::around(scene.space, address);
-        if address != scene.start && image.is_some_and(|image| image.entry() == address) {
+        // The kernel starts the program of a header with its arguments in the
+        // stack. A header that says so of another state is wrong, or lies.
+        let starts = StartStack::read(scene.space, scene.cpu.gpr(Gpr::Rsp)).is_some();
+        if starts && address != scene.start && image.is_some_and(|image| image.entry() == address) {
             found.push(HEADER_ENTRY);
         }
     }

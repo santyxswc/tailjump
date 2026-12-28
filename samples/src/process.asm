@@ -281,6 +281,7 @@ table:
         row VALUE, SOCKET, 1, 1, 6
         row VALUE, CONNECT, 3, inet, 16
         row VALUE, CONNECT, 4, inet, 16
+        row VALUE, CONNECT, 3, itself, 16
         row VALUE, CONNECT, 3, inet, 15
         row VALUE, CONNECT, 3, inet, 129
         row VALUE, CONNECT, 3, inet, -1
@@ -338,6 +339,9 @@ own:            db "/proc/self/exe", 0
 name:           db "name"
 empty:          db 0
 
+; 127.0.0.1, port 1
+itself:         db 2, 0, 0, 1, 127, 0, 0, 1
+                dq 0
 ; 10.0.0.1, port 80
 inet:           db 2, 0, 0, 80, 10, 0, 0, 1
                 times 8 db 0

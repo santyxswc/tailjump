@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 
 use tailjump_core::machine::{Transfer, TransferKind};
 
-use crate::evidence::Evidence;
+use crate::evidence::{Evidence, Group};
 use crate::layer::Layer;
 use crate::verdict::Doubt;
 
@@ -81,6 +81,10 @@ pub struct Candidate {
     /// @brief Address of the last instruction that wrote code of that layer in
     /// that page. For what the kernel wrote it is the system call.
     pub writer: Option<u64>,
+    /// @brief When that instruction wrote it: the number of the last candidate
+    /// before, or 0. A candidate with this number or a lower one was there before
+    /// the code was complete.
+    pub written: Option<u16>,
     /// @brief Whether code that is older than the arrival was executed again
     /// later.
     pub returned: bool,
@@ -116,6 +120,18 @@ impl Candidate {
                 left.instructions <= TRAMPOLINE
                     && matches!(left.kind, Some(TransferKind::Jump | TransferKind::Return))
             })
+    }
+
+    /// @brief Tells whether there is evidence of a group for it.
+    ///
+    /// @param group The group.
+    ///
+    /// @return `true` if there is.
+    #[must_use]
+    pub fn has(&self, group: Group) -> bool {
+        self.evidence
+            .iter()
+            .any(|evidence| evidence.signal.group == group && evidence.weight > 0)
     }
 
     /// @brief Orders the candidates by how much it matters to keep them.

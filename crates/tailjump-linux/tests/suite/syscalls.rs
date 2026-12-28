@@ -99,6 +99,7 @@ fn the_table_has_a_name_for_each_number_and_no_number_twice() {
         (89, "readlink"),
         (96, "gettimeofday"),
         (97, "getrlimit"),
+        (101, "ptrace"),
         (102, "getuid"),
         (104, "getgid"),
         (107, "geteuid"),

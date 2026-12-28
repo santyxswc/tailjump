@@ -233,11 +233,30 @@ impl Files {
         program == Some(object) || self.given.0.values().any(|it| *it == object)
     }
 
+    /// @brief Gives the path of the program.
+    ///
+    /// @return The path, or nothing if there is no program.
+    pub(crate) fn program_path(&self) -> &[u8] {
+        self.program.as_ref().map_or(&[], |it| &it.path)
+    }
+
+    /// @brief Makes a path of the program absolute, if no file is there.
+    ///
+    /// @param path What the program gave, without the NUL.
+    ///
+    /// @return The absolute path, or `None` if it leads to one of these files, is
+    /// wrong or can only be a directory.
+    pub(crate) fn vacant(&self, path: &[u8]) -> Option<Vec<u8>> {
+        let clean = absolute(self.directory(), path).ok()?;
+        let directory = path.ends_with(b"/") || path.ends_with(b"/.");
+        (!directory && self.find(&clean).is_none()).then_some(clean)
+    }
+
     /// @brief Gives the directory where relative paths start.
     ///
     /// @return That of the program, without a slash at the end.
     fn directory(&self) -> &[u8] {
-        let path = self.program.as_ref().map_or(&[][..], |it| &it.path);
+        let path = self.program_path();
         let name = path.iter().rposition(|byte| *byte == b'/');
         path.get(..name.unwrap_or_default()).unwrap_or_default()
     }

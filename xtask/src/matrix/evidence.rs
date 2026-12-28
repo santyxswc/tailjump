@@ -95,7 +95,17 @@ pub fn again(candidates: &[CandidateRecord], start: u16, without: &[&str]) -> Wo
                 .filter(|evidence| evidence.weight > 0)
                 .map(|evidence| evidence.group)
                 .collect();
-            (score, candidate.id, groups.len())
+            let contradicted = left.iter().any(|evidence| evidence.name == "overtaken");
+            let starts = ["declared", "start", "code"]
+                .iter()
+                .any(|one| groups.contains(one));
+            // One group is not enough for a verdict, and these are not either.
+            let groups = if contradicted || !starts {
+                0
+            } else {
+                groups.len()
+            };
+            (score, candidate.id, groups)
         })
         .collect();
     let Some(&(score, id, groups)) = judged.iter().max() else {

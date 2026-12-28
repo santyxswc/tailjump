@@ -106,6 +106,57 @@ fn a_program_finds_itself_and_what_the_analyst_gave() {
 }
 
 #[test]
+fn the_status_of_the_process_is_made_when_it_is_opened() {
+    let mut linux = Linux::new();
+    let pages = linux.space.pages_in_use();
+    for (number, path) in [
+        (3, &b"/proc/self/status"[..]),
+        (4, b"/proc/4242/status"),
+        (5, b"/proc/self/../self/status"),
+    ] {
+        assert_eq!(open(&mut linux, path), number);
+    }
+    let end = linux.call(READ, &[3, BUFFER, PAGE]);
+    let text = linux.bytes(BUFFER, usize::try_from(end).expect("a size"));
+    let text = String::from_utf8(text).expect("it is text");
+    assert!(text.starts_with("Name:\tprogram\nUmask:\t0022\nState:\tR (running)\n"));
+    assert!(text.contains("\nPid:\t4242\nPPid:\t4200\nTracerPid:\t0\nUid:\t1000\t"));
+    let path = linux.text(b"/proc/self/status");
+    let directory = linux.text(b"/proc/self/status/");
+    linux.check(&[
+        (READ, &[3, BUFFER, PAGE], 0),
+        (WRITE, &[3, BUFFER, 1], EBADF),
+        // To write, as a directory, and to create it.
+        (OPEN, &[path, 1], -13),
+        (OPEN, &[path, 0o20_0000], -20),
+        (OPEN, &[path, 0o300], -17),
+        (OPEN, &[directory, 0], ENOENT),
+        (READLINK, &[path, BUFFER, 10], EINVAL),
+        (4, &[path, BUFFER], 0),
+        (6, &[path, BUFFER + 200], 0),
+        (5, &[3, BUFFER + 400], 0),
+    ]);
+    // A regular file that says that it is empty.
+    let status = linux.words::<18>(BUFFER);
+    assert_eq!((status[3] & 0xffff_ffff, status[6]), (0o100_444, 0));
+    assert_eq!(linux.words::<18>(BUFFER + 200), status);
+    assert_eq!(linux.words::<18>(BUFFER + 400), status);
+    for number in 3..=5 {
+        linux.check(&[(CLOSE, &[number], 0)]);
+    }
+    assert!(linux.space.pages_in_use() <= pages + 2);
+}
+
+#[test]
+fn a_status_that_was_given_goes_first() {
+    let files = [(b"/proc/self/status".to_vec(), b"given".to_vec())];
+    let mut linux = Linux::start(&files, LIMITS).expect("it starts");
+    assert_eq!(open(&mut linux, b"/proc/self/status"), 3);
+    assert_eq!(linux.call(READ, &[3, BUFFER, PAGE]), 5);
+    assert_eq!(linux.bytes(BUFFER, 5), b"given");
+}
+
+#[test]
 fn nothing_else_exists_and_it_is_recorded() {
     let mut linux = with_files();
     let paths: [&[u8]; 8] = [

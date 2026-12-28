@@ -41,7 +41,7 @@ A consequence that is easy to miss: **the original program is not in the deepest
 
 1. An arrival at generated code that was not executed since it was written is a candidate if it comes from another layer, if it is an indirect branch, or if it is a jump of 4096 bytes or more. A return to the instruction after a call is none.
 2. The state of the whole analysis is kept at the best ones, and execution goes on.
-3. When the run is over, each strategy says what it found about each candidate. The best one is confirmed if it has evidence of two different groups and no other has the same score.
+3. When the run is over, each strategy says what it found about each candidate. The best one is confirmed if it has evidence of two different groups, one of them about how a program starts, nothing that was seen later contradicts it, and no other has the same score. [ADR 0027](adr/0027-what-was-seen-outweighs-what-the-sample-says.md) explains the second and the third condition.
 4. The analysis goes back to the snapshot. The program has not executed a single instruction there, so it has not changed anything.
 
 A snapshot is a clone of the machine, of the simulated system and of the tracker. The three have to go together: after going back, the memory can give a name that it had already given to another page, and a tracker of the other history would then be wrong about it.

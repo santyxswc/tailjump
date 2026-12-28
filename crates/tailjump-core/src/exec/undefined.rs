@@ -154,8 +154,10 @@ pub fn undefined(inst: &Inst, cpu: &Cpu, space: &AddressSpace) -> Undefined {
         | Mnemonic::Jmp
         | Mnemonic::Lea
         | Mnemonic::Leave
+        | Mnemonic::Lfence
         | Mnemonic::Lods
         | Mnemonic::Loop
+        | Mnemonic::Mfence
         | Mnemonic::Mov
         | Mnemonic::Movd
         | Mnemonic::Movdqa
@@ -177,7 +179,9 @@ pub fn undefined(inst: &Inst, cpu: &Cpu, space: &AddressSpace) -> Undefined {
         | Mnemonic::Pop
         | Mnemonic::Por
         | Mnemonic::Pshufd
+        | Mnemonic::Pslld
         | Mnemonic::Pslldq
+        | Mnemonic::Psrld
         | Mnemonic::Psrldq
         | Mnemonic::Psubb
         | Mnemonic::Punpckhbw
@@ -193,6 +197,7 @@ pub fn undefined(inst: &Inst, cpu: &Cpu, space: &AddressSpace) -> Undefined {
         | Mnemonic::Ret
         | Mnemonic::Sbb
         | Mnemonic::Scas
+        | Mnemonic::Sfence
         | Mnemonic::Shufps
         | Mnemonic::Std
         | Mnemonic::Stos

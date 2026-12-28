@@ -14,10 +14,10 @@ use crate::binfmt;
 use crate::errno::Errno;
 
 /// @brief The number of the process and of its only thread.
-pub(super) const PID: u32 = 4242;
+pub(crate) const PID: u32 = 4242;
 
 /// @brief The number of the process that started it.
-const PARENT_PID: u32 = 4200;
+pub(crate) const PARENT_PID: u32 = 4200;
 
 /// @brief The entry of `getpid`.
 pub const PROCESS: SystemCall = SystemCall {

@@ -53,6 +53,8 @@ const SOCKET: u64 = 41;
 const CONNECT: u64 = 42;
 /// @brief `sendto`.
 const SENDTO: u64 = 44;
+/// @brief `ptrace`.
+const PTRACE: u64 = 101;
 /// @brief `gettimeofday`.
 const GETTIMEOFDAY: u64 = 96;
 /// @brief `getrlimit`.
@@ -676,6 +678,48 @@ fn nothing_can_be_reached_and_the_addresses_are_kept() {
     assert_eq!(asked, expected);
     assert_eq!(network.total(), 12);
     assert_eq!(network.first()[3].0.number, 42);
+}
+
+#[test]
+fn a_closed_port_of_the_same_machine_refuses_the_connection() {
+    let mut linux = Linux::new();
+    let mut own = INET;
+    own[4..8].copy_from_slice(&[127, 1, 2, 3]);
+    let own = linux.text(&own);
+    let mut any = INET;
+    any[4..8].fill(0);
+    let any = linux.text(&any);
+    linux.check(&[
+        (SOCKET, &[2, 1, 0], 3),
+        (SOCKET, &[2, 2, 0], 4),
+        (SOCKET, &[10, 1, 0], 5),
+        (CONNECT, &[3, own, 16], -111),
+        (CONNECT, &[3, any, 16], -111),
+        // Nobody answers a datagram, and this kernel does not send it.
+        (CONNECT, &[4, own, 16], -101),
+        (CONNECT, &[5, own, 28], -97),
+    ]);
+}
+
+#[test]
+fn a_program_can_ask_its_parent_to_trace_it_once() {
+    let mut linux = Linux::new();
+    let path = linux.text(b"/proc/self/status");
+    let tracer = |linux: &mut Linux, number: u64| {
+        assert_eq!(linux.call(OPEN, &[path, 0]), number.cast_signed());
+        let size = linux.call(READ, &[number, SCRATCH + 8 * PAGE, PAGE]);
+        let text = linux.bytes(SCRATCH + 8 * PAGE, usize::try_from(size).expect("a size"));
+        let text = String::from_utf8(text).expect("it is text");
+        let line = text.lines().find(|line| line.starts_with("TracerPid:"));
+        line.expect("it is there").to_owned()
+    };
+    assert_eq!(tracer(&mut linux, 3), "TracerPid:\t0");
+    linux.check(&[(PTRACE, &[0], 0), (PTRACE, &[0], -1)]);
+    assert_eq!(tracer(&mut linux, 4), "TracerPid:\t4200");
+    // PTRACE_ATTACH
+    assert_eq!(linux.process.unknown_calls().total(), 0);
+    linux.check(&[(PTRACE, &[16, 1], -38)]);
+    assert_eq!(linux.process.unknown_calls().total(), 1);
 }
 
 #[test]

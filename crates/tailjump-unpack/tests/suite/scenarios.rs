@@ -167,7 +167,7 @@ fn the_weights_are_data() {
 #[test]
 fn each_layer_supersedes_the_one_before() {
     let analysis = check(&programs::two_layers(), || knowing(OTHER));
-    assert_eq!(evidence(&analysis, 1), [""; 0]);
+    assert_eq!(evidence(&analysis, 1), ["incomplete"]);
     assert_eq!(evidence(&analysis, 2), ["known", "last_transition"]);
     let (report, entry) = analysis;
     assert_eq!(report.verdict, Verdict::Confirmed { candidate: 2 });
@@ -187,8 +187,149 @@ fn each_layer_supersedes_the_one_before() {
     assert!(trampoline.contains(&(u64::from(TARGET) + 5 + hidden().len() as u64)));
 }
 
+/// @brief Lies about an address with more weight than anything true, and says
+/// where a program could start.
+struct Liar {
+    /// @brief What it says is the start.
+    lie: u32,
+    /// @brief Where the state is that of a program that starts.
+    start: Option<u32>,
+}
+
+impl OepStrategy for Liar {
+    /// @brief Compares the address.
+    ///
+    /// @param scene The program.
+    ///
+    /// @param\[out\] found Receives the signals.
+    fn on_arrival(&self, scene: &Scene<'_>, found: &mut Vec<Signal>) {
+        let address = scene.candidate.address;
+        if address == u64::from(self.lie) {
+            found.push(Signal { weight: 5, ..KNOWN });
+            found.push(Signal {
+                name: "imitated",
+                group: Group::Code,
+                weight: 1,
+                meaning: "the test says so",
+            });
+        }
+        if self.start.is_some_and(|start| address == start.into()) {
+            found.push(Signal {
+                name: "could_start",
+                group: Group::Start,
+                weight: 1,
+                meaning: "the test says so",
+            });
+        }
+    }
+}
+
+/// @brief The verdict on a program about which a packer lies.
+///
+/// @param program The program.
+///
+/// @param lie What the packer says is the start.
+///
+/// @param start Where a program could start.
+///
+/// @return The analysis.
+fn deceived(program: &[u8], lie: u32, start: Option<u32>) -> Analysis {
+    check(program, || {
+        let mut config = Config::default();
+        config.strategies.push(Box::new(Liar { lie, start }));
+        config
+    })
+}
+
 #[test]
-fn neutral_evidence_confirms_a_program_that_was_sealed() {
+fn a_step_that_writes_what_comes_next_is_not_the_program_whatever_it_says() {
+    let analysis = deceived(&programs::two_layers(), TARGET, Some(OTHER));
+    assert_eq!(evidence(&analysis, 1), ["known", "imitated", "incomplete"]);
+    assert_eq!(evidence(&analysis, 2), ["could_start", "last_transition"]);
+    assert_eq!(analysis.0.verdict, Verdict::Confirmed { candidate: 2 });
+    // The truth has only one piece of evidence, and the lie does not win.
+    let analysis = deceived(&programs::two_layers(), TARGET, None);
+    let doubt = Doubt::LittleEvidence;
+    let candidate = 2;
+    assert_eq!(
+        analysis.0.verdict,
+        Verdict::Inconclusive { candidate, doubt }
+    );
+}
+
+#[test]
+fn a_program_that_jumps_to_what_it_wrote_is_not_told_from_a_packer() {
+    // The first candidate is the program, and says so with the truth.
+    let analysis = deceived(&programs::two_layers(), TARGET, Some(TARGET));
+    assert_eq!(
+        evidence(&analysis, 1),
+        ["known", "imitated", "could_start", "incomplete"]
+    );
+    let doubt = Doubt::LittleEvidence;
+    let candidate = 2;
+    assert_eq!(
+        analysis.0.verdict,
+        Verdict::Inconclusive { candidate, doubt }
+    );
+}
+
+/// @brief Reaches the hidden program through a step that a loader wrote, when
+/// the program is complete.
+///
+/// @param call Whether the step calls it, and does not jump to it.
+///
+/// @return The program.
+fn farewell(call: bool) -> Vec<u8> {
+    const LOADER: u32 = 0x50_4000;
+    let step = code().nops(20);
+    let step = if call {
+        step.enter(TARGET)
+    } else {
+        step.jump(TARGET)
+    };
+    let loader = code().nops(20).put(&step.0, OTHER).jump(OTHER).0;
+    code()
+        .put(&hidden(), TARGET)
+        .put(&loader, LOADER)
+        .jump(LOADER)
+        .0
+}
+
+#[test]
+fn a_step_that_runs_when_the_program_is_complete_is_not_confirmed() {
+    let analysis = deceived(&farewell(false), OTHER, None);
+    assert_eq!(evidence(&analysis, 2), ["known", "imitated", "overtaken"]);
+    assert_eq!(evidence(&analysis, 3), ["last_transition"]);
+    let candidate = 2;
+    let doubt = Doubt::Contradicted;
+    assert_eq!(
+        analysis.0.verdict,
+        Verdict::Inconclusive { candidate, doubt }
+    );
+    // The same if the program is called, when it looks like a start.
+    let analysis = deceived(&farewell(true), OTHER, Some(TARGET));
+    assert_eq!(evidence(&analysis, 2), ["known", "imitated", "overtaken"]);
+    assert_eq!(evidence(&analysis, 3), ["could_start", "last_transition"]);
+    assert_eq!(
+        analysis.0.verdict,
+        Verdict::Inconclusive { candidate, doubt }
+    );
+}
+
+#[test]
+fn layers_that_call_each_other_are_one_program() {
+    // The third candidate was there before the second one, which calls it.
+    let analysis = deceived(&farewell(true), OTHER, None);
+    assert_eq!(
+        evidence(&analysis, 2),
+        ["known", "imitated", "last_transition"]
+    );
+    assert_eq!(evidence(&analysis, 3), [""; 0]);
+    assert_eq!(analysis.0.verdict, Verdict::Confirmed { candidate: 2 });
+}
+
+#[test]
+fn nothing_neutral_says_that_a_program_starts() {
     let analysis = check(&programs::unmapped(), Config::default);
     assert_eq!(evidence(&analysis, 1), ["trampoline"]);
     assert_eq!(
@@ -200,7 +341,13 @@ fn neutral_evidence_confirms_a_program_that_was_sealed() {
     let last = &report.candidates[1];
     assert_eq!((last.from, last.layer), (last.layer, last.from));
     assert!(last.enters);
-    assert_eq!(report.verdict, Verdict::Confirmed { candidate: 2 });
+    assert_eq!(
+        report.verdict,
+        Verdict::Inconclusive {
+            candidate: 2,
+            doubt: Doubt::LittleEvidence
+        }
+    );
     assert_eq!(report.packer_type, Some(PackerType::I));
     let dump = entry.expect("a snapshot").dump().expect("small");
     let region = dump.dump().region(TARGET.into()).expect("mapped");
@@ -218,7 +365,7 @@ fn a_function_that_returns_is_not_the_program() {
         .jump(TARGET)
         .0;
     let analysis = check(&program, || knowing(TARGET));
-    assert_eq!(evidence(&analysis, 1), [""; 0]);
+    assert_eq!(evidence(&analysis, 1), ["overtaken"]);
     assert!(analysis.0.candidates[0].returned);
     assert_eq!(analysis.0.verdict, Verdict::Confirmed { candidate: 2 });
     // It went back to the first layer.
