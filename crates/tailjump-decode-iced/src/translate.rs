@@ -93,6 +93,22 @@ fn vector(code: Code) -> Option<(Mnemonic, Width)> {
         | Code::Movq_rm64_xmm
         | Code::Movq_xmm_xmmm64
         | Code::Movq_xmmm64_xmm => return Some((Mnemonic::Movd, Width::W64)),
+        Code::Movss_xmm_xmmm32 | Code::Movss_xmmm32_xmm => {
+            return Some((Mnemonic::Movss, Width::W32));
+        }
+        Code::Movsd_xmm_xmmm64 | Code::Movsd_xmmm64_xmm => {
+            return Some((Mnemonic::Movss, Width::W64));
+        }
+        Code::Cvtsi2ss_xmm_rm32 | Code::Cvtsi2ss_xmm_rm64 => {
+            return Some((Mnemonic::Cvtsi2ss, Width::W32));
+        }
+        Code::Cvtsi2sd_xmm_rm32 | Code::Cvtsi2sd_xmm_rm64 => {
+            return Some((Mnemonic::Cvtsi2ss, Width::W64));
+        }
+        Code::Divss_xmm_xmmm32 => return Some((Mnemonic::Divss, Width::W32)),
+        Code::Divsd_xmm_xmmm64 => return Some((Mnemonic::Divss, Width::W64)),
+        Code::Ucomiss_xmm_xmmm32 => return Some((Mnemonic::Ucomiss, Width::W32)),
+        Code::Ucomisd_xmm_xmmm64 => return Some((Mnemonic::Ucomiss, Width::W64)),
         Code::Movhps_xmm_m64
         | Code::Movhps_m64_xmm
         | Code::Movhpd_xmm_m64
@@ -153,7 +169,8 @@ pub fn length(instruction: &Instruction) -> u8 {
 /// @brief Translates the operation.
 ///
 /// Three names of iced-x86 are not enough to tell the operation: `Movsd` and
-/// `Cmpsd` are also SSE2 instructions, and `Mov` also reaches segment, control and debug
+/// `Cmpsd` are also SSE2 instructions, which [`vector`] has already taken or
+/// does not have, and `Mov` also reaches segment, control and debug
 /// registers. Those forms have an operand that [`general`] refuses.
 ///
 /// The emulated processor has neither `tzcnt` nor `lzcnt`. It ignores the prefix

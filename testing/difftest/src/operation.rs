@@ -12,7 +12,7 @@
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
-use iced_x86::{Code, Mnemonic as Iced, OpCodeOperandKind as Kind};
+use iced_x86::{Code, OpCodeOperandKind as Kind};
 use tailjump_core::inst::{Condition, Mnemonic};
 
 /// @brief The operations of the engine whose answer is another one in each
@@ -59,6 +59,9 @@ fn names() -> BTreeMap<String, &'static str> {
         }
     }
     for (name, operation) in [
+        ("cvtsi2sd", "cvtsi2ss"),
+        ("divsd", "divss"),
+        ("ucomisd", "ucomiss"),
         ("cbw", "cdqe"),
         ("cwde", "cdqe"),
         ("cwd", "cqo"),
@@ -86,8 +89,8 @@ fn names() -> BTreeMap<String, &'static str> {
 
 /// @brief What the opcode table says about the operations.
 struct Table {
-    /// @brief The operation of each name of iced-x86.
-    operations: BTreeMap<u32, &'static str>,
+    /// @brief The operation of each encoding.
+    operations: BTreeMap<Code, &'static str>,
     /// @brief The encodings of each operation.
     forms: BTreeMap<&'static str, Vec<Code>>,
 }
@@ -102,11 +105,15 @@ static TABLE: LazyLock<Table> = LazyLock::new(|| {
     for code in Code::values() {
         let info = code.op_code();
         let name = format!("{:?}", code.mnemonic()).to_lowercase();
-        let Some(operation) = names.get(&name) else {
-            continue;
+        let vector = info.op_kinds().contains(&Kind::xmm_reg);
+        let operation = match names.get(&name) {
+            // The name is also that of a string instruction.
+            Some(_) if name == "movsd" && vector => "movss",
+            Some(operation) => *operation,
+            None => continue,
         };
         if info.intel_decoder64() && info.op_kinds().iter().all(|k| expressible(*k, operation)) {
-            table.operations.insert(code.mnemonic() as u32, operation);
+            table.operations.insert(code, operation);
             table.forms.entry(operation).or_default().push(code);
         }
     }
@@ -129,9 +136,7 @@ pub fn forms(operation: &str) -> &'static [Code] {
 ///
 /// @return The name, or `None` if it is not under test.
 pub fn operation_of(code: Code) -> Option<&'static str> {
-    let mnemonic: Iced = code.mnemonic();
-    let operation = *TABLE.operations.get(&(mnemonic as u32))?;
-    forms(operation).contains(&code).then_some(operation)
+    TABLE.operations.get(&code).copied()
 }
 
 /// @brief Tells whether the representation of the engine has a kind of operand.
@@ -139,15 +144,15 @@ pub fn operation_of(code: Code) -> Option<&'static str> {
 /// @param kind The kind.
 ///
 /// @param operation The operation. A memory operand without a size is a far
-/// pointer, except for a few. `movsd` and `cmpsd` are also the names of
-/// instructions with vector registers, which the engine does not have.
+/// pointer, except for a few. `cmpsd` is also the name of an instruction with
+/// vector registers, which the engine does not have.
 ///
 /// @return Whether it does.
 fn expressible(kind: Kind, operation: &str) -> bool {
     use Kind as K;
     match kind {
         K::mem => matches!(operation, "lea" | "movhps" | "movlps"),
-        K::xmm_reg | K::xmm_rm | K::xmm_or_mem => !matches!(operation, "cmps" | "movs"),
+        K::xmm_reg | K::xmm_rm | K::xmm_or_mem => operation != "cmps",
         K::r8_or_mem
         | K::r16_or_mem
         | K::r32_or_mem
@@ -202,8 +207,9 @@ mod tests {
     #[test]
     fn a_name_is_not_enough_to_be_under_test() {
         assert_eq!(operation_of(Code::Movsd_m32_m32), Some("movs"));
-        // The SSE2 instruction with the same name, and a control register.
-        assert_eq!(operation_of(Code::Movsd_xmm_xmmm64), None);
+        // The SSE2 instructions with the same name, and a control register.
+        assert_eq!(operation_of(Code::Movsd_xmm_xmmm64), Some("movss"));
+        assert_eq!(operation_of(Code::Movsd_xmmm64_xmm), Some("movss"));
         assert_eq!(operation_of(Code::Cmpsd_m32_m32), Some("cmps"));
         assert_eq!(operation_of(Code::Cmpsd_xmm_xmmm64_imm8), None);
         assert_eq!(operation_of(Code::Mov_cr_r64), None);

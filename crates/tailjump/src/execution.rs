@@ -457,6 +457,7 @@ const fn exception_name(exception: &Exception) -> &'static str {
         Exception::InvalidOpcode => "invalid_opcode",
         Exception::StackFault { .. } => "stack_fault",
         Exception::PageFault(_) => "page_fault",
+        Exception::FloatingPoint => "floating_point",
         // The enum is open, and this version has no other one.
         _ => "general_protection",
     }

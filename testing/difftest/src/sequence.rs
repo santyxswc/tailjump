@@ -109,6 +109,18 @@ impl Generator {
             xmm: std::array::from_fn(|_| random.vector()),
             mxcsr: random.mxcsr(),
         };
+        if random.chance(50) {
+            // Two floating-point numbers of 32 bits or one of 64 in each register.
+            cpu.mxcsr = random.float_mxcsr();
+            for vector in &mut cpu.xmm {
+                let low = if random.chance(50) {
+                    random.float(64)
+                } else {
+                    random.float(32) << 32 | random.float(32)
+                };
+                *vector = *vector >> 64 << 64 | u128::from(low);
+            }
+        }
         cpu.gpr[RSP] = layout::STACK + layout::PAGE / 4 + random.below(layout::PAGE / 2);
         let mut draft = Draft {
             case: Case {

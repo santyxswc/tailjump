@@ -11,7 +11,7 @@
 //! undefined.
 
 use difftest::undefined::undefined;
-use difftest::{Flag, Generator, Subject, operations};
+use difftest::{End, Exception, Flag, Generator, Processor, Subject, operations};
 use emulated::Emulated;
 use tailjump_core::exec::{StepError, execute, fetch};
 use tailjump_decode_iced::IcedDecoder;
@@ -62,4 +62,44 @@ fn the_two_tables_of_undefined_results_are_the_same() {
         }
     }
     assert!(compared > 60_000, "only {compared} were compared");
+}
+
+/// @brief Without this, a campaign could pass because no case gets to what is
+/// difficult.
+#[test]
+fn the_divisions_find_every_exception_in_every_mode() {
+    const INEXACT: usize = 5;
+    let generator = Generator::new(1);
+    let mut emulator = Emulated::new().expect("the regions are mapped");
+    // By exception, with the mask and without it.
+    let mut found = [[0; 2]; 6];
+    // Rounded quotients, by mode.
+    let mut rounded = [0; 4];
+    for index in 0..10_000 {
+        let case = generator.case("divss", index).expect("it is under test");
+        let before = case.machine();
+        let outcome = emulator.step(&before).expect("it answers");
+        let stopped = outcome.end == End::Exception(Exception::FloatingPoint);
+        if !stopped && outcome.end != End::Completed {
+            continue;
+        }
+        let mxcsr = before.cpu.mxcsr;
+        let new = outcome.after.cpu.mxcsr & !mxcsr;
+        for (bit, counts) in found.iter_mut().enumerate() {
+            let masked = mxcsr >> (bit + 7) & 1 != 0;
+            // Without its mask, the exception is the reason to stop.
+            if new >> bit & 1 != 0 && masked != stopped {
+                counts[usize::from(stopped)] += 1;
+            }
+        }
+        if !stopped && new >> INEXACT & 1 != 0 {
+            rounded[(mxcsr >> 13 & 3) as usize] += 1;
+        }
+    }
+    println!("{found:?} {rounded:?}");
+    let least = found.iter().flatten().chain(&rounded).min();
+    assert!(
+        least.is_some_and(|least| *least >= 20),
+        "{found:?} {rounded:?}"
+    );
 }

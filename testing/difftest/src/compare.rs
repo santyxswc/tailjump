@@ -14,7 +14,9 @@ use std::fmt;
 use iced_x86::OpKind;
 
 use crate::undefined::{Undefined, undefined};
-use crate::{End, FLAGS_ALWAYS_SET, Flag, MachineState, Outcome, REGISTER_NAMES, Subject};
+use crate::{
+    End, Exception, FLAGS_ALWAYS_SET, Flag, MachineState, Outcome, REGISTER_NAMES, Subject,
+};
 
 /// @brief A part of the outcome that is not the same in both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,7 +97,7 @@ fn states(a: &MachineState, b: &MachineState, found: &mut Vec<Difference>) {
 }
 
 /// @brief Lists what an instruction that failed changed. It must not change
-/// anything.
+/// anything, but for a floating-point exception: it says what it was in MXCSR.
 ///
 /// @param before The state before it.
 ///
@@ -108,6 +110,10 @@ pub fn changed_by_fault(before: &MachineState, outcome: &Outcome) -> Vec<Differe
     let mut found = Vec::new();
     if outcome.end.is_fault() {
         states(before, &outcome.after, &mut found);
+    }
+    let added = outcome.after.cpu.mxcsr ^ before.cpu.mxcsr;
+    if outcome.end == End::Exception(Exception::FloatingPoint) && added & before.cpu.mxcsr == 0 {
+        found.retain(|difference| *difference != Difference::Mxcsr || added & !0x3f != 0);
     }
     found
 }

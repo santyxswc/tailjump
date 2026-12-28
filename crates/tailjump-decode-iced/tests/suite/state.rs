@@ -121,6 +121,9 @@ impl State {
         for xmm in (0..16).filter_map(Xmm::new) {
             cpu.set_xmm(xmm, u128::from_le_bytes(std::array::from_fn(|_| next())));
         }
+        // Any rounding and any masks, and the initial ones without more input.
+        let changed = u32::from(u16::from_le_bytes([next(), next()]));
+        cpu.set_mxcsr(Cpu::INITIAL_MXCSR ^ changed);
         Self { cpu, space }
     }
 

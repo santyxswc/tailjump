@@ -14,7 +14,7 @@
 //! fail. Here the place that an operand must point to is chosen first, and then
 //! a register or the displacement of the instruction is changed to get there.
 
-use iced_x86::{Decoder, DecoderOptions, Instruction, OpKind, Register};
+use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind, Register};
 
 use crate::random::Random;
 use crate::subject::{address, decode, is_memory};
@@ -367,6 +367,9 @@ fn contents(case: &mut Case, instruction: &Instruction, operation: &str, random:
             patch(case, address, &value.to_le_bytes()[..size]);
         }
     }
+    if matches!(operation, "cvtsi2ss" | "divss" | "movss" | "ucomiss") {
+        scalars(case, instruction, operation, random);
+    }
     match operation {
         "cmpxchg" if random.chance(50) => {
             // A destination that is equal to the accumulator.
@@ -407,6 +410,54 @@ fn contents(case: &mut Case, instruction: &Instruction, operation: &str, random:
             patch(case, address, &value[..size]);
         }
         _ => {}
+    }
+}
+
+/// @brief Gives floating-point numbers to an instruction that works with them.
+///
+/// @param case The case. The upper elements of its registers stay as they are.
+///
+/// @param instruction Its instruction.
+///
+/// @param operation The operation.
+///
+/// @param random Source of the choices.
+fn scalars(case: &mut Case, instruction: &Instruction, operation: &str, random: &mut Random) {
+    case.cpu.mxcsr = random.float_mxcsr();
+    let mnemonic = instruction.mnemonic();
+    let single = matches!(
+        mnemonic,
+        Mnemonic::Divss | Mnemonic::Movss | Mnemonic::Ucomiss
+    );
+    let bits = if single { 32 } else { 64 };
+    let mask = u64::MAX >> (64 - bits);
+    let first = random.float(bits);
+    let second = match random.below(8) {
+        // The same number, or one next to it, or with the other sign.
+        0 => first,
+        1 => first ^ 1,
+        2 => first ^ 1 << (bits - 1),
+        _ => random.float(bits),
+    };
+    for (operand, value) in [(0, first), (1, second)] {
+        let register = instruction.op_register(operand);
+        if instruction.op_kind(operand) != OpKind::Register {
+            let value = if operation == "cvtsi2ss" {
+                random.long_integer()
+            } else {
+                value
+            };
+            if let Some(address) = address(instruction, operand, &case.cpu) {
+                let size = instruction.memory_size().size().min(8);
+                patch(case, address, &value.to_le_bytes()[..size]);
+            }
+        } else if register.is_xmm() {
+            let place = &mut case.cpu.xmm[register.number()];
+            *place = *place & !u128::from(mask) | u128::from(value & mask);
+        } else {
+            // The integer of a conversion.
+            case.cpu.gpr[register.full_register().number()] = random.long_integer();
+        }
     }
 }
 

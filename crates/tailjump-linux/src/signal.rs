@@ -54,7 +54,7 @@ impl Signal {
     #[must_use]
     pub const fn of(exception: &Exception) -> Self {
         match exception {
-            Exception::DivideError => Self::Sigfpe,
+            Exception::DivideError | Exception::FloatingPoint => Self::Sigfpe,
             Exception::Breakpoint => Self::Sigtrap,
             Exception::InvalidOpcode => Self::Sigill,
             Exception::StackFault { .. } => Self::Sigbus,

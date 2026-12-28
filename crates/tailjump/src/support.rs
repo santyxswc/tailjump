@@ -158,16 +158,17 @@ impl fmt::Display for Support {
              1. Those of the table below. They are executed.\n\
              2. Those that this processor does not have, such as AVX, BMI or `rdrand`. They raise \
              #UD, as they would there, and Linux sends `SIGILL`.\n\
-             3. Those that it has and the emulator does not, such as the ones of floating-point \
-             numbers. The run stops there with exit code 6, because nothing true can be said about \
-             what comes later.\n"
+             3. Those that it has and the emulator does not, such as x87 and most of the \
+             operations with floating-point numbers. The run stops there with exit code 6, because \
+             nothing true can be said about what comes later.\n"
         )?;
         writeln!(f, "## Instructions\n")?;
         writeln!(
             f,
-            "Integers have 8 to 64 bits, and the vectors of SSE2 have integers too. A name can be \
-             that of two instructions: here `movs` and `cmps` are those of strings, and not those \
-             of floating-point numbers.\n"
+            "Integers have 8 to 64 bits, and the vectors of SSE2 have integers too. A \
+             floating-point number is alone in its register: `cvtsi2ss`, `divss`, `movss` and \
+             `ucomiss` are also `cvtsi2sd`, `divsd`, `movsd` and `ucomisd`, with 64 bits. `movs` \
+             and `cmps` are the instructions of strings.\n"
         )?;
         writeln!(f, "| Name | Members |\n| --- | --- |")?;
         for InstructionSupport { name, members } in &self.instructions {

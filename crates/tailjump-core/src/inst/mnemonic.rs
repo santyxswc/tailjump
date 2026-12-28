@@ -150,11 +150,19 @@ mnemonics! {
         /// @brief Copy the sign of the accumulator to all of RDX. No operands: `cwd`,
         /// `cdq` and `cqo` are the widths 16, 32 and 64.
         Cqo = "cqo",
+        /// @brief Convert an integer with sign of 32 or 64 bits to a floating-point
+        /// number, the instructions `cvtsi2ss` and `cvtsi2sd`. `x, r/m`. The width is
+        /// that of the number. The rest of the vector register is kept.
+        Cvtsi2ss = "cvtsi2ss",
         /// @brief Subtract one, without changing CF. `r/m`.
         Dec = "dec",
         /// @brief Unsigned division. `r/m` divides RDX:RAX, or AX for 8 bits. The
         /// quotient goes to RAX and the remainder to RDX, or to AL and AH.
         Div = "div",
+        /// @brief Divide floating-point numbers of 32 or 64 bits, the instructions
+        /// `divss` and `divsd`. `x, x/m`. The rest of the vector register is kept.
+        /// MXCSR says how to round, and gets the exceptions.
+        Divss = "divss",
         /// @brief Mark a valid target of an indirect branch. No operands, and
         /// no effect without CET, which the engine does not emulate.
         Endbr64 = "endbr64",
@@ -206,6 +214,11 @@ mnemonics! {
         /// @brief Copy a string element. `m, m`, which are `[rdi]` and `[rsi]`.
         /// Both registers move by the width.
         Movs = "movs",
+        /// @brief Copy a floating-point number of 32 or 64 bits, the instructions
+        /// `movss` and `movsd` with a vector register. `x, x/m` or `m, x`. The rest of
+        /// a vector register is cleared if the number comes from memory, and kept
+        /// if not.
+        Movss = "movss",
         /// @brief Copy with sign extension. `r, r/m`. Includes `movsxd`. Some
         /// encodings have a source as wide as the destination.
         Movsx = "movsx",
@@ -317,6 +330,10 @@ mnemonics! {
         Syscall = "syscall",
         /// @brief Bitwise and of which only the flags are kept. `r/m, r/i`.
         Test = "test",
+        /// @brief Compare floating-point numbers of 32 or 64 bits, the instructions
+        /// `ucomiss` and `ucomisd`. `x, x/m`. The flags are those of `cmp` with
+        /// integers without sign, and ZF, PF and CF together if one is not a number.
+        Ucomiss = "ucomiss",
         /// @brief Raise an invalid opcode exception. No operands. The
         /// architecture reserves this encoding for that.
         Ud2 = "ud2",

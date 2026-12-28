@@ -23,7 +23,7 @@ Each reference first has to pass a battery of cases whose results are written by
 - The sixteen vector registers of SSE, XMM0 to XMM15, and MXCSR.
 - All the memory: six pages at four places, which can be executed, written or only read.
 - How the instruction ended: completed, `syscall`, or which exception. For a page fault also its address, and whether it was a read, a write or a fetch if both implementations say it. Unicorn does not.
-- That an instruction with an exception changed nothing. The processors of Intel do not always comply, and the two ways in which they were seen not to are in the list below.
+- That an instruction with an exception changed nothing, except the exceptions in MXCSR after #XM. The processors of Intel do not always comply, and the two ways in which they were seen not to are in the list below.
 
 An instruction with a repeat prefix counts as one step for each repetition, as the processor does it when it is traced.
 
@@ -38,6 +38,8 @@ Some things are not independent, or not compared:
 ## The cases
 
 Two generators take turns. The first one, two cases of three, takes an encoding from the table of iced-x86 and lets its encoder write it with random operands. The second one writes bytes: redundant and conflicting prefixes, several REX prefixes and one that is ignored because it is not the last, and forms that an assembler never chooses. Values are biased to the edges: 0, 1, the signed limits of each size, single bits, and addresses at the end of a page, outside every region or not canonical. Four of five addresses of 16 bytes are a multiple of 16, because most instructions refuse the others.
+
+The instructions with floating-point numbers have their own values: zeros, denormals, the numbers at both ends of the normal ones, infinities, quiet and signalling NaNs with different contents, two operands that are equal or next to each other, and integers at half the distance between two numbers. MXCSR has any of the four ways to round, exceptions that are already set, often a mask less, and sometimes the bits that turn denormals into zeros. For the others it only has exceptions that are set, which they must not change. A test checks that the divisions find each of the six exceptions, masked and not. Unicorn does not note exceptions and ignores the masks, so for those two things the processor is the only reference.
 
 A case depends only on the seed, the name of the instruction and its number, so those three are enough to repeat it. When one fails, the harness makes it smaller by removing registers, flags and memory while it fails in the same way, and prints it as text. That text, in a file in `testing/difftest/regressions/`, is a test from then on.
 
@@ -61,14 +63,14 @@ On AuthenticAMD, family 25, model 80, stepping 0, AMD Ryzen 7 5700G with Radeon 
 
 | Compared | Cases | Agree | Masked | Explained | Not supported | Unexplained |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `native` and `emulator`, one instruction | 860000 | 852158 | 36 | 4075 | 3731 | 0 |
-| `native` and `unicorn`, one instruction | 860000 | 743565 | 73653 | 42773 | 9 | 0 |
-| `unicorn` and `emulator`, one instruction | 860000 | 736035 | 73653 | 46572 | 3740 | 0 |
-| `native` and `emulator`, sequences | 748693 | 748651 | 26 | 16 | 0 | 0 |
-| `native` and `unicorn`, sequences | 748693 | 650977 | 68352 | 29358 | 6 | 0 |
-| `unicorn` and `emulator`, sequences | 748693 | 650965 | 68352 | 29370 | 6 | 0 |
+| `native` and `emulator`, one instruction | 900000 | 892007 | 36 | 4226 | 3731 | 0 |
+| `native` and `unicorn`, one instruction | 900000 | 774804 | 73653 | 51534 | 9 | 0 |
+| `unicorn` and `emulator`, one instruction | 900000 | 767127 | 73653 | 55480 | 3740 | 0 |
+| `native` and `emulator`, sequences | 747050 | 747010 | 23 | 17 | 0 | 0 |
+| `native` and `unicorn`, sequences | 747050 | 643903 | 65213 | 37926 | 8 | 0 |
+| `unicorn` and `emulator`, sequences | 747050 | 643894 | 65213 | 37935 | 8 | 0 |
 
-There were 100000 sequences with 748693 steps, and 72750 were executed to the end.
+There were 100000 sequences with 747050 steps, and 73279 were executed to the end.
 
 The emulator and the processor, by instruction:
 
@@ -91,8 +93,10 @@ The emulator and the processor, by instruction:
 | `cmps` | 10000 | 9962 | 0 | 38 | 0 | 0 |
 | `cmpxchg` | 10000 | 9963 | 0 | 37 | 0 | 0 |
 | `cqo` | 10000 | 9977 | 0 | 23 | 0 | 0 |
+| `cvtsi2ss` | 10000 | 9963 | 0 | 37 | 0 | 0 |
 | `dec` | 10000 | 9958 | 0 | 42 | 0 | 0 |
 | `div` | 10000 | 9963 | 0 | 37 | 0 | 0 |
+| `divss` | 10000 | 9962 | 0 | 38 | 0 | 0 |
 | `endbr64` | 10000 | 9962 | 0 | 38 | 0 | 0 |
 | `hlt` | 10000 | 9967 | 0 | 33 | 0 | 0 |
 | `idiv` | 10000 | 9967 | 0 | 33 | 0 | 0 |
@@ -112,6 +116,7 @@ The emulator and the processor, by instruction:
 | `movhps` | 10000 | 9961 | 0 | 39 | 0 | 0 |
 | `movlps` | 10000 | 9966 | 0 | 34 | 0 | 0 |
 | `movs` | 10000 | 9961 | 0 | 39 | 0 | 0 |
+| `movss` | 10000 | 9959 | 0 | 41 | 0 | 0 |
 | `movsx` | 10000 | 9946 | 0 | 54 | 0 | 0 |
 | `movzx` | 10000 | 9964 | 0 | 36 | 0 | 0 |
 | `mul` | 10000 | 9975 | 0 | 25 | 0 | 0 |
@@ -156,6 +161,7 @@ The emulator and the processor, by instruction:
 | `sub` | 10000 | 9961 | 0 | 39 | 0 | 0 |
 | `syscall` | 10000 | 9974 | 0 | 26 | 0 | 0 |
 | `test` | 10000 | 9964 | 0 | 36 | 0 | 0 |
+| `ucomiss` | 10000 | 9965 | 0 | 35 | 0 | 0 |
 | `ud2` | 10000 | 9965 | 0 | 35 | 0 | 0 |
 | `xadd` | 10000 | 9969 | 0 | 31 | 0 | 0 |
 | `xchg` | 10000 | 9965 | 0 | 35 | 0 | 0 |
@@ -229,6 +235,16 @@ Each entry says where it was observed and has a saved case, which must need it o
 **`cmpxchg-upper-half`** (unicorn). `cmpxchg` with 32 bits clears the upper half of the register that it does not change: the destination if they are different, and RAX if they are equal. The processor writes only one of the two. QEMU corrected it later, with the explanation that the other one must not be touched. Observed with AMD Zen 3 (family 25, model 80). [Source](https://github.com/unicorn-engine/unicorn/blob/9efb73db65a789def3a0c2a5e3c6825660cc92b1/qemu/target/i386/translate.c#L5747).
 
 **`vector-prefix-order`** (unicorn). `movq` with the prefixes F3 and 66 stores the register instead of loading it. F3 is part of the opcode and 66 does nothing then. The translator looks for 66 first, and finds the instruction in the other direction. Observed with AMD Zen 3 (family 25, model 80). [Source](https://github.com/unicorn-engine/unicorn/blob/9efb73db65a789def3a0c2a5e3c6825660cc92b1/qemu/target/i386/translate.c#L3325).
+
+**`scalar-prefix-order`** (unicorn). A scalar instruction with two of the prefixes 66, F3 and F2 is executed as another one: that of two numbers, or that of the other size. The last of F2 and F3 decides, and 66 does nothing then. The translator looks for 66, F3 and F2, in that order. Observed with AMD Zen 3 (family 25, model 80). [Source](https://github.com/unicorn-engine/unicorn/blob/9efb73db65a789def3a0c2a5e3c6825660cc92b1/qemu/target/i386/translate.c#L3325).
+
+**`floating-point-not-masked`** (unicorn). A floating-point operation completes when MXCSR does not mask what it finds. It is #XM, and the result is not written. The functions that do the operations only compute the result. Observed with AMD Zen 3 (family 25, model 80). [Source](https://github.com/unicorn-engine/unicorn/blob/9efb73db65a789def3a0c2a5e3c6825660cc92b1/qemu/target/i386/fpu_helper.c#L1580).
+
+**`floating-point-flags`** (unicorn). The floating-point operations do not add their exceptions to MXCSR. The functions that do the operations keep them in another place, and nothing copies them. QEMU corrected it later. Observed with AMD Zen 3 (family 25, model 80). [Source](https://github.com/unicorn-engine/unicorn/blob/9efb73db65a789def3a0c2a5e3c6825660cc92b1/qemu/target/i386/fpu_helper.c#L1580).
+
+**`flush-to-zero`** (unicorn). A division gives a denormal result when MXCSR asks for zero. The bit is copied to the state of x87, and not to that of SSE. QEMU corrected it later. Observed with AMD Zen 3 (family 25, model 80). [Source](https://github.com/unicorn-engine/unicorn/blob/9efb73db65a789def3a0c2a5e3c6825660cc92b1/qemu/target/i386/fpu_helper.c#L1580).
+
+**`nan-of-two`** (unicorn). A division of a NaN by another one can give the second. With SSE it is always the first. With x87 it is the one with the larger fraction, and the function that chooses only knows that rule. Observed with AMD Zen 3 (family 25, model 80). [Source](https://github.com/unicorn-engine/unicorn/blob/9efb73db65a789def3a0c2a5e3c6825660cc92b1/qemu/fpu/softfloat-specialize.inc.c#L437).
 
 **`scas-with-both-repeats`** (unicorn). `scas` and `cmps` with the prefixes F2 and F3 are always `repne`. The last of the two decides. The translator looks for F2 first. Observed with AMD Zen 3 (family 25, model 80) and Intel Xeon 6 (family 6, model 173). [Source](https://github.com/unicorn-engine/unicorn/blob/9efb73db65a789def3a0c2a5e3c6825660cc92b1/qemu/target/i386/translate.c#L6974).
 

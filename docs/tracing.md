@@ -12,11 +12,11 @@
 
 ```text
 trace        upx.jsonl
-  473 records of blocks, 45467 bytes
-  sha256 2d3f3d9205a70ff07fda3ed3af7bebe54af6c07d09775ba96561e6ab116022b0
+  1677 records of blocks, 142650 bytes
+  sha256 0841fa45050f8778f2fa5d350e1c2dc711e11ffee0e36a97d1f2c2f24f3a63c2
 
 coverage     upx.drcov
-  629 blocks in 4 modules
+  3019 blocks in 4 modules
 ```
 
 That is the end of the output. Neither one changes what the program does or what the report says about it. Both files come from a hostile program, so they are created as the rebuilt program is: new, only for their owner, and never in the place of something that exists. A program that does not start leaves none.
@@ -33,17 +33,17 @@ That is the end of the output. Neither one changes what the program does or what
 
 A block is what runs in a row until a branch that is taken, a system call or the end. A conditional branch that is not taken does not end it.
 
-The default grows with the size of the program and not with how long it runs. That is why a loop of a hundred million rounds is a few lines. These are the numbers for two real stubs, on an AMD Zen 3 with other work on it. The first one is UPX itself, which its authors distribute packed; it runs until an instruction that the emulator does not have. The second is a program packed with LZMA:
+The default grows with the size of the program and not with how long it runs. That is why a loop of a hundred million rounds is a few lines. These are the numbers for two real stubs, on an AMD Zen 3 with other work on it. The first one is UPX itself, which its authors distribute packed; it unpacks itself, prints its help and ends. The second is a program packed with LZMA:
 
-| Level | `upx-5.3.1`: 44,706,588 instructions | `table-static.upx-5.3.1-lzma`: 11,438,616 instructions |
+| Level | `upx-5.3.1`: 54,110,780 instructions | `table-static.upx-5.3.1-lzma`: 11,438,616 instructions |
 | --- | --- | --- |
-| Nothing | 3.18 s | 0.70 s |
-| `--cov` | 3.44 s | 0.70 s |
-| `calls` | 44 records, 9 kB, 3.34 s | 49 records, 10 kB, 0.68 s |
-| `blocks` | 473 records, 45 kB, 3.41 s | 574 records, 56 kB, 0.66 s |
+| Nothing | 3.01 s | 0.55 s |
+| `--cov` | 3.15 s | 0.56 s |
+| `calls` | 53 records, 10 kB, 3.01 s | 49 records, 10 kB, 0.56 s |
+| `blocks` | 1,677 records, 143 kB, 3.01 s | 574 records, 56 kB, 0.58 s |
 | `instructions` | Cut at 64 MiB, after 717,276 records | Cut at 64 MiB, after 714,032 records |
 
-An instruction takes about 94 bytes, so the whole trace of the first one would have more than 4 GB. Writing it goes at about a million instructions per second, and the emulator alone at 18 to 20. The iterations of an instruction with `rep` are one record.
+An instruction takes about 94 bytes, so the whole trace of the first one would have about 5 GB. Writing it goes at about a million instructions per second, and the emulator alone at 18 to 20. The iterations of an instruction with `rep` are one record.
 
 `--max-trace` is the most bytes of the file, 64 MiB unless it is given and at least 64 KiB. The last record of a trace that gets there is `cut`, and the report says it too. The run goes on, so everything else in the report is complete. To see the instructions of a part that comes late, find out first how many come before it, and give a limit that is large enough.
 

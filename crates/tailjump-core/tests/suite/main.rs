@@ -15,6 +15,7 @@ mod atomicity;
 mod control;
 mod cpu;
 mod fetch;
+mod float;
 mod machine;
 mod mapping;
 mod messages;

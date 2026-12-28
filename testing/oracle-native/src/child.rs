@@ -667,6 +667,7 @@ fn exception(number: u64, error: u64, address: u64) -> Option<Exception> {
                 Access::Read
             }),
         },
+        19 => Exception::FloatingPoint,
         _ => return None,
     })
 }

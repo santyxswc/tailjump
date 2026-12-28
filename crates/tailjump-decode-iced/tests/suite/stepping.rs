@@ -45,6 +45,13 @@ pub fn check<D: Decoder>(decoder: &D, state: &mut State) -> Result<Step, StepErr
                 let length = inst.as_ref().map_or(0, Inst::length);
                 expected.set_rip(expected.rip().wrapping_add(length.into()));
             }
+            if *error == StepError::Exception(Exception::FloatingPoint) {
+                // It only adds what it found to MXCSR.
+                let (old, new) = (before.cpu.mxcsr(), state.cpu.mxcsr());
+                assert_eq!(new & !0x3f, old & !0x3f, "{inst:?}");
+                assert_eq!(new & old, old, "{inst:?}");
+                expected.set_mxcsr(new);
+            }
             assert_eq!(state.cpu, expected, "{error}: {inst:?}");
             assert_eq!(state.memory(), before.memory(), "{error}: {inst:?}");
             assert_ne!(error.to_string(), "");

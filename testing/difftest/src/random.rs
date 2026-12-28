@@ -131,6 +131,110 @@ impl Random {
         u128::from_le_bytes(bytes)
     }
 
+    /// @brief The bits of a floating-point number, often at an edge.
+    ///
+    /// @param bits The size of its format, 32 or 64.
+    ///
+    /// @return Zero, a denormal, the smallest and the largest numbers and their
+    /// neighbours, infinity, a quiet or a signalling NaN, a small integer, a
+    /// number near another one of these, or random bits.
+    pub fn float(&mut self, bits: u32) -> u64 {
+        let fraction = if bits == 32 { 23 } else { 52 };
+        let unit = 1_u64 << fraction;
+        let sign = 1_u64 << (bits - 1);
+        let infinity = sign - unit;
+        let one = infinity / 2 / unit * unit;
+        let digits = self.digits(fraction);
+        let magnitude = match self.below(16) {
+            0 => 0,
+            // Denormals: few digits, or all.
+            1 => 1 + self.below(8),
+            2 => digits,
+            // The largest denormal and the smallest normal numbers.
+            3 => unit - 1 + self.below(3),
+            4 => unit * (1 + self.below(4)) + digits,
+            // The largest ones.
+            5 => infinity - 1 - self.below(3),
+            6 => infinity - unit * (1 + self.below(4)) + digits,
+            7 => infinity,
+            8 => infinity + unit / 2 + digits / 2,
+            9 => infinity + 1 + digits / 2 % (unit / 2 - 1),
+            // Around 1.0, so that the result has the size of the other operand.
+            10 | 11 => one - 8 * unit + self.below(16) * unit + digits,
+            12 => one + unit * self.below(4),
+            _ => self.next() & (sign - 1),
+        };
+        magnitude | if self.chance(40) { sign } else { 0 }
+    }
+
+    /// @brief The digits of a floating-point number.
+    ///
+    /// @param count How many bits.
+    ///
+    /// @return All zeros, all ones, one of them, or random ones, of which only
+    /// some of the highest or of the lowest can be set.
+    fn digits(&mut self, count: u32) -> u64 {
+        let all = (1_u64 << count) - 1;
+        let place = self.below(count.into());
+        let digits = match self.below(6) {
+            0 => 0,
+            1 => all,
+            2 => 1 << place,
+            3 => self.next() >> place << place,
+            4 => (self.next() & all) >> place,
+            _ => self.next(),
+        };
+        digits & all
+    }
+
+    /// @brief An integer that a floating-point number may not have room for.
+    ///
+    /// @return A number with a bit that is set and others around the place where
+    /// 24 or 53 bits end, or one of [`Random::value`].
+    pub fn long_integer(&mut self) -> u64 {
+        if self.chance(40) {
+            return self.value();
+        }
+        let top = self.below(64);
+        let end = top.saturating_sub(self.pick(&[23, 52]));
+        // Which of the two numbers at the same distance is even.
+        let odd = self.below(2);
+        let half = (1_u64 << end) >> 1;
+        let near = self.below(3).wrapping_sub(1);
+        let number = (1 << top) + (odd << end) + half;
+        let number = number.wrapping_add(near);
+        if self.chance(50) {
+            number.wrapping_neg()
+        } else {
+            number
+        }
+    }
+
+    /// @brief A value for MXCSR when the instruction uses it.
+    ///
+    /// @return Any mode of rounding, any flags, and often without one of the masks,
+    /// with denormals as zero, or with both.
+    pub fn float_mxcsr(&mut self) -> u32 {
+        let mut value = self.mxcsr();
+        if self.chance(60) {
+            value |= self.pick(&[1, 2, 3]) << 13;
+        }
+        if self.chance(25) {
+            value |= 1 << 6;
+        }
+        if self.chance(25) {
+            value |= 1 << 15;
+        }
+        match self.below(4) {
+            0 => value ^= 1 << (7 + self.pick(&[0, 1, 2, 3, 4, 5])),
+            1 if self.chance(30) => {
+                value &= u32::try_from(self.next() >> 32).unwrap_or(0) | !0x1f80;
+            }
+            _ => {}
+        }
+        value
+    }
+
     /// @brief A value for MXCSR.
     ///
     /// @return The initial one, often with some of the flags that stay set.

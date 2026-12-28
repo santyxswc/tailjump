@@ -17,7 +17,7 @@
 use iced_x86::{OpKind, Register};
 
 use crate::compare::Difference;
-use crate::{Access, End, Exception, Outcome, Subject, Vendor, layout};
+use crate::{Access, End, Exception, MachineState, Outcome, Subject, Vendor, layout};
 
 /// @brief Two outcomes that differ in something that is defined.
 #[derive(Debug, Clone, Copy)]
@@ -72,6 +72,10 @@ const INTEL: &str =
     "https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html";
 /// @brief The manual of AMD, volume 3.
 const AMD: &str = "https://docs.amd.com/v/u/en-US/24594_3.37";
+
+/// @brief Where Unicorn turns MXCSR into the state of its operations.
+const STATUS: &str = "https://github.com/unicorn-engine/unicorn/blob/\
+     9efb73db65a789def3a0c2a5e3c6825660cc92b1/qemu/target/i386/fpu_helper.c#L1580";
 
 /// @brief The machine where the tests were written.
 const ZEN_3: &str = "AMD Zen 3 (family 25, model 80)";
@@ -392,6 +396,106 @@ pub const EXPLANATIONS: &[Explanation] = &[
         },
     },
     Explanation {
+        id: "scalar-prefix-order",
+        processor: "unicorn",
+        vendor: None,
+        seen: &[ZEN_3],
+        what: "A scalar instruction with two of the prefixes 66, F3 and F2 is executed as \
+               another one: that of two numbers, or that of the other size.",
+        why: "The last of F2 and F3 decides, and 66 does nothing then. The translator \
+              looks for 66, F3 and F2, in that order.",
+        link: translator!(3325),
+        applies: |d| {
+            let prefixes = prefixes(d.subject);
+            let last = prefixes.iter().rfind(|byte| matches!(byte, 0xf2 | 0xf3));
+            let first = [0x66, 0xf3, 0xf2]
+                .into_iter()
+                .find(|byte| prefixes.contains(byte));
+            matches!(d.subject.operation, "cvtsi2ss" | "divss" | "movss")
+                && last.is_some_and(|last| first != Some(*last))
+        },
+    },
+    Explanation {
+        id: "floating-point-not-masked",
+        processor: "unicorn",
+        vendor: None,
+        seen: &[ZEN_3],
+        what: "A floating-point operation completes when MXCSR does not mask what it finds.",
+        why: "It is #XM, and the result is not written. The functions that do the \
+              operations only compute the result.",
+        link: STATUS,
+        applies: |d| {
+            uses_mxcsr(d.subject)
+                && d.outcome.end == End::Completed
+                && d.outcome.after.cpu.mxcsr == d.subject.before.cpu.mxcsr
+                && d.other.end == End::Exception(Exception::FloatingPoint)
+        },
+    },
+    Explanation {
+        id: "floating-point-flags",
+        processor: "unicorn",
+        vendor: None,
+        seen: &[ZEN_3],
+        what: "The floating-point operations do not add their exceptions to MXCSR.",
+        why: "The functions that do the operations keep them in another place, and nothing \
+              copies them. QEMU corrected it later.",
+        link: STATUS,
+        applies: |d| {
+            uses_mxcsr(d.subject) && d.differences == [Difference::Mxcsr] && only_lacks_flags(d)
+        },
+    },
+    Explanation {
+        id: "flush-to-zero",
+        processor: "unicorn",
+        vendor: None,
+        seen: &[ZEN_3],
+        what: "A division gives a denormal result when MXCSR asks for zero.",
+        why: "The bit is copied to the state of x87, and not to that of SSE. QEMU \
+              corrected it later.",
+        link: STATUS,
+        applies: |d| {
+            let smallest = if is_double(d.subject) {
+                1 << 52
+            } else {
+                1 << 23
+            };
+            d.subject.operation == "divss"
+                && d.subject.before.cpu.mxcsr & 1 << 15 != 0
+                && (1..=smallest).contains(&magnitude(d.subject, &d.outcome.after))
+                && magnitude(d.subject, &d.other.after) == 0
+                && only_the_result(d)
+        },
+    },
+    Explanation {
+        id: "nan-of-two",
+        processor: "unicorn",
+        vendor: None,
+        seen: &[ZEN_3],
+        what: "A division of a NaN by another one can give the second.",
+        why: "With SSE it is always the first. With x87 it is the one with the larger \
+              fraction, and the function that chooses only knows that rule.",
+        link: "https://github.com/unicorn-engine/unicorn/blob/\
+               9efb73db65a789def3a0c2a5e3c6825660cc92b1/qemu/fpu/\
+               softfloat-specialize.inc.c#L437",
+        applies: |d| {
+            let quiet: u64 = if is_double(d.subject) {
+                0x7ff8 << 48
+            } else {
+                0x7fc0 << 16
+            };
+            let first = magnitude(d.subject, d.subject.before);
+            let (result, other) = (
+                magnitude(d.subject, &d.outcome.after),
+                magnitude(d.subject, &d.other.after),
+            );
+            d.subject.operation == "divss"
+                && first > quiet & quiet << 1
+                && other == first | quiet
+                && result & quiet == quiet
+                && only_the_result(d)
+        },
+    },
+    Explanation {
         id: "scas-with-both-repeats",
         processor: "unicorn",
         vendor: None,
@@ -646,6 +750,67 @@ pub const EXPLANATIONS: &[Explanation] = &[
         },
     },
 ];
+
+/// @brief Tells whether an instruction is a floating-point operation.
+///
+/// @param subject The instruction.
+///
+/// @return Whether it reads MXCSR. A copy does not.
+fn uses_mxcsr(subject: &Subject<'_>) -> bool {
+    matches!(subject.operation, "cvtsi2ss" | "divss" | "ucomiss")
+}
+
+/// @brief Tells whether the numbers of a scalar instruction have 64 bits.
+///
+/// @param subject The instruction, which has F2 or F3 in its opcode.
+///
+/// @return Whether they do.
+fn is_double(subject: &Subject<'_>) -> bool {
+    let prefixes = prefixes(subject);
+    prefixes.iter().rfind(|byte| matches!(byte, 0xf2 | 0xf3)) == Some(&0xf2)
+}
+
+/// @brief The number in the first operand of a scalar instruction, without its
+/// sign.
+///
+/// @param subject The instruction. The operand is a vector register.
+///
+/// @param state Where to read it.
+///
+/// @return The bits.
+fn magnitude(subject: &Subject<'_>, state: &MachineState) -> u64 {
+    let number = subject.instruction.op0_register().number();
+    let value = state.cpu.xmm.get(number).copied().unwrap_or_default();
+    let unused = if is_double(subject) { 65 } else { 97 };
+    u64::try_from(value << unused >> unused).unwrap_or_default()
+}
+
+/// @brief Tells whether the first operand is different, and nothing else but the
+/// exceptions in MXCSR.
+///
+/// @param d The disagreement.
+///
+/// @return Whether it is so.
+fn only_the_result(d: &Disagreement<'_>) -> bool {
+    let to = d.subject.instruction.op0_register().number();
+    d.differences.iter().all(|difference| match difference {
+        Difference::Vector(number) => *number == to,
+        Difference::Mxcsr => only_lacks_flags(d),
+        _ => false,
+    })
+}
+
+/// @brief Tells whether MXCSR is as before the instruction, and the other
+/// processor only added exceptions.
+///
+/// @param d The disagreement.
+///
+/// @return Whether it is so.
+fn only_lacks_flags(d: &Disagreement<'_>) -> bool {
+    let before = d.subject.before.cpu.mxcsr;
+    let other = d.other.after.cpu.mxcsr;
+    d.outcome.after.cpu.mxcsr == before && other & before == before && (other ^ before) & !0x3f == 0
+}
 
 /// @brief The exception of reading an operand.
 ///

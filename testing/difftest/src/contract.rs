@@ -225,6 +225,26 @@ const CHECKS: &[Check] = &[
         memory: None,
     },
     Check {
+        name: "divsd divides the lower half, and an exact quotient leaves MXCSR alone",
+        case: "code f2 0f 5e 03\nrip 0x10000000\nrbx 0x20000003\nmxcsr 0x7fa1\n\
+               xmm0 0x11111111222222223ff8000000000000\n\
+               memory 0x20000003 00 00 00 00 00 00 e0 bf",
+        end: End::Completed,
+        registers: &[
+            ("xmm0", 0x1111_1111_2222_2222_c008_0000_0000_0000),
+            ("rip", 0x1000_0004),
+        ],
+        memory: None,
+    },
+    Check {
+        name: "ucomiss with a NaN sets ZF, PF and CF, and clears the others",
+        case: "code 0f 2e c1\nrip 0x10000000\nrflags 0xed7\n\
+               xmm0 0x7fc00000\nxmm1 0x3f800000",
+        end: End::Completed,
+        registers: &[("rflags", 0x647), ("rip", 0x1000_0003)],
+        memory: None,
+    },
+    Check {
         name: "nop, after all the others",
         case: "code 90\nrip 0x10000ffe\nrax 0x1\nr15 0xf\nrflags 0x202",
         end: End::Completed,

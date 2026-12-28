@@ -11,10 +11,17 @@
 //!
 //! An operand of 128 bits in memory has to be at a multiple of 16, except in
 //! `movdqu`. That is checked before anything else about the address.
+//!
+//! A scalar is the lowest element of a register, with 32 or 64 bits, and in
+//! memory it can be anywhere. What is computed with it is in `float`.
+
+use core::cmp::Ordering;
 
 use super::error::{Exception, Protection, StepError};
-use super::{Executor, Flow, operand};
-use crate::inst::{Mem, Operand, Width};
+use super::float::{self, Format};
+use super::{Executor, Flow, alu, operand};
+use crate::cpu::Flags;
+use crate::inst::{Mem, Operand, Width, Xmm};
 
 /// @brief Turns 64 bits into a vector register.
 ///
@@ -210,6 +217,139 @@ impl Executor<'_> {
         };
         let result = operation(self.cpu.xmm(*to), by.cast_unsigned());
         self.cpu.set_xmm(*to, result);
+        Ok(Flow::Next)
+    }
+
+    /// @brief The format of the scalars of the instruction.
+    ///
+    /// @return The format.
+    ///
+    /// @retval `Err(StepError::Unsupported)` It is not of 32 or 64 bits.
+    fn format(&self) -> Result<Format, StepError> {
+        Format::of(self.inst.width()).ok_or_else(|| self.unsupported())
+    }
+
+    /// @brief Reads a scalar.
+    ///
+    /// @param from The operand. Of a register only the lowest element counts.
+    ///
+    /// @return Its bits.
+    ///
+    /// @retval `Err(StepError::Exception)` It is in memory that cannot be read.
+    fn read_scalar(&self, from: &Operand) -> Result<u64, StepError> {
+        Ok(self.read(from)? & self.inst.width().mask())
+    }
+
+    /// @brief Replaces the lowest element of a register and keeps the others.
+    ///
+    /// @param to The register.
+    ///
+    /// @param value The element.
+    fn set_scalar(&mut self, to: Xmm, value: u64) {
+        let kept = self.cpu.xmm(to) & !u128::from(self.inst.width().mask());
+        self.cpu.set_xmm(to, kept | u128::from(value));
+    }
+
+    /// @brief Adds to MXCSR what a floating-point operation found.
+    ///
+    /// @param found The exceptions, as bits of MXCSR.
+    ///
+    /// @return Nothing, and the instruction can end.
+    ///
+    /// @retval `Err(StepError::Exception)` One of them is not masked. An exception
+    /// that was already in MXCSR does not count.
+    fn raise(&mut self, found: u32) -> Result<(), StepError> {
+        let mxcsr = self.cpu.mxcsr();
+        self.cpu.set_mxcsr(mxcsr | found);
+        if float::unmasked(found, mxcsr) == 0 {
+            Ok(())
+        } else {
+            Err(Exception::FloatingPoint.into())
+        }
+    }
+
+    /// @brief `movss` and `movsd`. What comes from memory clears the rest of the
+    /// register, and what comes from another register does not.
+    ///
+    /// @return Where execution goes.
+    ///
+    /// @retval `Err(StepError)` It was not executed.
+    pub(super) fn copy_scalar(&mut self) -> Result<Flow, StepError> {
+        let [to, from] = self.inst.operands() else {
+            return Err(self.unsupported());
+        };
+        let value = self.read_scalar(from)?;
+        match (to, from) {
+            (Operand::Xmm(to), Operand::Xmm(_)) => self.set_scalar(*to, value),
+            (Operand::Xmm(to), Operand::Mem(_)) => self.cpu.set_xmm(*to, value.into()),
+            (Operand::Mem(_), Operand::Xmm(_)) => self.write(to, value)?,
+            _ => return Err(self.unsupported()),
+        }
+        Ok(Flow::Next)
+    }
+
+    /// @brief `divss` and `divsd`.
+    ///
+    /// @return Where execution goes.
+    ///
+    /// @retval `Err(StepError)` It was not executed.
+    pub(super) fn divide_scalars(&mut self) -> Result<Flow, StepError> {
+        let [Operand::Xmm(to), from] = self.inst.operands() else {
+            return Err(self.unsupported());
+        };
+        let format = self.format()?;
+        let b = self.read_scalar(from)?;
+        let a = self.read_scalar(&Operand::Xmm(*to))?;
+        let (quotient, found) = float::divide(a, b, format, self.cpu.mxcsr());
+        self.raise(found)?;
+        self.set_scalar(*to, quotient);
+        Ok(Flow::Next)
+    }
+
+    /// @brief `ucomiss` and `ucomisd`. ZF, PF and CF have the answer, and the
+    /// other flags of an operation are cleared.
+    ///
+    /// @return Where execution goes.
+    ///
+    /// @retval `Err(StepError)` It was not executed.
+    pub(super) fn compare_scalars(&mut self) -> Result<Flow, StepError> {
+        let [a @ Operand::Xmm(_), b] = self.inst.operands() else {
+            return Err(self.unsupported());
+        };
+        let format = self.format()?;
+        let (a, b) = (self.read_scalar(a)?, self.read_scalar(b)?);
+        let (order, found) = float::compare(a, b, format, self.cpu.mxcsr());
+        self.raise(found)?;
+        let answer = match order {
+            Some(Ordering::Greater) => Flags::NONE,
+            Some(Ordering::Less) => Flags::CF,
+            Some(Ordering::Equal) => Flags::ZF,
+            None => Flags::ZF | Flags::PF | Flags::CF,
+        };
+        let kept = self.cpu.flags().without(Flags::STATUS);
+        self.cpu.set_flags(kept | answer);
+        Ok(Flow::Next)
+    }
+
+    /// @brief `cvtsi2ss` and `cvtsi2sd`. The integer has the size of its operand.
+    ///
+    /// @return Where execution goes.
+    ///
+    /// @retval `Err(StepError)` It was not executed.
+    pub(super) fn convert_integer(&mut self) -> Result<Flow, StepError> {
+        let [Operand::Xmm(to), from] = self.inst.operands() else {
+            return Err(self.unsupported());
+        };
+        let width = match from {
+            Operand::Reg(reg) => reg.width(),
+            Operand::Mem(mem) => mem.width,
+            _ => return Err(self.unsupported()),
+        };
+        let format = self.format()?;
+        let value = alu::sign_extend(self.read(from)?, width);
+        let (number, found) = float::from_integer(value, format, self.cpu.mxcsr());
+        self.raise(found)?;
+        self.set_scalar(*to, number);
         Ok(Flow::Next)
     }
 }

@@ -355,6 +355,7 @@ fn exceptions_become_the_signals_of_linux() {
     let page_fault = |kind| Exception::PageFault(Fault { address: 1, kind });
     for (exception, number, name) in [
         (Exception::DivideError, 8, "SIGFPE"),
+        (Exception::FloatingPoint, 8, "SIGFPE"),
         (Exception::InvalidOpcode, 4, "SIGILL"),
         (Exception::Breakpoint, 5, "SIGTRAP"),
         (Exception::StackFault { address: 1 }, 7, "SIGBUS"),

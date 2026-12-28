@@ -518,7 +518,7 @@ mod tests {
         let mut kernel = trace();
         kernel.end = End::Exit(0);
         let mut emulator = trace();
-        emulator.end = End::Unsupported("addsd".to_owned());
+        emulator.end = End::Unsupported("fld".to_owned());
         emulator.calls.clear();
         assert_eq!(compare(&kernel, &emulator, true), Findings::default());
         assert_eq!(compare(&kernel, &emulator, false).differences.len(), 2);
@@ -568,8 +568,8 @@ mod tests {
             changed.push((other, text));
         }
         let mut other = trace();
-        other.end = End::Unsupported("addsd".to_owned());
-        changed.push((other, "no instruction addsd"));
+        other.end = End::Unsupported("fld".to_owned());
+        changed.push((other, "no instruction fld"));
         changed.push((
             with_end(|_, memory| memory.push(0x5000..0x6000, "rw-p")),
             "memory map",

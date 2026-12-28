@@ -1,0 +1,7 @@
+# divss xmm1, xmm2: a denormal without its mask. The quotient would be inexact.
+code f3 0f 5e ca
+rip 0x10000000
+rflags 0x202
+xmm1 0x1
+xmm2 0x40400000
+mxcsr 0x1e80

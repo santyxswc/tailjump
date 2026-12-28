@@ -56,6 +56,7 @@ fn messages_are_distinct() {
         &denied(1, Access::Execute),
         &Exception::DivideError,
         &Exception::Breakpoint,
+        &Exception::FloatingPoint,
         &Exception::InvalidOpcode,
         &Exception::StackFault { address: 1 },
         &Exception::GeneralProtection(Protection::NonCanonical { address: 1 }),

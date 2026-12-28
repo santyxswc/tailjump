@@ -29,5 +29,6 @@ Decisions that shape tailjump, written in the [MADR](https://adr.github.io/madr/
 | [0023](0023-bounded-traces-by-level-and-coverage-as-drcov-2.md) | Write traces by level with a limit of bytes, and the coverage as drcov version 2 |
 | [0024](0024-raw-code-as-a-process-without-an-elf-file.md) | Run bare code as a process that Linux started, without what comes from an ELF file |
 | [0025](0025-describe-system-calls-and-end-at-execve.md) | Describe each system call from memory when it is made, and end the run at `execve` |
+| [0026](0026-floating-point-with-integers.md) | Compute floating-point numbers with integers, and only those that programs were seen to use |
 
 A record is not edited once accepted, except to fix errors. A decision that changes gets a new record that supersedes the old one.
