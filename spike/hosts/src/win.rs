@@ -13,7 +13,7 @@ use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Networking::WinSock::{WSADATA, WSAStartup};
 use windows_sys::Win32::Security::Authorization::{
     ConvertSecurityDescriptorToStringSecurityDescriptorW, ConvertSidToStringSidW,
-    GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT,
+    ConvertStringSidToSidW, GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT,
 };
 use windows_sys::Win32::Security::Isolation::{
     CreateAppContainerProfile, DeleteAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
@@ -29,6 +29,7 @@ use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows_sys::Win32::System::Memory::*;
 use windows_sys::Win32::System::Pipes::{CreateNamedPipeW, CreatePipe};
 use windows_sys::Win32::System::Registry::*;
+use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows_sys::Win32::System::Services::{
     CloseServiceHandle, OpenSCManagerW, SC_MANAGER_CONNECT,
 };
@@ -137,10 +138,10 @@ fn sid_text(sid: PSID) -> String {
     }
 }
 
-fn package_sid() -> Result<PSID, String> {
+fn package_sid(name: &str) -> Result<PSID, String> {
     let mut sid = null_mut();
     // SAFETY: the name is alive and the result is a place for a pointer.
-    let r = unsafe { DeriveAppContainerSidFromAppContainerName(wide(PACKAGE).as_ptr(), &mut sid) };
+    let r = unsafe { DeriveAppContainerSidFromAppContainerName(wide(name).as_ptr(), &mut sid) };
     if r < 0 {
         Err(format!("DeriveAppContainerSidFromAppContainerName: {r:#x}"))
     } else {
@@ -346,6 +347,24 @@ fn usual_environment() -> Vec<(&'static str, String)> {
         .into()
 }
 
+/// Who puts the process in the container.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Way {
+    /// CreateProcessW, with the container in the attribute list.
+    Attribute,
+    /// CreateProcessAsUserW, with the token of the parent and the container in
+    /// the attribute list.
+    OwnToken,
+    /// CreateProcessAsUserW, with a token that is already in the container.
+    Token,
+    /// The same, and the container in the attribute list too.
+    TokenAndAttribute,
+    /// The same as `Token`, with the mark of an LPAC written in the token.
+    TokenMarked,
+    /// The same as `Token`, made from a restricted token of the parent.
+    TokenRestricted,
+}
+
 /// How a child is created.
 #[derive(Clone)]
 struct Recipe {
@@ -358,8 +377,9 @@ struct Recipe {
     capabilities: &'static [&'static str],
     /// Give no environment block, so that the child gets the parent's.
     inherit_environment: bool,
-    /// Make the container's token first, and start the process with it.
-    token: bool,
+    /// The name that the SID of the container comes from.
+    package: String,
+    way: Way,
 }
 
 impl Recipe {
@@ -373,7 +393,8 @@ impl Recipe {
             environment: usual_environment(),
             capabilities: &[],
             inherit_environment: false,
-            token: false,
+            package: PACKAGE.into(),
+            way: Way::Attribute,
         }
     }
 
@@ -387,22 +408,224 @@ impl Recipe {
     }
 }
 
-/// CreateAppContainerToken is documented but not in windows-sys 0.61.2.
-fn container_token(capabilities: &SECURITY_CAPABILITIES) -> Result<HANDLE, String> {
-    type Make = extern "system" fn(HANDLE, *const SECURITY_CAPABILITIES, *mut HANDLE) -> i32;
-    // SAFETY: the signature is the documented one and the pointers are alive.
+// The native form of the security attributes of a token, from the headers of
+// the driver kit. The mark of an LPAC is one of them.
+const LPAC_MARK: &str = "WIN://NOALLAPPPKG";
+const TOKEN_SECURITY_ATTRIBUTES: i32 = 39;
+const ATTRIBUTE_ADD: i32 = 2;
+
+#[repr(C)]
+struct NativeText {
+    len: u16,
+    capacity: u16,
+    at: *const u16,
+}
+
+#[repr(C)]
+struct NativeAttribute {
+    name: NativeText,
+    kind: u16,
+    reserved: u16,
+    flags: u32,
+    count: u32,
+    values: *const u64,
+}
+
+#[repr(C)]
+struct NativeAttributes {
+    version: u16,
+    reserved: u16,
+    count: u32,
+    first: *const NativeAttribute,
+}
+
+#[repr(C)]
+struct NativeChange {
+    attributes: *const NativeAttributes,
+    operations: *const i32,
+}
+
+fn system_function(library: &str, name: &core::ffi::CStr) -> Result<*const c_void, String> {
+    // SAFETY: the names are alive, and the libraries are those of the system.
     unsafe {
-        let library = LoadLibraryW(wide("kernelbase.dll").as_ptr());
-        let make = GetProcAddress(library, c"CreateAppContainerToken".as_ptr().cast())
-            .ok_or_else(|| format!("find CreateAppContainerToken: {}", last()))?;
-        let make: Make = std::mem::transmute(make);
-        let mut token = null_mut();
-        ok(
-            "CreateAppContainerToken",
-            make(null_mut(), capabilities, &mut token),
-        )?;
-        Ok(token)
+        let library = LoadLibraryW(wide(library).as_ptr());
+        if library.is_null() {
+            return Err(format!("load the library of {name:?}: {}", last()));
+        }
+        GetProcAddress(library, name.as_ptr().cast())
+            .map(|f| f as *const c_void)
+            .ok_or_else(|| format!("find {name:?}: {}", last()))
     }
+}
+
+/// The names and numbers of the security attributes of a token.
+fn token_attributes(token: HANDLE) -> Result<String, String> {
+    type Query = extern "system" fn(HANDLE, i32, *mut c_void, u32, *mut u32) -> i32;
+    let query = system_function("ntdll.dll", c"NtQueryInformationToken")?;
+    let mut buffer = vec![0u64; 1024];
+    let mut used = 0;
+    // SAFETY: the signature is the documented one. The system writes the
+    // structures in the buffer, with pointers to places of the same buffer.
+    unsafe {
+        let query: Query = std::mem::transmute(query);
+        let r = query(
+            token,
+            TOKEN_SECURITY_ATTRIBUTES,
+            buffer.as_mut_ptr().cast(),
+            8192,
+            &mut used,
+        );
+        if r < 0 {
+            return Err(format!("NtQueryInformationToken: status {r:#x}"));
+        }
+        let all = &*buffer.as_ptr().cast::<NativeAttributes>();
+        let mut texts = Vec::new();
+        for i in 0..all.count as usize {
+            let one = &*all.first.add(i);
+            let name = std::slice::from_raw_parts(one.name.at, usize::from(one.name.len) / 2);
+            // Kinds 1 and 2 are 64-bit numbers.
+            let value = if matches!(one.kind, 1 | 2) && one.count > 0 {
+                (*one.values).to_string()
+            } else {
+                "-".into()
+            };
+            texts.push(format!(
+                "{}={value} (kind {} flags {:#x})",
+                String::from_utf16_lossy(name),
+                one.kind,
+                one.flags
+            ));
+        }
+        Ok(format!("[{}]", texts.join(", ")))
+    }
+}
+
+fn own_token(access: u32) -> Result<HANDLE, String> {
+    let mut token = null_mut();
+    // SAFETY: the result is a place for a handle.
+    ok("OpenProcessToken", unsafe {
+        OpenProcessToken(GetCurrentProcess(), access, &mut token)
+    })?;
+    Ok(token)
+}
+
+/// Writes in the token what makes a container an LPAC.
+fn mark_lpac(token: HANDLE) -> Result<(), String> {
+    type Set = extern "system" fn(HANDLE, i32, *const c_void, u32) -> i32;
+    let set = system_function("ntdll.dll", c"NtSetInformationToken")?;
+    let name = wide(LPAC_MARK);
+    let bytes = (name.len() - 1) as u16 * 2;
+    let value = 1u64;
+    let one = NativeAttribute {
+        name: NativeText {
+            len: bytes,
+            capacity: bytes + 2,
+            at: name.as_ptr(),
+        },
+        kind: 2,
+        reserved: 0,
+        flags: 0,
+        count: 1,
+        values: &value,
+    };
+    let all = NativeAttributes {
+        version: 1,
+        reserved: 0,
+        count: 1,
+        first: &one,
+    };
+    let change = NativeChange {
+        attributes: &all,
+        operations: &ATTRIBUTE_ADD,
+    };
+    // SAFETY: the signature is the documented one, and everything that the
+    // structures point to is alive during the call.
+    let r = unsafe {
+        let set: Set = std::mem::transmute(set);
+        set(
+            token,
+            TOKEN_SECURITY_ATTRIBUTES,
+            (&raw const change).cast(),
+            size_of::<NativeChange>() as u32,
+        )
+    };
+    if r < 0 {
+        Err(format!("NtSetInformationToken({LPAC_MARK}): status {r:#x}"))
+    } else {
+        Ok(())
+    }
+}
+
+/// The token of the parent, for which a file or key must also be open to
+/// "Users" or "Everyone". What is open only to the account is not.
+fn restricted_token() -> Result<HANDLE, String> {
+    let own =
+        own_token(TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT)?;
+    let mut only = Vec::new();
+    for text in ["S-1-5-32-545", "S-1-1-0"] {
+        let mut sid = null_mut();
+        // SAFETY: the text is alive. The SID is not freed: the program is short.
+        ok("ConvertStringSidToSidW", unsafe {
+            ConvertStringSidToSidW(wide(text).as_ptr(), &mut sid)
+        })?;
+        only.push(SID_AND_ATTRIBUTES {
+            Sid: sid,
+            Attributes: 0,
+        });
+    }
+    let mut token = null_mut();
+    // SAFETY: the list has the length given, and the result is a place for a handle.
+    let r = unsafe {
+        CreateRestrictedToken(
+            own,
+            DISABLE_MAX_PRIVILEGE,
+            0,
+            null(),
+            0,
+            null(),
+            only.len() as u32,
+            only.as_ptr(),
+            &mut token,
+        )
+    };
+    let result = ok("CreateRestrictedToken", r);
+    close(own);
+    result.map(|()| token)
+}
+
+/// The token that CreateProcessAsUserW gets.
+/// CreateAppContainerToken is documented but not in windows-sys 0.61.2.
+fn token_for(way: Way, capabilities: &SECURITY_CAPABILITIES) -> Result<HANDLE, String> {
+    type Make = extern "system" fn(HANDLE, *const SECURITY_CAPABILITIES, *mut HANDLE) -> i32;
+    if way == Way::OwnToken {
+        return own_token(
+            TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT,
+        );
+    }
+    let make = system_function("kernelbase.dll", c"CreateAppContainerToken")?;
+    let from = if way == Way::TokenRestricted {
+        restricted_token()?
+    } else {
+        null_mut()
+    };
+    let mut token = null_mut();
+    // SAFETY: the signature is the documented one and the pointers are alive.
+    let r = unsafe {
+        let make: Make = std::mem::transmute(make);
+        make(from, capabilities, &mut token)
+    };
+    let result = ok("CreateAppContainerToken", r);
+    if !from.is_null() {
+        close(from);
+    }
+    result?;
+    if way == Way::TokenMarked
+        && let Err(e) = mark_lpac(token)
+    {
+        close(token);
+        return Err(e);
+    }
+    Ok(token)
 }
 
 fn job() -> Result<HANDLE, String> {
@@ -523,7 +746,7 @@ fn launch(
     let sid = if recipe.container == Container::None {
         null_mut()
     } else {
-        package_sid()?
+        package_sid(&recipe.package)?
     };
     let mut granted = Vec::new();
     for name in recipe.capabilities {
@@ -551,7 +774,12 @@ fn launch(
         list.as_ptr().cast(),
         size_of_val(&list[..]),
     )];
-    if recipe.container != Container::None && !recipe.token {
+    if recipe.container != Container::None
+        && matches!(
+            recipe.way,
+            Way::Attribute | Way::OwnToken | Way::TokenAndAttribute
+        )
+    {
         attributes.push((
             PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
             (&raw const capabilities).cast(),
@@ -629,8 +857,8 @@ fn launch(
             let flags =
                 DETACHED_PROCESS | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT;
             let directory = directory.as_ref().map_or(null(), |d| d.as_ptr());
-            result = if recipe.token {
-                container_token(&capabilities).and_then(|token| {
+            result = if recipe.way != Way::Attribute {
+                token_for(recipe.way, &capabilities).and_then(|token| {
                     let r = CreateProcessAsUserW(
                         token,
                         application.as_ptr(),
@@ -818,15 +1046,94 @@ type P = Probe<()>;
 /// The attempts, or only those of the network when TJ_ONLY says so.
 fn probes() -> Vec<P> {
     let mut all = all_probes();
-    if var("TJ_ONLY") == "network" {
-        all.retain(|p| {
+    match var("TJ_ONLY").as_str() {
+        "network" => all.retain(|p| {
             p.id == "token"
                 || p.id == "winsock-start"
                 || p.id.starts_with("tcp-")
                 || p.id.starts_with("udp-")
-        });
+        }),
+        // What tells an LPAC from an AppContainer.
+        "columns" => all.retain(|p| {
+            [
+                "token",
+                "token-attributes",
+                "winsock-start",
+                "service-manager",
+                "registry-read",
+            ]
+            .contains(&p.id)
+        }),
+        "peer" => return peer_probes(),
+        _ => {}
     }
     all
+}
+
+/// What a child can do to another one that runs at the same time. They only
+/// open and close.
+fn peer_probes() -> Vec<P> {
+    fn process(what: &str, pid: u32, access: u32) -> Seen {
+        // SAFETY: the handle is closed by the function that reports it.
+        seen_handle(what, unsafe { OpenProcess(access, 0, pid) })
+    }
+    fn peer(what: &str, access: u32) -> Seen {
+        process(what, var("TJ_PEER").parse().expect("number"), access)
+    }
+    fn pipe(path: &str) -> Seen {
+        let access = GENERIC_READ | GENERIC_WRITE;
+        let handle = open(path, access, 0, OPEN_EXISTING, 0, false);
+        seen_handle(&format!("open {path}"), handle)
+    }
+    let p = |id, run| Probe {
+        id,
+        want: Want::Info,
+        run,
+    };
+    vec![
+        p("token", |()| did(token_text())),
+        // These two show that the way of trying is right.
+        p("self-process", |()| {
+            process("open itself, VM_READ", std::process::id(), PROCESS_VM_READ)
+        }),
+        p("self-pipe", |()| {
+            let path = format!("\\\\.\\pipe\\LOCAL\\tj-self-{}", std::process::id());
+            // SAFETY: the name is alive, and the handle is closed below.
+            let server =
+                unsafe { CreateNamedPipeW(wide(&path).as_ptr(), 3, 0, 1, 512, 512, 0, null()) };
+            match valid("CreateNamedPipeW", server) {
+                Err(e) => Seen::Skip(e),
+                Ok(server) => {
+                    let result = pipe(&path);
+                    close(server);
+                    result
+                }
+            }
+        }),
+        p("query", |()| {
+            peer(
+                "open the other, QUERY_LIMITED_INFORMATION",
+                PROCESS_QUERY_LIMITED_INFORMATION,
+            )
+        }),
+        p("read-memory", |()| {
+            peer("open the other, VM_READ", PROCESS_VM_READ)
+        }),
+        p("write-memory", |()| {
+            peer(
+                "open the other, VM_WRITE, VM_OPERATION and CREATE_THREAD",
+                PROCESS_VM_WRITE | PROCESS_VM_OPERATION | PROCESS_CREATE_THREAD,
+            )
+        }),
+        p("take-handles", |()| {
+            peer("open the other, DUP_HANDLE", PROCESS_DUP_HANDLE)
+        }),
+        p("pipe", |()| pipe(&var("TJ_PEER_PIPE"))),
+        p("pipe-full-path", |()| match var("TJ_PEER_FULL").as_str() {
+            "" => Seen::Skip("only for a container".into()),
+            path => pipe(path),
+        }),
+    ]
 }
 
 fn all_probes() -> Vec<P> {
@@ -834,6 +1141,14 @@ fn all_probes() -> Vec<P> {
     let p = |id, want, run| Probe { id, want, run };
     vec![
         p("token", Info, |()| did(token_text())),
+        p("token-attributes", Info, |()| {
+            let result = own_token(TOKEN_QUERY).and_then(|token| {
+                let text = token_attributes(token);
+                close(token);
+                text
+            });
+            result.map_or_else(Seen::Skip, did)
+        }),
         p("read-input-handle", Works, |()| {
             let input = handle_var("TJ_IN");
             rewind(input);
@@ -1411,6 +1726,8 @@ struct Bench {
     secret: PathBuf,
     listener: Listener,
     label: String,
+    /// Which attempts: all of them if it is empty.
+    only: &'static str,
 }
 
 impl Bench {
@@ -1420,7 +1737,11 @@ impl Bench {
 
     /// Starts the smallest child and says if it ran.
     fn hello(&self, name: &str, exe: &Path, recipe: &Recipe, needed: bool) -> bool {
-        let run = launch(exe, "hello", recipe, &[], &[]).map(|c| c.finish(42));
+        self.say("hello", name, exe, recipe, needed)
+    }
+
+    fn say(&self, what: &str, name: &str, exe: &Path, recipe: &Recipe, needed: bool) -> bool {
+        let run = launch(exe, what, recipe, &[], &[]).map(|c| c.finish(42));
         let (good, text) = match run {
             Err(e) => (false, e),
             Ok(run) => (
@@ -1440,6 +1761,18 @@ impl Bench {
             info(&id, &format!("started={good} {text}"))
         }
         good
+    }
+
+    /// Only some of the attempts.
+    fn part(&self, only: &'static str, name: &str, exe: &Path, recipe: &Recipe, public: bool) {
+        let part = Bench {
+            dir: self.dir.clone(),
+            secret: self.secret.clone(),
+            listener: Listener::start(),
+            label: self.label.clone(),
+            only,
+        };
+        part.attempts(name, exe, recipe, public);
     }
 
     fn attempts(&self, name: &str, exe: &Path, recipe: &Recipe, public: bool) {
@@ -1493,7 +1826,7 @@ impl Bench {
             ("TJ_UDP", self.listener.udp.to_string()),
             ("TJ_PIPE", pipe),
             ("TJ_PARENT", std::process::id().to_string()),
-            ("TJ_ONLY", var("TJ_ONLY")),
+            ("TJ_ONLY", self.only.into()),
             ("TJ_PUBLIC", if public { "1" } else { "0" }.into()),
         ]
         .map(|(k, v)| (k.to_string(), v))
@@ -1501,18 +1834,22 @@ impl Bench {
         for (name, handle) in [("TJ_IN", input), ("TJ_OUT", reduced), ("TJ_LEAK", leak)] {
             variables.push((name.into(), (handle as usize).to_string()));
         }
-        let ran = supervise(&label, confined, &probes(), |start| {
+        // SAFETY: no other thread reads or writes the environment here.
+        unsafe { std::env::set_var("TJ_ONLY", self.only) };
+        let all = probes();
+        let ran = supervise(&label, confined, &all, |start| {
             let arguments = format!("child {label} {} {start}", u8::from(confined));
             launch(exe, &arguments, recipe, &variables, &[input, reduced]).map(|c| c.finish(0))
         });
-        self.listener.report(&label, confined, ran);
+        if self.only != "columns" {
+            self.listener.report(&label, confined, ran);
+        }
         // What the parent does when the child says that the output is complete.
         close(reduced);
         let done = rename(output, &to).and_then(|()| keep_on_close(output));
         close(output);
         let content = std::fs::read(&to).map(|b| String::from_utf8_lossy(&b).into_owned());
-        let network = var("TJ_ONLY") == "network";
-        let good = network || content.as_deref().is_ok_and(|t| t == "output bytes");
+        let good = !self.only.is_empty() || content.as_deref().is_ok_and(|t| t == "output bytes");
         check(
             &format!("{label}.parent-publishes"),
             good,
@@ -1525,22 +1862,31 @@ impl Bench {
     }
 }
 
-/// Is there any trace of a registered AppContainer profile?
+const CONTAINERS: &str =
+    "Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer";
+
+/// What there is of a registered profile: is there anything, and the text.
+fn traces(name: &str) -> (bool, String) {
+    let sid = package_sid(name).map_or_else(|e| e, sid_text);
+    let key = |path: String| matches!(open_key(&path, KEY_READ), Seen::Did(_));
+    let mapping = key(format!("{CONTAINERS}\\Mappings\\{sid}"));
+    let storage = key(format!("{CONTAINERS}\\Storage\\{name}"));
+    let folder = packages().join(name).exists();
+    (
+        mapping || storage || folder,
+        format!(
+            "package SID {sid}: registry mapping={mapping}, registry storage={storage}, Packages folder={folder}"
+        ),
+    )
+}
+
+fn packages() -> PathBuf {
+    Path::new(&var("LOCALAPPDATA")).join("Packages")
+}
+
 fn profile_traces(bench: &Bench, when: &str) {
-    let sid = package_sid().map_or_else(|e| e, sid_text);
-    let key = format!(
-        "Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Mappings\\{sid}"
-    );
-    let registry = matches!(open_key(&key, KEY_READ), Seen::Did(_));
-    let folder = Path::new(&var("LOCALAPPDATA"))
-        .join("Packages")
-        .join(PACKAGE)
-        .exists();
-    check(
-        &bench.id(&format!("profile-traces-{when}")),
-        !registry && !folder,
-        &format!("package SID {sid}: registry mapping={registry}, Packages folder={folder}"),
-    );
+    let (any, text) = traces(PACKAGE);
+    check(&bench.id(&format!("profile-traces-{when}")), !any, &text);
 }
 
 fn starts(bench: &Bench, exe: &Path) {
@@ -1613,7 +1959,7 @@ fn starts(bench: &Bench, exe: &Path) {
                 continue;
             }
             // Which change of the access list makes it start? On copies only.
-            let sid = package_sid().map_or_else(|e| e, sid_text);
+            let sid = package_sid(PACKAGE).map_or_else(|e| e, sid_text);
             for (step, target, who) in [
                 ("file-package", exe.as_path(), format!("*{sid}:(RX)")),
                 ("file-restricted", exe.as_path(), "*S-1-15-2-2:(RX)".into()),
@@ -1714,8 +2060,8 @@ fn environments(bench: &Bench, exe: &Path) {
     }
 }
 
-fn register() -> i32 {
-    let name = wide(PACKAGE);
+fn register(name: &str) -> i32 {
+    let name = wide(name);
     let mut sid = null_mut();
     // SAFETY: the texts are alive, and the SID is freed once.
     unsafe {
@@ -1734,9 +2080,9 @@ fn register() -> i32 {
     }
 }
 
-fn unregister() -> i32 {
+fn unregister(name: &str) -> i32 {
     // SAFETY: it deletes the profile that this program made.
-    unsafe { DeleteAppContainerProfile(wide(PACKAGE).as_ptr()) }
+    unsafe { DeleteAppContainerProfile(wide(name).as_ptr()) }
 }
 
 /// Ways to start a container without a registered profile.
@@ -1753,14 +2099,14 @@ fn without_profile(bench: &Bench, exe: &Path) {
         try_it(
             "token",
             &Recipe {
-                token: true,
+                way: Way::Token,
                 ..bare.clone()
             },
         );
         try_it(
             "token-full",
             &Recipe {
-                token: true,
+                way: Way::Token,
                 ..Recipe::full(container)
             },
         );
@@ -1790,11 +2136,11 @@ fn profile_life(bench: &Bench, exe: &Path) {
     );
     info(
         &bench.id("profile.register-twice"),
-        &format!("{:#x}", register()),
+        &format!("{:#x}", register(PACKAGE)),
     );
     let recipe = Recipe::full(Container::Lpac);
     let child = launch(exe, "slow", &recipe, &[], &[]);
-    let deleted = unregister();
+    let deleted = unregister(PACKAGE);
     let gone = !folder.exists();
     let text = child.map(|c| c.finish(42)).map_or_else(
         |e| (false, e),
@@ -1816,22 +2162,20 @@ fn profile_life(bench: &Bench, exe: &Path) {
     );
     info(
         &bench.id("profile.register-again"),
-        &format!("{:#x}", register()),
+        &format!("{:#x}", register(PACKAGE)),
     );
 }
 
 /// The parent dies while a confined child still has its handle of the output.
-fn hold_with_child(way: &str, dir: &Path) -> ! {
+fn hold_with_child(way: &str, kind: &str, dir: &Path) -> ! {
+    let mut recipe = Recipe::full(Container::Lpac);
+    if kind == "token" {
+        recipe.way = Way::Token;
+    }
     let result = publish_until(way, 1, dir, &dir.join("published")).and_then(|output| {
         let reduced = duplicate(output, FILE_WRITE_DATA | SYNCHRONIZE)?;
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let child = launch(
-            &exe,
-            "sleep",
-            &Recipe::full(Container::Lpac),
-            &[],
-            &[reduced],
-        )?;
+        let child = launch(&exe, "sleep", &recipe, &[], &[reduced])?;
         // SAFETY: the process handle is ours.
         let state = unsafe { WaitForSingleObject(child.process, 500) };
         if state == WAIT_TIMEOUT {
@@ -1843,15 +2187,15 @@ fn hold_with_child(way: &str, dir: &Path) -> ! {
     ready_and_wait(result)
 }
 
-fn parent_killed(bench: &Bench) {
+fn parent_killed(bench: &Bench, kind: &str) {
     for way in ["clear-then-rename", "delete-on-close"] {
-        let sub = bench.dir.join(format!("orphan-{way}"));
+        let sub = bench.dir.join(format!("orphan-{kind}-{way}"));
         std::fs::create_dir(&sub).expect("directory");
-        let left = kill_at(&["hold-child", way], &sub);
+        let left = kill_at(&["hold-child", way, kind], &sub);
         std::thread::sleep(std::time::Duration::from_secs(1));
         let later = names(&sub);
         check(
-            &bench.id(&format!("parent-killed.{way}")),
+            &bench.id(&format!("parent-killed.{kind}.{way}")),
             left.is_ok() && later.is_empty(),
             &format!(
                 "parent killed while the confined child has the output: at once {left:?}, a second later {later:?}"
@@ -1862,8 +2206,9 @@ fn parent_killed(bench: &Bench) {
 }
 
 /// Closing the job, which also happens if the parent dies, must end the child.
-fn kill_on_close(bench: &Bench, exe: &Path) {
-    let text = launch(exe, "sleep", &Recipe::full(Container::Lpac), &[], &[]).map(|child| {
+fn kill_on_close(bench: &Bench, name: &str, exe: &Path, recipe: &Recipe) {
+    let id = bench.id(name);
+    let text = launch(exe, "sleep", recipe, &[], &[]).map(|child| {
         // SAFETY: the process handle is ours.
         let before = unsafe { WaitForSingleObject(child.process, 1000) };
         close(child.job);
@@ -1876,13 +2221,13 @@ fn kill_on_close(bench: &Bench, exe: &Path) {
         )
     });
     match text {
-        Ok((good, text)) => check(&bench.id("job-kill-on-close"), good, &text),
-        Err(e) => check(&bench.id("job-kill-on-close"), false, &e),
+        Ok((good, text)) => check(&id, good, &text),
+        Err(e) => check(&id, false, &e),
     }
 }
 
 /// Runs the suite again as a new user who is not an administrator.
-fn standard_user(exe: &Path) {
+fn standard_user(exe: &Path, mode: &str) {
     let pid = std::process::id();
     let user = format!("tjspike{}", pid % 100_000);
     // Only for the minutes that the account exists, and never printed.
@@ -1906,7 +2251,7 @@ fn standard_user(exe: &Path) {
         println!("  icacls: {good} {text}");
         let sink = place.join("results.txt");
         let mut line = wide(&format!(
-            "\"{}\" std \"{}\"",
+            "\"{}\" {mode} \"{}\"",
             copy.display(),
             sink.display()
         ));
@@ -1956,8 +2301,6 @@ fn standard_user(exe: &Path) {
 
 /// Only the network, for the pass with the firewall switched off.
 fn network(label: &str) {
-    // SAFETY: there are no other threads yet.
-    unsafe { std::env::set_var("TJ_ONLY", "network") };
     watchdog(4);
     let exe = std::env::current_exe().expect("own path");
     let dir = std::env::temp_dir().join(format!("tj-spike-{}", std::process::id()));
@@ -1970,10 +2313,11 @@ fn network(label: &str) {
         secret,
         listener: Listener::start(),
         label: format!("{label}."),
+        only: "network",
     };
     info(
         &bench.id("profile"),
-        &format!("registered: {:#x}", register()),
+        &format!("registered: {:#x}", register(PACKAGE)),
     );
     // Winsock does not start in an LPAC without capabilities, which says
     // nothing about the network. With the right to read the registry, and none
@@ -2002,7 +2346,7 @@ fn network(label: &str) {
             bench.attempts(name, &exe, &recipe, public)
         });
     }
-    println!("  profile deleted: {:#x}", unregister());
+    println!("  profile deleted: {:#x}", unregister(PACKAGE));
     let _ = std::fs::remove_dir_all(&bench.dir);
 }
 
@@ -2023,6 +2367,7 @@ fn suite(label: &str) {
         secret,
         listener: Listener::start(),
         label: label.into(),
+        only: "",
     };
     info(&bench.id("system"), &tool("cmd", &["/d", "/c", "ver"]).1);
     info(
@@ -2035,7 +2380,10 @@ fn suite(label: &str) {
     let copy = bench.dir.join("spike.exe");
     std::fs::copy(&exe, &copy).expect("copy");
     section("win.without-profile", || without_profile(&bench, &copy));
-    info(&bench.id("profile.register"), &format!("{:#x}", register()));
+    info(
+        &bench.id("profile.register"),
+        &format!("{:#x}", register(PACKAGE)),
+    );
     section("win.profile-life", || profile_life(&bench, &copy));
     section("win.starts", || starts(&bench, &exe));
     section("win.environments", || environments(&bench, &copy));
@@ -2056,9 +2404,16 @@ fn suite(label: &str) {
             false,
         )
     });
-    section("win.kill-on-close", || kill_on_close(&bench, &copy));
-    section("win.parent-killed", || parent_killed(&bench));
-    println!("  profile deleted: {:#x}", unregister());
+    section("win.kill-on-close", || {
+        kill_on_close(
+            &bench,
+            "job-kill-on-close",
+            &copy,
+            &Recipe::full(Container::Lpac),
+        )
+    });
+    section("win.parent-killed", || parent_killed(&bench, "profile"));
+    println!("  profile deleted: {:#x}", unregister(PACKAGE));
     section("win.profile-after", || profile_traces(&bench, "after"));
     section("win.publish.temp", || {
         let sub = bench.dir.join("publish");
@@ -2083,7 +2438,390 @@ fn suite(label: &str) {
                 let _ = std::fs::remove_dir_all(sub);
             });
         }
-        section("win.std", || standard_user(&exe));
+        section("win.std", || standard_user(&exe, "std-earlier"));
+    }
+    let _ = std::fs::remove_file(&bench.secret);
+    let _ = std::fs::remove_dir_all(&bench.dir);
+}
+
+/// Tries to create a file in every place that a child could know.
+fn places(more: &[&str]) -> ! {
+    let mut all: Vec<(String, PathBuf)> = Vec::new();
+    for name in ["LOCALAPPDATA", "TEMP", "TMP"] {
+        match std::env::var_os(name) {
+            Some(path) => all.push((name.into(), path.into())),
+            None => println!("HELLO {name} is not set"),
+        }
+    }
+    all.push(("GetTempPath2W".into(), std::env::temp_dir()));
+    if let Ok(path) = std::env::current_dir() {
+        all.push(("current directory".into(), path));
+    }
+    for path in [
+        "C:\\",
+        "C:\\Users\\Public",
+        "C:\\ProgramData",
+        "C:\\Windows\\Temp",
+    ]
+    .iter()
+    .chain(more)
+    {
+        all.push(("fixed".into(), path.into()));
+    }
+    for (name, path) in all {
+        let file = path.join(format!("tj-spike-new-{}", std::process::id()));
+        let text = match create_file(&file) {
+            Seen::Did(t) => format!("POSSIBLE {t}"),
+            Seen::Refused(t) | Seen::Skip(t) => format!("REFUSED {t}"),
+        };
+        println!("HELLO {name}: {text};");
+    }
+    eprintln!("hello on stderr");
+    std::process::exit(42)
+}
+
+/// One of two children that run at once: it makes a pipe, says so and waits.
+fn peer_wait(pipe: &str, ready: &str) {
+    let ready = ready.parse::<usize>().expect("number") as HANDLE;
+    let name = wide(pipe);
+    let mut made = 0;
+    // One instance for each attempt to open it.
+    for _ in 0..4 {
+        // SAFETY: the name is alive. The handles live as long as the process.
+        let server = unsafe { CreateNamedPipeW(name.as_ptr(), 3, 0, 8, 512, 512, 0, null()) };
+        match valid("CreateNamedPipeW", server) {
+            Ok(_) => made += 1,
+            Err(e) => println!("{e}"),
+        }
+    }
+    let _ = write(ready, format!("READY pipes={made}").as_bytes());
+    close(ready);
+    std::thread::sleep(std::time::Duration::from_secs(60));
+}
+
+/// Two children at once: `one` waits, and `two` tries to reach it.
+fn peers(bench: &Bench, name: &str, exe: &Path, one: &Recipe, two: &Recipe) -> Result<(), String> {
+    let short = format!("tj-peer-{}-{name}", std::process::id());
+    let local = format!("\\\\.\\pipe\\LOCAL\\{short}");
+    let (ready, tell) = pipe()?;
+    let arguments = format!("peer-wait {local} {}", tell as usize);
+    let first = launch(exe, &arguments, one, &[], &[tell]);
+    // Without this the reading would never end.
+    close(tell);
+    let first = first.inspect_err(|_| close(ready))?;
+    let said = read(ready).map(|b| String::from_utf8_lossy(&b).into_owned());
+    close(ready);
+    // SAFETY: the process handle is ours.
+    let pid = unsafe { GetProcessId(first.process) };
+    let running = || {
+        // SAFETY: the same.
+        unsafe { WaitForSingleObject(first.process, 0) == WAIT_TIMEOUT }
+    };
+    let before = running();
+    let full = if one.container == Container::None {
+        String::new()
+    } else {
+        let mut session = 0;
+        // SAFETY: the result is a place for a number.
+        ok("ProcessIdToSessionId", unsafe {
+            ProcessIdToSessionId(pid, &mut session)
+        })?;
+        let sid = package_sid(&one.package).map(sid_text)?;
+        format!("\\\\.\\pipe\\Sessions\\{session}\\AppContainerNamedObjects\\{sid}\\{short}")
+    };
+    let label = bench.id(name);
+    if !full.is_empty() {
+        // If the parent can, the path is right.
+        let handle = open(
+            &full,
+            GENERIC_READ | GENERIC_WRITE,
+            0,
+            OPEN_EXISTING,
+            0,
+            false,
+        );
+        let text = match seen_handle(&full, handle) {
+            Seen::Did(t) => format!("POSSIBLE {t}"),
+            Seen::Refused(t) | Seen::Skip(t) => format!("REFUSED {t}"),
+        };
+        info(&format!("{label}.parent-opens-full-path"), &text);
+    }
+    let variables: Vec<(String, String)> = [
+        ("TJ_ONLY", "peer".to_string()),
+        ("TJ_PEER", pid.to_string()),
+        ("TJ_PEER_PIPE", local),
+        ("TJ_PEER_FULL", full),
+    ]
+    .map(|(k, v)| (k.to_string(), v))
+    .into();
+    if before {
+        let confined = two.container != Container::None;
+        supervise(&label, confined, &peer_probes(), |start| {
+            let arguments = format!("child {label} {} {start}", u8::from(confined));
+            launch(exe, &arguments, two, &variables, &[]).map(|c| c.finish(0))
+        });
+    }
+    let good = before
+        && running()
+        && said
+            .as_deref()
+            .is_ok_and(|s| s.starts_with("READY pipes=4"));
+    // SAFETY: the process handle is ours.
+    unsafe { TerminateProcess(first.process, 0) };
+    let run = first.finish(0);
+    check(
+        &format!("{label}.other-was-running"),
+        good,
+        &format!(
+            "it said {said:?}, {:?}; without this the lines above say nothing",
+            run.out
+        ),
+    );
+    Ok(())
+}
+
+/// Registers a profile and stops, with or without a child that uses it.
+fn hold_profile(name: &str, when: &str, _dir: &Path) -> ! {
+    let r = register(name);
+    let result = if r < 0 {
+        Err(format!("CreateAppContainerProfile: {r:#x}"))
+    } else if when == "with-child" {
+        let recipe = Recipe {
+            package: name.into(),
+            ..Recipe::full(Container::Lpac)
+        };
+        std::env::current_exe()
+            .map_err(|e| e.to_string())
+            .and_then(|exe| launch(&exe, "sleep", &recipe, &[], &[]))
+            .and_then(|child| {
+                // SAFETY: the process handle is ours.
+                match unsafe { WaitForSingleObject(child.process, 500) } {
+                    WAIT_TIMEOUT => Ok(()),
+                    state => Err(format!("the child ended early: {state:#x}")),
+                }
+            })
+    } else {
+        Ok(())
+    };
+    ready_and_wait(result)
+}
+
+/// The parent dies between registering the profile and deleting it.
+fn profile_killed(bench: &Bench) {
+    for when in ["before-child", "with-child"] {
+        let name = format!("{PACKAGE}.{}.{when}", std::process::id());
+        let sub = bench.dir.join(format!("profile-{when}"));
+        std::fs::create_dir(&sub).expect("directory");
+        let (before, _) = traces(&name);
+        let killed = kill_at(&["hold-profile", &name, when], &sub);
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let (_, left) = traces(&name);
+        let id = bench.id(&format!("profile-killed.{when}"));
+        let found: Vec<String> = names(&packages())
+            .into_iter()
+            .filter(|n| n.to_lowercase().starts_with(PACKAGE))
+            .collect();
+        match killed {
+            Ok(_) => info(
+                &format!("{id}.left"),
+                &format!(
+                    "there before={before}; after the kill: {left}; found by the start of the name: {found:?}"
+                ),
+            ),
+            Err(e) => emit(&format!("{id}.left"), "n/a", &format!("not measured: {e}")),
+        }
+        // This process is not the one that registered it: it is a later run.
+        let deleted = unregister(&name);
+        let (still, text) = traces(&name);
+        check(
+            &format!("{id}.removed-by-name"),
+            deleted >= 0 && !still,
+            &format!("DeleteAppContainerProfile {deleted:#x}; then: {text}"),
+        );
+        let _ = std::fs::remove_dir_all(sub);
+    }
+}
+
+/// Round 4: containers whose token is made first, without a profile.
+fn token_suite(label: &str) {
+    watchdog(if label.is_empty() { 22 } else { 9 });
+    // SAFETY: a failed start must not wait for somebody to close a window.
+    unsafe { SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX) };
+    let exe = std::env::current_exe().expect("own path");
+    let pid = std::process::id();
+    let dir = std::env::temp_dir().join(format!("tj-spike-{pid}"));
+    std::fs::create_dir_all(&dir).expect("directory");
+    std::fs::write(dir.join("input"), "input bytes").expect("input");
+    std::fs::write(dir.join("leak"), vec![0; 7777]).expect("leak");
+    let secret = Path::new(&var("USERPROFILE")).join(format!("tj-spike-secret-{pid}.txt"));
+    std::fs::write(&secret, "secret").expect("secret");
+    let copy = dir.join("spike.exe");
+    std::fs::copy(&exe, &copy).expect("copy");
+    let bench = Bench {
+        dir,
+        secret,
+        listener: Listener::start(),
+        label: label.into(),
+        only: "",
+    };
+    info(&bench.id("system"), &tool("cmd", &["/d", "/c", "ver"]).1);
+    info(&bench.id("parent-token"), &token_text());
+    let packages_before = names(&packages());
+    section("win.profile-before", || profile_traces(&bench, "before"));
+
+    let with = |way, container| Recipe {
+        way,
+        ..Recipe::full(container)
+    };
+    let ways = [
+        ("token-appcontainer", with(Way::Token, Container::Plain)),
+        ("token-lpac", with(Way::Token, Container::Lpac)),
+        (
+            "token-and-attribute-lpac",
+            with(Way::TokenAndAttribute, Container::Lpac),
+        ),
+        ("token-marked-lpac", with(Way::TokenMarked, Container::Lpac)),
+        (
+            "token-restricted-lpac",
+            with(Way::TokenRestricted, Container::Lpac),
+        ),
+        ("own-token-lpac", with(Way::OwnToken, Container::Lpac)),
+    ];
+    // Which start at all, and with less if not with everything.
+    let mut started = Vec::new();
+    section("win.token-start", || {
+        for (name, recipe) in &ways {
+            if bench.hello(&format!("{name}.starts"), &copy, recipe, false) {
+                started.push((*name, recipe.clone()));
+            } else {
+                let bare = Recipe {
+                    job: false,
+                    mitigations: 0,
+                    child_policy: false,
+                    ..recipe.clone()
+                };
+                bench.hello(&format!("{name}.starts-bare"), &copy, &bare, false);
+            }
+        }
+    });
+    section("win.control", || {
+        bench.attempts("control", &copy, &Recipe::bare(Container::None), true)
+    });
+    for (name, recipe) in &started {
+        section(&format!("win.{name}"), || {
+            bench.attempts(name, &copy, recipe, true)
+        });
+        // As in round 3: so that Winsock starts even in an LPAC.
+        section(&format!("win.{name}.registry"), || {
+            let recipe = Recipe {
+                capabilities: &["registryRead"],
+                ..recipe.clone()
+            };
+            bench.part("network", &format!("{name}-registry"), &copy, &recipe, true);
+        });
+    }
+
+    section("win.token-environments", || {
+        let root = ("SystemRoot", var("SystemRoot"));
+        let local = ("LOCALAPPDATA", var("LOCALAPPDATA"));
+        let temp = ("TEMP", var("TEMP"));
+        let invented = ("LOCALAPPDATA", "C:\\tj-spike-not-there".to_string());
+        let sets = [
+            ("none", vec![]),
+            ("systemroot", vec![root.clone()]),
+            ("localappdata", vec![local.clone()]),
+            ("both", vec![root.clone(), local.clone()]),
+            ("and-temp", vec![root.clone(), local, temp]),
+            ("invented-localappdata", vec![root, invented]),
+        ];
+        let more = format!(
+            "places \"{}\" \"{}\"",
+            bench.dir.display(),
+            packages().display()
+        );
+        let control = Recipe::bare(Container::None);
+        bench.say(&more, "places.control", &copy, &control, false);
+        for (name, recipe) in &started {
+            for (set, environment) in &sets {
+                let recipe = Recipe {
+                    environment: environment.clone(),
+                    ..recipe.clone()
+                };
+                let id = format!("{name}.environment.{set}");
+                bench.hello(&id, &copy, &recipe, false);
+                bench.say(&more, &format!("{id}.places"), &copy, &recipe, false);
+            }
+        }
+    });
+
+    section("win.peers", || {
+        let named = |recipe: &Recipe, end: &str| Recipe {
+            package: format!("{PACKAGE}.{end}"),
+            ..recipe.clone()
+        };
+        let try_it = |name: &str, one: &Recipe, two: &Recipe| {
+            if let Err(e) = peers(&bench, name, &copy, one, two) {
+                emit(&bench.id(name), "n/a", &format!("not measured: {e}"));
+            }
+        };
+        let control = Recipe::bare(Container::None);
+        try_it("peers.control", &control, &control);
+        for (name, recipe) in &started {
+            let (one, two) = (named(recipe, "one"), named(recipe, "two"));
+            try_it(&format!("peers.{name}.same-name"), &one, &one);
+            try_it(&format!("peers.{name}.other-name"), &one, &two);
+        }
+    });
+
+    section("win.token-killed", || {
+        for (name, recipe) in &started {
+            kill_on_close(&bench, &format!("{name}.job-kill-on-close"), &copy, recipe);
+        }
+        parent_killed(&bench, "token");
+    });
+    section("win.token-traces", || {
+        profile_traces(&bench, "after-token");
+        for end in ["one", "two"] {
+            let (any, text) = traces(&format!("{PACKAGE}.{end}"));
+            check(
+                &bench.id(&format!("profile-traces-peer-{end}")),
+                !any,
+                &text,
+            );
+        }
+        let mut new = names(&packages());
+        new.retain(|n| !packages_before.contains(n));
+        info(
+            &bench.id("packages-new-folders"),
+            &format!("in the whole Packages folder since the start: {new:?}"),
+        );
+    });
+
+    // Only now is a profile registered: the reference for the two columns.
+    section("win.profile-killed", || profile_killed(&bench));
+    info(
+        &bench.id("profile.register"),
+        &format!("{:#x}", register(PACKAGE)),
+    );
+    for (name, recipe) in [
+        (
+            "profile-appcontainer",
+            with(Way::Attribute, Container::Plain),
+        ),
+        ("profile-lpac", with(Way::Attribute, Container::Lpac)),
+        (
+            "profile-own-token-lpac",
+            with(Way::OwnToken, Container::Lpac),
+        ),
+    ] {
+        section(&format!("win.{name}"), || {
+            bench.part("columns", name, &copy, &recipe, false)
+        });
+    }
+    println!("  profile deleted: {:#x}", unregister(PACKAGE));
+    section("win.profile-after", || profile_traces(&bench, "after"));
+    if label.is_empty() {
+        section("win.std", || standard_user(&exe, "std"));
     }
     let _ = std::fs::remove_file(&bench.secret);
     let _ = std::fs::remove_dir_all(&bench.dir);
@@ -2121,13 +2859,23 @@ pub fn main(args: &[String]) {
             );
             ready_and_wait(result.map(|_| ()))
         }
-        ["hold-child", way, dir] => hold_with_child(way, Path::new(dir)),
+        ["hold-child", way, kind, dir] => hold_with_child(way, kind, Path::new(dir)),
         ["network", label] => network(label),
         ["std", sink] => {
             // SAFETY: there are no other threads yet.
             unsafe { std::env::set_var("TJ_SINK", sink) };
+            token_suite("std.");
+        }
+        ["std-earlier", sink] => {
+            // SAFETY: there are no other threads yet.
+            unsafe { std::env::set_var("TJ_SINK", sink) };
             suite("std.");
         }
-        _ => suite(""),
+        // The measurements of the rounds 1 to 3.
+        ["earlier"] => suite(""),
+        ["places", ref more @ ..] => places(more),
+        ["peer-wait", pipe, ready] => peer_wait(pipe, ready),
+        ["hold-profile", name, when, dir] => hold_profile(name, when, Path::new(dir)),
+        _ => token_suite(""),
     }
 }

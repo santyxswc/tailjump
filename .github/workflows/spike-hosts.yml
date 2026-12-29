@@ -72,73 +72,19 @@ jobs:
           Get-NetFirewallProfile | Format-Table Name, Enabled, DefaultInboundAction, DefaultOutboundAction
           Get-Service mpssvc, BFE, seclogon | Format-Table Name, Status, StartType
           Get-Volume | Format-Table DriveLetter, FileSystemType
-      # Two small virtual disks: the output file has to be tried on more than NTFS.
-      - name: Make a ReFS and an exFAT volume
-        continue-on-error: true
-        shell: pwsh
-        run: |
-          $made = @()
-          foreach ($disk in @(@('ReFS', 'R', 5120), @('exFAT', 'T', 512))) {
-            $format, $letter, $size = $disk
-            $file = "$env:RUNNER_TEMP\spike-$format.vhdx"
-            @("create vdisk file=`"$file`" maximum=$size type=expandable", "select vdisk file=`"$file`"",
-              'attach vdisk', 'convert gpt', 'create partition primary', "assign letter=$letter") |
-              diskpart
-            try {
-              Format-Volume -DriveLetter $letter -FileSystem $format -Confirm:$false -ErrorAction Stop
-              $made += "${letter}:\"
-            } catch {
-              Write-Output "no volume ${format}: $_"
-            }
-          }
-          "TJ_OTHER_DIRS=$($made -join ';')" >> $env:GITHUB_ENV
       - name: Measure
         timeout-minutes: 25
         env:
           TARGET: ${{ matrix.target }}
         run: ./spike/hosts/target/"$TARGET"/release/hosts-spike.exe | tee "$RUNNER_TEMP/spike.txt"
-      # Does the isolation of the network come from the container or from the
-      # firewall? The profiles are switched off for a part of this step only.
-      - name: Measure the network with the firewall profiles on and off
-        if: always()
-        timeout-minutes: 10
-        shell: pwsh
-        env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          $spike = "./spike/hosts/target/$env:TARGET/release/hosts-spike.exe"
-          & $spike network firewall-on | Tee-Object -FilePath "$env:RUNNER_TEMP/network.txt"
-          $before = Get-NetFirewallProfile | Select-Object Name, Enabled
-          try {
-            Set-NetFirewallProfile -All -Enabled False
-            Get-NetFirewallProfile | Format-Table Name, Enabled
-            & $spike network firewall-off |
-              Tee-Object -Append -FilePath "$env:RUNNER_TEMP/network.txt"
-          } finally {
-            foreach ($p in $before) { Set-NetFirewallProfile -Name $p.Name -Enabled $p.Enabled }
-            Get-NetFirewallProfile | Format-Table Name, Enabled
-          }
-      - name: Make sure that the firewall is on and the disks are gone
-        if: always()
-        shell: pwsh
-        run: |
-          Set-NetFirewallProfile -All -Enabled True
-          foreach ($format in 'ReFS', 'exFAT') {
-            $file = "$env:RUNNER_TEMP\spike-$format.vhdx"
-            if (Test-Path $file) {
-              @("select vdisk file=`"$file`"", 'detach vdisk') | diskpart
-              Remove-Item $file
-            }
-          }
-          exit 0
       - name: Summary
         if: always()
-        run: |
-          cat "$RUNNER_TEMP/network.txt" >> "$RUNNER_TEMP/spike.txt" || true
-          ./spike/hosts/summary.sh "$RUNNER_TEMP/spike.txt" >> "$GITHUB_STEP_SUMMARY"
+        run: ./spike/hosts/summary.sh "$RUNNER_TEMP/spike.txt" >> "$GITHUB_STEP_SUMMARY"
 
   macos:
     name: macOS (${{ matrix.image }})
+    # Answered in rounds 1 to 3. A push only measures Windows.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ${{ matrix.image }}
     timeout-minutes: 30
     strategy:
