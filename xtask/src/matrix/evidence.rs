@@ -97,7 +97,7 @@ pub fn again(candidates: &[CandidateRecord], start: u16, without: &[&str]) -> Wo
                 .collect();
             let contradicted = left
                 .iter()
-                .any(|evidence| ["overtaken", "ambiguous"].contains(&evidence.name));
+                .any(|evidence| ["overtaken", "ambiguous", "passed_on"].contains(&evidence.name));
             // The engine tells a start that jumps from a trampoline by these.
             let identified = ["declared", "code"].iter().any(|one| groups.contains(one));
             let contradicted = contradicted || (candidate.trampoline && !identified);

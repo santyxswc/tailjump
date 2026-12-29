@@ -15,7 +15,7 @@ use tailjump_unpack::{Config, Doubt, Dump, Ending, PackerType, Rebuilder, Standi
 
 use crate::kernel;
 use crate::machine::{Analysis, CODE, analyse, machine};
-use crate::programs::{self, OTHER, TARGET, code, hidden};
+use crate::programs::{self, Code, OTHER, TARGET, code, hidden};
 
 /// @brief Analyses a program that has everything that it needs. The result has
 /// to be the same whatever the size of the cache and of the slices is.
@@ -280,13 +280,22 @@ fn a_program_that_jumps_to_what_it_wrote_is_not_told_from_a_packer() {
 ///
 /// @return The program.
 fn farewell(call: bool) -> Vec<u8> {
-    const LOADER: u32 = 0x50_4000;
     let step = code().nops(20);
-    let step = if call {
+    leave(&if call {
         step.enter(TARGET)
     } else {
         step.jump(TARGET)
-    };
+    })
+}
+
+/// @brief The same, with any step.
+///
+/// @param step The step. It is written in the layer of the program by the same
+/// code.
+///
+/// @return The program.
+fn leave(step: &Code) -> Vec<u8> {
+    const LOADER: u32 = 0x50_4000;
     let loader = code().nops(20).put(&step.0, OTHER).jump(OTHER).0;
     code()
         .put(&hidden(), TARGET)
@@ -314,6 +323,108 @@ fn a_step_that_runs_when_the_program_is_complete_is_not_confirmed() {
         analysis.0.verdict,
         Verdict::Inconclusive { candidate, doubt }
     );
+}
+
+/// @brief Reaches the hidden program through a step that was written with it,
+/// in its layer.
+///
+/// @param step The step.
+///
+/// @return The program.
+fn beside(step: &Code) -> Vec<u8> {
+    code()
+        .put(&hidden(), TARGET)
+        .put(&step.0, OTHER)
+        .jump(OTHER)
+        .0
+}
+
+/// @brief The verdict when what a step says is believed.
+const BELIEVED: Verdict = Verdict::Confirmed { candidate: 1 };
+
+/// @brief The verdict when it is not.
+const DOUBTED: Verdict = Verdict::Inconclusive {
+    candidate: 1,
+    doubt: Doubt::Contradicted,
+};
+
+#[test]
+fn a_step_that_leaves_its_stack_for_a_program_without_signs_is_not_confirmed() {
+    let step = code().nops(20).jump(TARGET);
+    for start in [None, Some(OTHER)] {
+        let analysis = deceived(&beside(&step), OTHER, start);
+        let found = evidence(&analysis, 1);
+        assert!(found.ends_with(&["passed_on", "last_transition"]));
+        assert_eq!(evidence(&analysis, 2), [""; 0]);
+        assert_eq!(analysis.0.verdict, DOUBTED);
+    }
+    // Also if there is no room for the program in the list.
+    let analysis = check(&beside(&step), || {
+        let mut config = Config::default();
+        config.limits.candidates = 1;
+        config.strategies.push(Box::new(Liar {
+            lie: OTHER,
+            start: None,
+        }));
+        config
+    });
+    assert_eq!(analysis.0.dropped_candidates, 1);
+    assert_eq!(analysis.0.verdict, DOUBTED);
+}
+
+#[test]
+fn a_far_conditional_branch_does_not_hide_the_program() {
+    let step = code().nops(20).branch(OTHER, TARGET);
+    let analysis = deceived(&beside(&step), OTHER, None);
+    assert_eq!(analysis.0.candidates[1].address, u64::from(TARGET));
+    assert_eq!(analysis.0.verdict, DOUBTED);
+    // The program has the state of a start, and that is seen too.
+    let analysis = deceived(&beside(&step), OTHER, Some(TARGET));
+    assert_eq!(evidence(&analysis, 1), ["known", "imitated", "overtaken"]);
+    assert_eq!(analysis.0.verdict, DOUBTED);
+}
+
+#[test]
+fn a_function_that_ends_in_a_jump_is_a_part_of_the_program() {
+    // The program calls a function, and that one jumps to another one. The
+    // address to come back to is still in the stack.
+    const FUNCTION: u32 = 0x50_4000;
+    let program = code()
+        .put(&hidden(), TARGET)
+        .put(&code().jump(TARGET).0, FUNCTION)
+        .put(&code().nops(20).enter(FUNCTION).0, OTHER)
+        .jump(OTHER);
+    let analysis = deceived(&program.0, OTHER, Some(OTHER));
+    assert_eq!(analysis.0.candidates.len(), 3);
+    assert_eq!(
+        evidence(&analysis, 1),
+        ["known", "imitated", "could_start", "last_transition"]
+    );
+    assert_eq!(analysis.0.verdict, BELIEVED);
+}
+
+#[test]
+fn what_a_step_can_still_do_to_be_believed() {
+    // It leaves something in the stack: sub rsp, 64.
+    let moved = code().nops(20).raw(&[0x48, 0x83, 0xec, 0x40]).jump(TARGET);
+    // It calls the program.
+    let called = code().nops(20).enter(TARGET);
+    for step in [moved, called] {
+        let analysis = deceived(&beside(&step), OTHER, Some(OTHER));
+        assert_eq!(analysis.0.candidates.len(), 2);
+        assert_eq!(analysis.0.verdict, BELIEVED);
+    }
+    // It is near the program, which is then not a candidate, whatever it has.
+    let near = TARGET + 256;
+    let step = code().nops(20).branch(near, TARGET);
+    let program = code()
+        .put(&hidden(), TARGET)
+        .put(&step.0, near)
+        .jump(near)
+        .0;
+    let analysis = deceived(&program, near, Some(TARGET));
+    assert_eq!(analysis.0.candidates.len(), 1);
+    assert_eq!(analysis.0.verdict, BELIEVED);
 }
 
 /// @brief Says that a program could start at two addresses, as the stack does,
@@ -449,7 +560,7 @@ fn layers_that_call_each_other_are_one_program() {
 #[test]
 fn nothing_neutral_says_that_a_program_starts() {
     let analysis = check(&programs::unmapped(), Config::default);
-    assert_eq!(evidence(&analysis, 1), ["trampoline"]);
+    assert_eq!(evidence(&analysis, 1), ["trampoline", "passed_on"]);
     assert_eq!(
         evidence(&analysis, 2),
         ["sealed", "writer_gone", "last_transition"]

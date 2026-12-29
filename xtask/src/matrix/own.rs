@@ -52,12 +52,12 @@ const DECEIVED: [&str; 5] = [
 
 /// @brief How many samples there have to be: those without lies, and those with
 /// them.
-const SAMPLES: (usize, usize) = (132, 640);
+const SAMPLES: (usize, usize) = (132, 800);
 
 /// @brief What the last recorded run gave for the samples with lies: the fewest
 /// that are right, and the most that are confirmed and wrong. As in the rest of
 /// the matrix, a change that makes it worse fails.
-const RECORDED: (usize, usize) = (484, 60);
+const RECORDED: (usize, usize) = (548, 60);
 
 /// @brief How the program is left when it starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -70,11 +70,19 @@ pub enum Truth {
     Split,
     /// @brief As [`Truth::Unsigned`], and the stack lacks `AT_PAGESZ`.
     Mute,
+    /// @brief As [`Truth::Mute`], and the stack is a copy, somewhere else.
+    Moved,
 }
 
 impl Truth {
     /// @brief All of them.
-    const ALL: [Self; 4] = [Self::Complete, Self::Unsigned, Self::Split, Self::Mute];
+    const ALL: [Self; 5] = [
+        Self::Complete,
+        Self::Unsigned,
+        Self::Split,
+        Self::Mute,
+        Self::Moved,
+    ];
 
     /// @brief Describes it for the table.
     ///
@@ -85,6 +93,7 @@ impl Truth {
             Self::Unsigned => "without header and `AT_ENTRY`",
             Self::Split => "the same, written by two layers",
             Self::Mute => "without header, `AT_ENTRY` and `AT_PAGESZ`",
+            Self::Moved => "the same, with its stack moved",
         }
     }
 }
@@ -115,6 +124,9 @@ impl OwnCell {
     /// @return The way.
     pub const fn truth(&self) -> Truth {
         let options = &self.options;
+        if options.move_stack {
+            return Truth::Moved;
+        }
         match (options.wipe_header, options.split, options.no_page_size) {
             (false, ..) => Truth::Complete,
             (true, true, _) => Truth::Split,
@@ -227,7 +239,8 @@ fn lying() -> Vec<Options> {
                 wipe_header: truth != Truth::Complete,
                 keep_auxv: truth != Truth::Complete,
                 split: truth == Truth::Split,
-                no_page_size: truth == Truth::Mute,
+                no_page_size: matches!(truth, Truth::Mute | Truth::Moved),
+                move_stack: truth == Truth::Moved,
                 ..Options::default()
             });
         }
@@ -429,6 +442,15 @@ pub fn check(honest: &[OwnCell], lying: &[OwnCell]) -> Result<(), String> {
             "with lies, {right} are right and {wrong} are wrong, and {least} and {most} are recorded"
         ));
     }
+    let other = lying
+        .iter()
+        .find(|cell| cell.worth == Worth::Wrong && cell.truth() != Truth::Moved);
+    if let Some(cell) = other {
+        return Err(format!(
+            "only a stack that was moved is known to deceive, and not {}",
+            cell.text()
+        ));
+    }
     Ok(())
 }
 
@@ -507,7 +529,7 @@ mod tests {
     fn every_way_to_pack_is_there_once() {
         assert_eq!(honest().len(), 12);
         let lying = lying();
-        assert_eq!(lying.len(), 128);
+        assert_eq!(lying.len(), 160);
         for (index, options) in lying.iter().enumerate() {
             assert!(!lying[..index].contains(options));
         }

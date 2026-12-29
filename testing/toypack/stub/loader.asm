@@ -166,6 +166,10 @@ start:
         add     rax, r13
         test    dword [flags], FAREWELL
         jnz     say_farewell
+        test    dword [flags], MOVE_STACK
+        jz      .stay
+        COPY_STACK
+.stay:
         mov     [r15 - 8], rax
         LEAVE
 
@@ -184,6 +188,9 @@ say_farewell:
         mov     [last_auxv], rdi
         mov     rcx, [rdi]
         mov     [last_value], rcx
+        mov     ecx, [flags]
+        and     ecx, MOVE_STACK
+        mov     [last_move], rcx
         test    dword [flags], LATE_CODE
         jz      .copy
         mov     word [farewell], 0xed31 ; xor ebp, ebp
@@ -229,6 +236,10 @@ farewell:
         jz      .leave
         mov     qword [rdi], 1          ; AT_IGNORE
 .leave:
+        cmp     qword [last_move], 0
+        je      .stay
+        COPY_STACK
+.stay:
         mov     rax, [last_entry]
         mov     [r15 - 8], rax
         LEAVE
@@ -238,6 +249,7 @@ last_stack:     dq 0
 last_auxv:      dq 0
 last_value:     dq 0
 last_page:      dq 0
+last_move:      dq 0
 farewell_size   equ $ - farewell
 
 last:           times farewell_size db 0

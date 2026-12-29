@@ -12,10 +12,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `tailjump unpack --as library` and `--as program` say how to start a file. Without it the file says so. In the crate `tailjump` it is the function `unpack_as`.
 - `library` and `file.init` in the report `tailjump.unpack/1`: who decided that the file is a library, where it was loaded, where its initialization was called, and that of the new file.
 - `/proc/self/auxv` exists for the program that is analysed, with the auxiliary vector that it got.
+- The signal `passed_on` in the reports of `unpack`. A candidate that went on to other new code without a call, with nothing of its own left in the stack, is not confirmed. `docs/adr/0042-a-step-leaves-the-stack-as-it-found-it.md` has the reasons and the measurements.
+- `toypack --move-stack`, which starts the program with a copy of its stack somewhere else. It is the lie that still works against that signal, and the tables have 160 files with it.
+- The CI compares the public items of the published crates with the last release, with `cargo semver-checks`, and fails if a change needs a new major version.
 
 ### Changed
 
 - The matrix and the comparison judge libraries too: their `DT_INIT` and their segments have to be those of the original, and the linker of musl has to load them. Before, they were only counted.
+- Of the 640 files packed with lies, none gets a wrong answer that is confirmed, and 60 did in 1.0.0. Those are inconclusive now, and the 484 that were right still are. Of the 160 new files, 60 are wrong and confirmed.
+
+### Fixed
+
+- A step of a packer in the layer of the program that ended in a conditional branch hid the program, which was not even in the list of candidates. A conditional branch of 4096 bytes or more leads to a candidate now, as a jump does.
 
 ## [1.0.0] - 2026-12-28
 

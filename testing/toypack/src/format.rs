@@ -47,6 +47,8 @@ pub mod loader {
     pub const LATE_HIDE: u32 = 128;
     /// @brief That code starts as a program in C does.
     pub const LATE_CODE: u32 = 256;
+    /// @brief The program gets a copy of its stack, at a lower address.
+    pub const MOVE_STACK: u32 = 512;
 }
 
 /// @brief The factor of the generator of the cipher.
@@ -234,6 +236,7 @@ mod tests {
             ("LATE_AUXV", loader::LATE_AUXV.into()),
             ("LATE_HIDE", loader::LATE_HIDE.into()),
             ("LATE_CODE", loader::LATE_CODE.into()),
+            ("MOVE_STACK", loader::MOVE_STACK.into()),
             ("MULTIPLIER", MULTIPLIER),
             ("INCREMENT", INCREMENT),
             ("BLOCK", 256),

@@ -64,6 +64,8 @@ The last rule is stricter than the one for programs, and has one exception. The 
 
 `last_transition` and `incomplete` are not used. They look for the place that execution enters for good, and in a library that is the way out of the packer.
 
+`passed_on` ([ADR 0042](0042-a-step-leaves-the-stack-as-it-found-it.md)) is not used either. It is about a program, which never returns, so RSP is not again as it was at the start. An initialization is called and returns, and from then on RSP is above. In the samples of UPX 4.2.4 and 5.0.0 that were looked at, the packer then goes to its way out with a `ret`, and by that rule the true start would have `passed_on`. The stub of 5.3.1 calls and returns in the same way. It would not stop a packer either, which only has to call the original initialization, as an honest one does.
+
 ### The file
 
 It is made with the headers that are in the stack, and only if they describe the memory. The bytes of the headers go over the ones of the packed file. `DT_INIT` becomes the address where the call was seen, and only if it had the address of the stub. Nothing else changes. If there are no headers, or two that are different, there is no file: a library with a header made for it could not be loaded by anybody.
@@ -76,7 +78,7 @@ It is made with the headers that are in the stack, and only if they describe the
 * Bad, because a file can only be made for a packer that keeps the headers in its stack. That was seen in UPX, and nothing says that others do it.
 * Bad, because a library whose initialization writes code and executes it, or calls through a pointer with the arguments still in the registers, is inconclusive.
 * Bad, because a library that only has `DT_INIT_ARRAY` is not started. No sample is like that.
-* Bad, because the evidence can be forged. A packer that has the library complete, calls a function of its own layer with the arguments and a false header, and goes from there to the original one with other registers, is believed. No sample does it, so it was not measured.
+* Bad, because the evidence can be forged. A packer that has the library complete, calls a function of its own layer with the arguments and a false header, and goes from there to the original one with other registers, with a jump or with a call, is believed. No sample does it, so it was not measured.
 * Bad, because a library can see that no linker loaded it: its relocations are missing, and the auxiliary vector says so.
 
 ### Confirmation

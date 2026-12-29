@@ -41,6 +41,7 @@ Decisions that shape tailjump, written in the [MADR](https://adr.github.io/madr/
 | [0038](0038-count-the-fuzzing-that-was-done.md) | Count the processor time of the fuzzing that was done, and do not promise it |
 | [0039](0039-the-least-number-of-cases-is-for-each-encoding.md) | Ask for a least number of cases for each encoding, and not for each instruction |
 | [0040](0040-a-demonstration-that-is-text.md) | Show the tool with a script and its output as text |
+| [0042](0042-a-step-leaves-the-stack-as-it-found-it.md) | Do not confirm a step that leaves the stack as it found it |
 | [0041](0041-no-platform-trait-before-a-second-platform.md) | Keep the boundary between crates as the seam, and write no `Platform` trait before there is a second platform |
 | [0043](0043-call-the-initialization-of-a-library-as-its-linker-does.md) | Call the initialization of a library as its dynamic linker does, and judge it with rules of its own |
 

@@ -13,7 +13,7 @@ use alloc::collections::BTreeSet;
 use core::fmt;
 
 use crate::candidate::{Candidate, Standing};
-use crate::evidence::{AMBIGUOUS, Group, OVERTAKEN};
+use crate::evidence::{AMBIGUOUS, Group, OVERTAKEN, PASSED_ON};
 use crate::tracker::Tracker;
 
 /// @brief Why the best candidate is not confirmed.
@@ -26,7 +26,9 @@ pub enum Doubt {
     /// @brief Another candidate has the same score.
     Tie,
     /// @brief There is another place where a program could start. Execution went
-    /// on to it for good, or came from it, and nothing says which one it is.
+    /// on to it for good, or came from it, and nothing says which one it is. It
+    /// is also what a step of a packer does when it leaves the stack as it found
+    /// it ([`PASSED_ON`]).
     Contradicted,
     /// @brief The snapshot of that moment was dropped, so it cannot be dumped.
     NoSnapshot,
@@ -136,7 +138,7 @@ pub(crate) fn decide(candidates: &mut [Candidate]) -> Verdict {
         } else if candidate
             .evidence
             .iter()
-            .any(|evidence| [OVERTAKEN, AMBIGUOUS].contains(&evidence.signal))
+            .any(|evidence| [OVERTAKEN, AMBIGUOUS, PASSED_ON].contains(&evidence.signal))
         {
             Some(Doubt::Contradicted)
         } else if !candidate.snapshot {

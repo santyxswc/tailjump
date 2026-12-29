@@ -298,7 +298,10 @@ impl OepStrategy for Initialization {
 /// stack nor its entry point. And
 /// [`Transitions`](tailjump_unpack::evidence::Transitions) is not, because it
 /// looks for the last place that execution enters for good, and the last one of a
-/// library is the way out of the packer.
+/// library is the way out of the packer. It also has
+/// [`PASSED_ON`](tailjump_unpack::evidence::PASSED_ON), which is about a program
+/// that never returns. An initialization does, and what is left in the stack
+/// after it is what there was before the call.
 ///
 /// @param library The library.
 ///

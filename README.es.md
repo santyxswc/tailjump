@@ -138,7 +138,7 @@ El [modelo de amenazas](docs/threat-model.md) tiene cada amenaza con su control 
 
 Con las cabeceras intactas, `upx -d` es mejor herramienta: devuelve el archivo entero, con las secciones y los símbolos que nunca están en memoria.
 
-**Un packer que miente.** [`toypack`](docs/toypack.md) es de este repositorio y no tiene nada en común con UPX. Sin mentiras, sus 132 combinaciones salen bien. Cuando un paso suyo dice que él es el programa, de 640 archivos 484 salen bien, 96 quedan sin concluir y **60 reciben una respuesta equivocada y confirmada**. [Quién puede falsificar cada señal](docs/unpacking.md#who-can-forge-each-signal)
+**Un packer que miente.** [`toypack`](docs/toypack.md) es de este repositorio y no tiene nada en común con UPX. Sin mentiras, sus 132 combinaciones salen bien. Cuando un paso suyo dice que él es el programa, de 640 archivos 484 salen bien, 156 quedan sin concluir y ninguno recibe una respuesta equivocada y confirmada. Con un truco más, hecho contra la regla que lo logró, **60 de otros 160 sí la reciben**. [Quién puede falsificar cada señal](docs/unpacking.md#who-can-forge-each-signal)
 
 **Muestras que buscan al emulador.** 35 técnicas, cada una un programa que corre en un procesador real y en el emulador. [La tabla completa](docs/anti-emulation.md)
 
@@ -180,7 +180,7 @@ Nada de esto tiene fecha. Son los huecos que se conocen, y lo que haría falta p
 
 | Hueco | Qué hace falta |
 | --- | --- |
-| Los 60 casos falsificados | Una diferencia entre esa mentira y lo que los programas hacen todos los días. No se conoce ninguna |
+| Los 60 casos falsificados que quedan | Una diferencia entre un paso que mueve la pila del programa y lo que los programas hacen todos los días. No se conoce ninguna |
 | Técnicas que descubren al emulador y son baratas de responder, como la vDSO, `/proc/self/maps` o `sched_getaffinity` | Una respuesta a la vez. [Lo que cuesta cada una](docs/anti-emulation.md#what-closing-each-gap-would-cost) |
 | Velocidad | Seguir bloques y no instrucciones. [ADR 0036](docs/adr/0036-recent-pages-and-a-speed-guard-of-counts.md) |
 | Windows y macOS | Un proyecto grande, y solo algunas puertas están abiertas. [Dónde cabría otro sistema](docs/architecture.md#where-another-system-would-fit) |
@@ -191,7 +191,7 @@ Lo que añadió cada versión está en el [registro de cambios](CHANGELOG.md).
 
 - **Dos packers.** `unpack` se midió con UPX y con un packer de este repositorio. No dice nada de otros. Los programas que se desempaquetan por pedazos mientras corren, y los protectores que usan una máquina virtual, están fuera de alcance.
 - **Las bibliotecas se probaron con una sola.** Las 13 muestras son una biblioteca pequeña en C, empaquetada por tres versiones de UPX. Las que no tienen `DT_INIT` no están cubiertas. [Cómo se desempaqueta una biblioteca](docs/unpacking.md#how-a-library-is-unpacked)
-- **El punto de entrada es un veredicto, y la evidencia se puede falsificar.** A un packer que deja el programa completo, le quita toda señal de arranque y después miente, se le cree. Son los 60.
+- **El punto de entrada es un veredicto, y la evidencia se puede falsificar.** A un packer que deja el programa completo, le quita toda señal de arranque, le mueve la pila y después miente, se le cree. Son los 60. También a un paso puesto justo al lado del comienzo del programa.
 - **Muchas cosas descubren al emulador.** Anuncia un procesador viejo, una syscall no cuesta nada y las direcciones no son aleatorias. Una muestra callada no es una muestra inocente.
 - **Sin x87, sin AVX y con pocas operaciones de coma flotante.** El emulador tiene [97 clases de instrucciones y 52 syscalls](docs/support/x86-64-linux.md). Un programa que usa x87, u otra instrucción que falta, se detiene ahí, y el informe dice en cuál. Uno que usa AVX recibe `SIGILL`, como en el procesador viejo que se anuncia. Uno que necesita otra syscall recibe `ENOSYS`.
 - **Las señales se guardan y no se entregan.** Un programa que maneja su propio `SIGSEGV` o `SIGTRAP` aparece como terminado por la señal.

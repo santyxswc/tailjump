@@ -56,6 +56,12 @@ pub(crate) struct Before {
     pub deepest: u8,
     /// @brief Whether it is at the address that the analyst gave.
     pub chosen: bool,
+    /// @brief The value of RSP.
+    pub stack: u64,
+    /// @brief The only one that changes later: whether a branch that
+    /// is not a call went on to new code where no program could start, with
+    /// nothing left in the stack of what was put there since the arrival.
+    pub passed_on: bool,
 }
 
 /// @brief A moment in which execution arrived at generated code that had not
@@ -98,7 +104,7 @@ pub struct Candidate {
     pub snapshot: bool,
     /// @brief The decision.
     pub standing: Standing,
-    /// @brief The counters when execution arrived.
+    /// @brief What only the engine uses.
     pub(crate) before: Before,
 }
 
