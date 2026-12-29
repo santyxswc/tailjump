@@ -152,6 +152,15 @@ pub fn one_layer() -> Vec<u8> {
     code().put(&hidden(), TARGET).jump(TARGET).0
 }
 
+/// @brief Copies the hidden program and goes to it with a conditional branch
+/// that is always taken.
+///
+/// @return The program.
+pub fn by_branch() -> Vec<u8> {
+    let from = u32::try_from(CODE).expect("small");
+    code().put(&hidden(), TARGET).branch(from, TARGET).0
+}
+
 /// @brief The same with a layer in between.
 ///
 /// @return The program.
@@ -257,5 +266,6 @@ pub fn all() -> Vec<Vec<u8>> {
         in_pieces(OTHER),
         in_pieces(TARGET),
         with_help(),
+        by_branch(),
     ]
 }
