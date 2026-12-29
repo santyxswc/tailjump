@@ -172,7 +172,7 @@ Como el enlazador nunca corre, ni siquiera tiene que existir. Si nadie lo da, ta
 
 Y esto sigue abierto:
 
-* **Las bibliotecas.** No se desempaqueta ninguna de las 13. Al stub de una biblioteca lo llama el enlazador dinámico desde `DT_INIT`, con una dirección de retorno y unos registros suyos, y yo no hago lo que el enlazador hace antes. Ninguna recibe una respuesta mala confirmada, pero ninguna recibe la buena.
+* **Las bibliotecas.** No se desempaqueta ninguna de las 13. Al stub de una biblioteca lo llama el enlazador dinámico desde `DT_INIT`, con una dirección de retorno y unos registros suyos, y yo no hago lo que el enlazador hace antes. Ninguna recibe una respuesta mala confirmada, pero ninguna recibe la buena. (Esto es la versión 1.0.0. La siguiente hace esa parte del enlazador y [las desempaqueta](../unpacking.md#how-a-library-is-unpacked).)
 * **Los 60 casos falsificados que quedan**, con la pila movida.
 * **Los programas que usan x87.** El emulador no tiene esa unidad. Para desempaquetar da igual, porque el stub no la usa, pero lo que viene después del OEP se detiene ahí. Si la usara el packer, no habría respuesta.
 * **Los programas que se desempaquetan por pedazos mientras corren.** No hay un momento en que estén enteros en memoria, así que no hay copia a la que volver. Este método no puede con ellos.
@@ -182,7 +182,7 @@ Y esto sigue abierto:
 
 `upx -d` no es la única alternativa. Les di las mismas muestras a otras herramientas, con un solo juez para todas, y [la comparación](../evaluation.md) me deja menos bien parado que la tabla de arriba:
 
-* **upx-unpacker**, que lee el formato de UPX sin ejecutar nada, acierta en 529 de los 576 programas. De los 196 estáticos alterados saca 184, donde `upx -d` saca 41. Devuelve el archivo original byte por byte, cosa que yo nunca hago, y desempaqueta las 13 bibliotecas, donde yo no saco ninguna.
+* **upx-unpacker**, que lee el formato de UPX sin ejecutar nada, acierta en 529 de los 576 programas. De los 196 estáticos alterados saca 184, donde `upx -d` saca 41. Devuelve el archivo original byte por byte, cosa que yo nunca hago, y desempaqueta las 13 bibliotecas, donde la 1.0.0 no saca ninguna.
 * **Emular tampoco es lo que marca la diferencia.** Un script mío sobre Qiling, con tres cosas de Linux que le faltaban, termina con la memoria correcta en 572 de los 576. Pero a él le digo dónde empieza el programa, que es justo la pregunta de este texto.
 
 Así que, para un archivo de UPX, prueba primero `upx -d` y después upx-unpacker. Lo que yo aporto empieza donde se acaba el formato: otro packer, donde las herramientas que leen UPX no tienen nada que leer, o un stub cambiado, donde upx-unpacker saca 35 de 70. Y las muestras son mías. Con ellas corregí tailjump, y las demás herramientas nunca las vieron.

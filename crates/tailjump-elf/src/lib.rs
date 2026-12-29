@@ -71,6 +71,7 @@ extern crate alloc;
 
 mod anomaly;
 mod bytes;
+mod dynamic;
 mod elf;
 mod header;
 mod load;
@@ -79,6 +80,7 @@ mod segment;
 mod write;
 
 pub use anomaly::Anomaly;
+pub use dynamic::Dynamic;
 pub use elf::{Elf, parse};
 pub use header::{FileType, Header};
 pub use load::{LoadFailure, LoadLimits};

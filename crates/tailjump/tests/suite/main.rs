@@ -15,6 +15,8 @@ mod entropy;
 mod execution;
 mod hand_off;
 mod indicators;
+mod library;
+mod library_packer;
 mod observing;
 mod packer;
 mod packing;

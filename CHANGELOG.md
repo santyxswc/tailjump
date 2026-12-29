@@ -8,14 +8,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- The signal `passed_on` in the reports of `unpack`. A candidate that went on to other new code without a call, with nothing of its own left in the stack, is not confirmed. `docs/adr/0042-a-step-leaves-the-stack-as-it-found-it.md` has the reasons and the measurements.
-- `toypack --move-stack`, which starts the program with a copy of its stack somewhere else. It is the lie that still works against that signal, and the tables have 160 files with it.
-- The CI compares the public items of the published crates with the last release, with `cargo semver-checks`, and fails if a change needs a new major version.
 - `./dev.sh fetch --suggest` prints which crates are left to audit, the closest version that an imported audit covers, and the size of the difference.
 
 ### Changed
 
 - Six of the 21 third-party crates in the program are fully audited by the organizations whose audits are imported, and none was in 1.0.0. `bitflags`, `itoa`, `lazy_static`, `serde`, `serde_core` and `zmij`, and `serde_derive` and `unicode-ident`, which only run during the build, went back to the closest version that has an audit. There are 40 exemptions, and there were 48. `docs/supply-chain.md` has the numbers.
+
+## [1.1.0] - 2026-12-29
+
+### Added
+
+- `tailjump unpack` unpacks shared libraries packed by UPX. It calls their `DT_INIT` as a dynamic linker does, and judges them with rules of their own. The 13 of the samples are right, where none was ([ADR 0043](docs/adr/0043-call-the-initialization-of-a-library-as-its-linker-does.md)).
+- `tailjump unpack --as library` and `--as program` say how to start a file. Without it the file says so. In the crate `tailjump` it is the function `unpack_as`.
+- `library` and `file.init` in the report `tailjump.unpack/1`: who decided that the file is a library, where it was loaded, where its initialization was called, and that of the new file.
+- `/proc/self/auxv` exists for the program that is analysed, with the auxiliary vector that it got.
+- The signal `passed_on` in the reports of `unpack`. A candidate that went on to other new code without a call, with nothing of its own left in the stack, is not confirmed. `docs/adr/0042-a-step-leaves-the-stack-as-it-found-it.md` has the reasons and the measurements.
+- `toypack --move-stack`, which starts the program with a copy of its stack somewhere else. It is the lie that still works against that signal, and the tables have 160 files with it.
+- The CI compares the public items of the published crates with the last release, with `cargo semver-checks`, and fails if a change needs a new major version.
+
+### Changed
+
+- The matrix and the comparison judge libraries too: their `DT_INIT` and their segments have to be those of the original, and the linker of musl has to load them. Before, they were only counted.
 - Of the 640 files packed with lies, none gets a wrong answer that is confirmed, and 60 did in 1.0.0. Those are inconclusive now, and the 484 that were right still are. Of the 160 new files, 60 are wrong and confirmed.
 
 ### Fixed
@@ -190,7 +203,8 @@ The first release. tailjump inspects x86-64 ELF files for Linux. It does not emu
 - `tailjump`, the library behind the command.
 - A static binary for Linux on x86-64 and on arm64. Each archive has a CycloneDX bill of materials and signed provenance, and the build is reproducible.
 
-[Unreleased]: https://github.com/santyxswc/tailjump/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/santyxswc/tailjump/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/santyxswc/tailjump/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/santyxswc/tailjump/compare/v0.7.0...v1.0.0
 [0.7.0]: https://github.com/santyxswc/tailjump/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/santyxswc/tailjump/compare/v0.5.0...v0.6.0

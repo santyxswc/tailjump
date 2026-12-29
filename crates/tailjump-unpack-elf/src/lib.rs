@@ -40,12 +40,14 @@ extern crate alloc;
 
 mod dynamic;
 mod image;
+pub mod library;
 mod memory;
 mod rebuild;
 mod stack;
 pub mod strategies;
 
 pub use dynamic::DynamicStart;
+pub use library::{LoadedLibrary, RebuildLibrary, library_strategies};
 pub use rebuild::{RebuildError, ReuseHeader, SynthesizeHeader};
 pub use stack::StartStack;
 pub use strategies::strategies;

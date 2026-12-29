@@ -28,7 +28,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use tailjump::{UnpackOptions, UnpackVerdict, Unpacking, unpack};
-use tailjump_elf::{Header, Segment, SegmentKind, parse};
+use tailjump_elf::{Dynamic, Header, Segment, SegmentKind, parse};
 
 use self::evidence::Worth;
 use self::native::Native;
@@ -81,7 +81,9 @@ impl Cell {
     /// @return `true` if it is.
     fn is_confirmed(&self) -> bool {
         match self.found.verdict {
-            UnpackVerdict::Confirmed { .. } => self.sample.is_static(),
+            UnpackVerdict::Confirmed { .. } => {
+                self.sample.is_static() || self.sample.kind == "library"
+            }
             UnpackVerdict::HandOff { .. } => self.sample.kind == "dynamic",
             _ => false,
         }
@@ -145,6 +147,16 @@ fn loaded(file: &[u8]) -> Result<(Header, Loaded<'_>), String> {
     Ok((*elf.header(), segments))
 }
 
+/// @brief Finds where the initialization of a library is.
+///
+/// @param file The file.
+///
+/// @return Its `DT_INIT`, or `None` if there is none.
+fn initialization(file: &[u8]) -> Option<u64> {
+    let elf = parse(file).ok()?;
+    Dynamic::read(file, &elf)?.value(Dynamic::INIT)
+}
+
 /// @brief Compares a rebuilt program with the original.
 ///
 /// @param found What was found.
@@ -164,7 +176,13 @@ fn compare(found: &Unpacking, original: &[u8]) -> Result<(bool, bool), String> {
     };
     // A program that is position independent is wherever the stub put it, which
     // is a whole number of pages away.
-    let start = if header.e_type == Header::ET_DYN {
+    let start = if found.library.is_some() {
+        let init = initialization(original);
+        file.entry.0 == header.e_entry
+            && init.is_some_and(|init| address.0 & 0xfff == init & 0xfff)
+            && initialization(&file.contents) == init
+            && file.init.map(|init| init.0) == init
+    } else if header.e_type == Header::ET_DYN {
         file.entry.0 == header.e_entry && address.0 & 0xfff == header.e_entry & 0xfff
     } else {
         address.0 == header.e_entry
@@ -202,14 +220,8 @@ fn measure(
     let elapsed = begin.elapsed();
     let (start, segments) = compare(&found, original)?;
     let runs = match &found.file {
-        Some(rebuilt) if sample.kind != "library" => {
-            let expected = native.execute(original)?;
-            expected.0 == Some(0)
-                && native
-                    .execute(&rebuilt.contents)
-                    .is_ok_and(|result| result == expected)
-        }
-        _ => false,
+        Some(rebuilt) => native.same(&rebuilt.contents, original, sample.kind == "library")?,
+        None => false,
     };
     Ok(Cell {
         sample,
@@ -313,9 +325,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let text = format!("{text}\n{}", own::document(&honest, &lying));
     println!("{text}");
     println!("{}", table::speed(&cells));
-    let wrong = cells
-        .iter()
-        .filter(|cell| cell.sample.kind != "library" && !cell.is_right());
+    let wrong = cells.iter().filter(|cell| !cell.is_right());
     for cell in wrong {
         println!("WRONG {}", cell.problem());
     }

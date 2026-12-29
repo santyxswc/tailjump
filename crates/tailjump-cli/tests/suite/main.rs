@@ -12,6 +12,8 @@
 mod disasm;
 mod errors;
 mod hostile;
+#[path = "../../../tailjump/tests/suite/library_packer.rs"]
+mod library_packer;
 mod mutation;
 mod observing;
 #[path = "../../../tailjump/tests/suite/packer.rs"]

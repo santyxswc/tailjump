@@ -473,7 +473,7 @@
         },
         {
           "type": "object",
-          "description": "The program was about to start the dynamic linker of the original one. Only an analysis ends in this way.",
+          "description": "A dynamic linker takes over: a program was about to start the one of the original program, or a library returned to the one that called it. Only an analysis ends in this way.",
           "properties": {
             "kind": {
               "const": "handed_off"

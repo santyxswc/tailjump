@@ -10,10 +10,7 @@
 //! @brief The kinds of packed programs, how many of each one have to be right,
 //! and the tables of those that are not the static ones of C.
 
-use std::collections::BTreeMap;
 use std::fmt::Write;
-
-use tailjump::UnpackVerdict;
 
 use super::table::grouped;
 use super::{Cell, Upx};
@@ -41,7 +38,7 @@ pub enum Kind {
 /// @brief What the last recorded run gave for each kind: its name, the fewest
 /// samples for the run to mean something, and how many of 1000 were right in
 /// everything. A change that makes it worse fails, and one that changes what is
-/// measured has to say so in `docs/unpacking.md`. Libraries are not unpacked.
+/// measured has to say so in `docs/unpacking.md`.
 const RECORDED: [(Kind, &str, usize, usize); 6] = [
     (Kind::Untouched, "static, as UPX made them", 150, 1000),
     (Kind::Edited, "static, edited afterwards", 150, 1000),
@@ -50,6 +47,10 @@ const RECORDED: [(Kind, &str, usize, usize); 6] = [
     (Kind::Dynamic, "dynamic, as UPX made them", 40, 1000),
     (Kind::DynamicEdited, "dynamic, edited afterwards", 40, 1000),
 ];
+
+/// @brief The same for the libraries. They are not programs, and the table that
+/// counts the programs does not have them.
+const LIBRARIES: (Kind, &str, usize, usize) = (Kind::Library, "libraries", 13, 1000);
 
 impl Cell {
     /// @brief Tells the kind of the sample.
@@ -92,7 +93,7 @@ impl Kind {
     /// @return A few words.
     pub fn name(self) -> &'static str {
         let known = RECORDED.iter().find(|(kind, ..)| *kind == self);
-        known.map_or("libraries", |(_, name, ..)| name)
+        known.unwrap_or(&LIBRARIES).1
     }
 }
 
@@ -123,7 +124,7 @@ fn count(cells: &[Cell], kind: Kind) -> [usize; 3] {
 /// @retval `Err(String)` There are too few samples, or a result is worse.
 pub fn verdict(cells: &[Cell]) -> Result<(), String> {
     let mut worse = Vec::new();
-    for (kind, name, least, recorded) in RECORDED {
+    for (kind, name, least, recorded) in RECORDED.into_iter().chain([LIBRARIES]) {
         let [right, _, all] = count(cells, kind);
         println!("{name}: {right} of {all} are right");
         if all < least {
@@ -222,33 +223,8 @@ pub fn tables(out: &mut String, cells: &[Cell]) {
         [format!("`{edit}`")]
     });
     out.push_str("### Libraries\n\n");
-    libraries(out, &of(&[Kind::Library]));
-}
-
-/// @brief Writes the table of the libraries.
-///
-/// @param\[in,out\] out The document.
-///
-/// @param cells The libraries.
-fn libraries(out: &mut String, cells: &[&Cell]) {
-    let mut rows: BTreeMap<&str, [usize; 5]> = BTreeMap::new();
-    for cell in cells {
-        let row = rows.entry(&cell.sample.version).or_default();
-        row[0] += 1;
-        match cell.found.verdict {
-            UnpackVerdict::Confirmed { .. } | UnpackVerdict::HandOff { .. } => row[1] += 1,
-            UnpackVerdict::NothingGenerated => row[3] += 1,
-            _ => row[2] += 1,
-        }
-        row[4] += usize::from(cell.upx == Upx::Identical);
-    }
-    out.push_str(
-        "| UPX | Samples | Confirmed | Inconclusive | Nothing generated | `upx -d` |\n\
-         | --- | ---: | ---: | ---: | ---: | ---: |\n",
-    );
-    for (version, counts) in rows {
-        let counts = counts.map(|count| count.to_string()).join(" | ");
-        let _ = writeln!(out, "| {version} | {counts} |");
-    }
-    out.push('\n');
+    grouped(out, &of(&[Kind::Library]), ["UPX", "Method"], |cell| {
+        let sample = &cell.sample;
+        [sample.version.clone(), sample.method.clone()]
+    });
 }

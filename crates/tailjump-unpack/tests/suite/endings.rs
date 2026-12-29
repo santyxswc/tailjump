@@ -72,6 +72,35 @@ fn an_interrupted_run_says_something_only_if_it_was_long() {
 }
 
 #[test]
+fn an_exception_can_be_the_end_that_the_system_expected() {
+    // xor ecx, ecx; jmp rcx
+    let hidden = [0x31, 0xc9, 0xff, 0xe1];
+    let program = code().put(&hidden, TARGET).jump(TARGET).0;
+    for (caller, expected) in [(Some(0), true), (Some(1), false), (None, false)] {
+        let mut system = Kernel::default();
+        system.caller = caller;
+        let mut session = Session::new(machine(&program, 1000), system, Config::default()).start();
+        let mut budget = Budget {
+            instructions: 1 << 20,
+            slice: std::num::NonZeroU64::MAX,
+        };
+        assert_eq!(session.run(&mut budget), Pause::Over);
+        let (report, _) = session.conclude();
+        let names = report.candidates[0].evidence.iter();
+        let last = names
+            .map(|found| found.signal.name)
+            .any(|name| name == "last_transition");
+        assert_eq!(report.ending == Some(Ending::System(0)), expected);
+        assert_eq!(last, expected);
+        let raised = matches!(
+            report.ending,
+            Some(Ending::Exception(Exception::PageFault(_)))
+        );
+        assert_eq!(raised, !expected);
+    }
+}
+
+#[test]
 fn it_can_be_concluded_at_any_moment() {
     let program = code().put(&LOOP, TARGET).jump(TARGET).0;
     let system = Kernel::default();

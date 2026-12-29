@@ -26,6 +26,7 @@ use tailjump_linux::binfmt::{Image, Launch, Layout, LoadError, StackError};
 use tailjump_linux::description;
 use tailjump_linux::exec::{ExecError, Program, Started, exec};
 use tailjump_linux::files;
+use tailjump_linux::library::exec_library;
 use tailjump_linux::process::{Call, Process, Stream, UnknownCalls};
 use tailjump_linux::random::Random;
 use tailjump_linux::raw::{Raw, RawError, exec_raw};
@@ -251,9 +252,9 @@ pub enum Outcome {
     /// the analysis ended. The program had not. Only
     /// [`unpack()`](crate::unpack()) ends like this.
     Settled,
-    /// @brief The program was about to start the dynamic linker of the original
-    /// one, so the analysis ended. Only [`unpack()`](crate::unpack()) ends like
-    /// this.
+    /// @brief A dynamic linker takes over, so the analysis ended: a program was
+    /// about to start the one of the original program, or a library returned to
+    /// the one that called it. Only [`unpack()`](crate::unpack()) ends like this.
     HandedOff,
     /// @brief A limit was reached. The program had not ended.
     Limit {
@@ -361,6 +362,10 @@ pub enum NoRun {
         /// @brief Why.
         reason: String,
     },
+    /// @brief It has to start as a library, and does not say where its
+    /// initialization is. A linker would run nothing of it, or only what
+    /// `DT_INIT_ARRAY` names, which the emulator does not do.
+    NoInitialization,
 }
 
 impl fmt::Display for NoRun {
@@ -382,6 +387,9 @@ impl fmt::Display for NoRun {
                 write!(f, "the path of a file for the program is not valid: {path}")
             }
             Self::RawCode { reason } => f.write_str(reason),
+            Self::NoInitialization => {
+                f.write_str("it has no DT_INIT, which is where a library starts")
+            }
         }
     }
 }
@@ -413,8 +421,8 @@ impl From<StackError> for NoRun {
 impl NoRun {
     /// @brief Gives the name of the reason in the report.
     ///
-    /// @return `refused`, `killed_while_loading`, `limit`, `arguments` or
-    /// `interpreter`.
+    /// @return `refused`, `killed_while_loading`, `limit`, `arguments`,
+    /// `raw_code`, `interpreter` or `no_initialization`.
     #[must_use]
     pub const fn kind(&self) -> &'static str {
         match self {
@@ -426,6 +434,7 @@ impl NoRun {
             Self::RawCode { .. } => "raw_code",
             Self::Failed(_) | Self::Stack(_) => "killed_while_loading",
             Self::Interpreter { .. } => "interpreter",
+            Self::NoInitialization => "no_initialization",
         }
     }
 }
@@ -492,6 +501,8 @@ pub(crate) struct Emulation {
     pub process: Process,
     /// @brief Where the program is.
     pub image: Image,
+    /// @brief Where the initialization returns, if it is a library.
+    pub linker: Option<u64>,
 }
 
 impl Emulation {
@@ -505,6 +516,22 @@ impl Emulation {
     ///
     /// @retval `Err(NoRun)` It cannot start.
     pub fn load(file: &[u8], options: &RunOptions) -> Result<Self, NoRun> {
+        Self::load_as(file, options, false)
+    }
+
+    /// @brief Puts a program or a library in memory.
+    ///
+    /// @param file Contents of the whole file.
+    ///
+    /// @param options What it can take.
+    ///
+    /// @param library Whether to call its initialization, as a dynamic linker
+    /// does. Bare code is never a library.
+    ///
+    /// @return It, before its first instruction.
+    ///
+    /// @retval `Err(NoRun)` It cannot start.
+    pub fn load_as(file: &[u8], options: &RunOptions, library: bool) -> Result<Self, NoRun> {
         let given = options.files.iter().map(|(_, content)| content.len());
         let pages = given
             .chain([file.len(), options.max_memory])
@@ -530,6 +557,7 @@ impl Emulation {
                 .saturating_add(options.files.len())
                 .saturating_add(1),
         };
+        let mut linker = None;
         let started = if let Some(RawCode { base, entry }) = options.raw {
             exec_raw(&Raw {
                 code: file,
@@ -543,7 +571,7 @@ impl Emulation {
             })
         } else {
             let elf = parse(file).map_err(|refusal| NoRun::Refused(refusal.into()))?;
-            exec(&Program {
+            let program = Program {
                 file,
                 elf: &elf,
                 launch,
@@ -551,8 +579,16 @@ impl Emulation {
                 layout: Layout::default(),
                 limits,
                 output_limit: options.max_output,
-            })
-            .map_err(RawError::Exec)
+            };
+            let started = if library {
+                exec_library(&program).map(|library| {
+                    linker = Some(library.linker);
+                    library.started
+                })
+            } else {
+                exec(&program)
+            };
+            started.map_err(RawError::Exec)
         };
         let Started {
             cpu,
@@ -571,6 +607,7 @@ impl Emulation {
                 .with_random(random)
                 .with_strict_calls(options.strict_syscalls),
             image,
+            linker,
         })
     }
 
@@ -751,6 +788,7 @@ fn no_run(error: ExecError, options: &RunOptions) -> NoRun {
         ExecError::Path(index) => NoRun::GivenFile {
             path: FileText::new(options.files.get(index).map_or(&[], |(path, _)| path)),
         },
+        ExecError::NoInitialization => NoRun::NoInitialization,
         // The enum is open, and this version has no other one.
         _ => NoRun::Failed(LoadError::NoFreeRange { size: 0 }),
     }

@@ -11,6 +11,7 @@
 
 use std::fs;
 
+use crate::library_packer::{LibraryPacker, library};
 use crate::mutation::mutate;
 use crate::observing::{free, text};
 use crate::packer::{LINKER, Packer};
@@ -216,6 +217,38 @@ fn a_dynamic_program_is_handed_to_its_linker() {
         shown.contains("source       the file that was given\n"),
         "{shown}"
     );
+}
+
+#[test]
+fn a_library_is_called_as_its_linker_does() {
+    let packer = LibraryPacker::honest();
+    let path = write("unpack-library", &packer.pack());
+    let out = free("unpack-library.out");
+    let output = command("unpack", &path, &["-o", text(&out)]);
+    assert_eq!(output.stderr, b"");
+    let shown = stdout(output, 0);
+    for line in [
+        "library      loaded at 0x7ffff7ffc000, its DT_INIT was called at 0x7ffff7ffe000",
+        "verdict      confirmed, the library starts at 0x7ffff7ffd000",
+        "outcome      the initialization of the library returned to the dynamic linker",
+        "entry        0x0",
+        "init         0x1000",
+        "header       the original one",
+    ] {
+        assert!(shown.lines().any(|shown| shown == line), "{line}: {shown}");
+    }
+    let rebuilt = fs::read(&out).expect("it was written");
+    assert_eq!(rebuilt, library(&packer.code));
+
+    // The analyst can say something else, and it has to be possible.
+    let output = command("unpack", &path, &["--as", "program", "--format", "json"]);
+    let report = String::from_utf8(output.stdout).expect("UTF-8");
+    assert!(json(&report)["library"].is_null(), "{report}");
+    let path = write("unpack-no-library", &packed());
+    let line = complaint(&command("unpack", &path, &["--as", "library"]), 6);
+    assert!(line.contains("cannot start as a library: it has no DT_INIT"));
+    let both = ["--as", "library", "--raw"];
+    assert_eq!(command("unpack", &path, &both).status.code(), Some(2));
 }
 
 #[test]
