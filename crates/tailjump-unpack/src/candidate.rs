@@ -58,15 +58,15 @@ pub(crate) struct Before {
     pub chosen: bool,
     /// @brief The value of RSP.
     pub stack: u64,
+    /// @brief The only one that changes later: whether a branch that
+    /// is not a call went on to new code where no program could start, with
+    /// nothing left in the stack of what was put there since the arrival.
+    pub passed_on: bool,
 }
 
 /// @brief A moment in which execution arrived at generated code that had not
 /// been executed since it was written.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each one is a fact that does not depend on the others"
-)]
 pub struct Candidate {
     /// @brief Its number, from 1, in the order in which they appeared.
     pub id: u16,
@@ -96,10 +96,6 @@ pub struct Candidate {
     pub returned: bool,
     /// @brief How execution went on to the next candidate, if there was one.
     pub left: Option<Departure>,
-    /// @brief Whether a branch that is not a call went on later to new code
-    /// where no program could start, with nothing left in the stack of what was
-    /// put there since the arrival.
-    pub passed_on: bool,
     /// @brief What speaks for it and against it.
     pub evidence: Vec<Evidence>,
     /// @brief The sum of the weights of the evidence.
@@ -108,7 +104,7 @@ pub struct Candidate {
     pub snapshot: bool,
     /// @brief The decision.
     pub standing: Standing,
-    /// @brief The counters when execution arrived.
+    /// @brief What only the engine uses.
     pub(crate) before: Before,
 }
 

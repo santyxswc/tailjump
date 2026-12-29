@@ -456,7 +456,7 @@ impl OepStrategy for Transitions {
         }
         // The other two say more, and with them it is not confirmed either.
         let against = last.and_then(|last| Self::against(candidate, last));
-        found.extend(against.or(candidate.passed_on.then_some(PASSED_ON)));
+        found.extend(against.or(candidate.before.passed_on.then_some(PASSED_ON)));
         let Some(last) = last else {
             return;
         };

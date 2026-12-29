@@ -589,7 +589,6 @@ impl Tracker {
             written: writer.map(|writer| writer.epoch),
             returned: false,
             left: None,
-            passed_on: false,
             evidence: Vec::new(),
             score: 0,
             snapshot: false,
@@ -601,6 +600,7 @@ impl Tracker {
                 deepest: self.deepest.max(arrival.layer),
                 chosen: self.chosen == Some(arrival.address),
                 stack,
+                passed_on: false,
             },
         };
         (candidate.evidence, candidate.score) = judge(&candidate);
@@ -608,7 +608,7 @@ impl Tracker {
         // It is written down in the others now, because this one can be dropped.
         if !matches!(kind, None | Some(TransferKind::Call)) && !candidate.has(Group::Start) {
             for earlier in &mut self.candidates {
-                earlier.passed_on |= stack >= earlier.before.stack;
+                earlier.before.passed_on |= stack >= earlier.before.stack;
             }
         }
         self.epoch = id;
