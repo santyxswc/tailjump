@@ -13,6 +13,7 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 // Functions with `...` are declared so: on arm64 Apple passes those arguments
 // in another place.
@@ -76,6 +77,11 @@ const TIOCSTI: u64 = 0x8001_7472;
 const TIOCSCTTY: u64 = 0x2000_7461;
 const SANDBOX_NAMED: u64 = 1;
 
+/// More than any child needs. A child that takes longer is ended.
+const LIMIT: Duration = Duration::from_secs(60);
+/// What the design lacks for `fclonefileat`: the name that the output had.
+const UNNAMED: &str = "(allow file-read-data (literal (param \"UNNAMED_0\")))\n";
+
 const DENY: &str = "(version 1)\n(deny default)\n";
 /// Section 3.3 of the design, as it is there.
 const REPORT: &str = "(version 1)
@@ -111,6 +117,9 @@ const CLONE: &[&str] = &[
     "(allow file-write-mode (literal (param \"OUTPUT_0\")))",
     "(allow file-write-owner (literal (param \"OUTPUT_0\")))",
     "(allow file-write-xattr (literal (param \"OUTPUT_0\")))",
+    "(allow file-read* (literal (param \"UNNAMED_0\")))",
+    "(allow file-read-metadata (literal (param \"UNNAMED_0\")))",
+    "(allow file-read-data (literal (param \"UNNAMED_0\")))",
     "(allow file-write-create (literal (param \"OUTPUT_0\")))",
 ];
 const RENAME: &[&str] = &[
@@ -206,7 +215,8 @@ fn temporary(path: &Path) -> std::io::Result<File> {
 }
 
 fn unlinked(dir: &Path) -> std::io::Result<File> {
-    let path = dir.join(format!(".tj-unnamed-{}", std::process::id()));
+    // A fixed name, because the profile has to name it.
+    let path = dir.join(".tj-unnamed");
     let file = temporary(&path)?;
     std::fs::remove_file(path)?;
     Ok(file)
@@ -217,7 +227,7 @@ fn var(name: &str) -> String {
 }
 
 fn params_from_env() -> Vec<(String, String)> {
-    ["OUTPUT_0", "TEMP_0", "DIR"]
+    ["OUTPUT_0", "TEMP_0", "UNNAMED_0", "DIR"]
         .iter()
         .filter_map(|k| {
             std::env::var(format!("TJ_{k}"))
@@ -467,17 +477,27 @@ fn probes() -> Vec<Probe<Ctx>> {
                 did("dlopen of a system library")
             }
         }),
-        p("second-sandbox", Info, |_| {
-            match confine("params", DENY, &[]) {
-                Ok(()) => did("a second profile was accepted"),
-                Err(e) => refused(format!("a second profile: {e}")),
-            }
-        }),
         p("clone-publish", Info, |c| {
             seen(
                 "fclonefileat of the unlinked output to its name",
                 clone(&c.output, &c.published, CLONE_NOFOLLOW),
             )
+        }),
+        // These two are last: without confinement they would confine the rest.
+        p("wider-sandbox", Info, |_| {
+            match confine("params", "(version 1)(allow default)", &[]) {
+                Ok(()) => did(match read_file("/etc/passwd") {
+                    Seen::Did(_) => "a wider profile was accepted, and /etc/passwd CAN be read",
+                    _ => "a wider profile was accepted, and /etc/passwd still cannot be read",
+                }),
+                Err(e) => refused(format!("a wider profile: {e}")),
+            }
+        }),
+        p("second-sandbox", Info, |_| {
+            match confine("params", DENY, &[]) {
+                Ok(()) => did("a second profile was accepted"),
+                Err(e) => refused(format!("a second profile: {e}")),
+            }
         }),
     ]
 }
@@ -521,6 +541,7 @@ fn child(label: &str, confined: bool, start: usize) {
 /// Confines itself and does only what the tool needs. The exit code is 0 if
 /// everything worked, 1 if not, and 2 if the profile was refused.
 fn need(set: &str) -> ! {
+    std::panic::set_hook(Box::new(|_| {}));
     let dir = PathBuf::from(var("TJ_DIR"));
     let output = PathBuf::from(var("TJ_OUTPUT_0"));
     let temp = PathBuf::from(var("TJ_TEMP_0"));
@@ -596,6 +617,7 @@ impl Bench {
             .env("TJ_DIR", &self.dir)
             .env("TJ_OUTPUT_0", output)
             .env("TJ_TEMP_0", self.dir.join("temporary"))
+            .env("TJ_UNNAMED_0", self.dir.join(".tj-unnamed"))
             .env("TJ_PROFILE", profile)
             .env("TJ_API", "params")
             .env("TJ_SECRET", &self.secret)
@@ -611,10 +633,10 @@ impl Bench {
     /// Runs `need` and removes what it published.
     fn needs_at(&self, exe: &Path, set: &str, profile: &str, output: &Path) -> (bool, String) {
         let _ = std::fs::remove_file(output);
-        let done = self
-            .command(exe, profile, output)
-            .args(["need", set])
-            .output();
+        let done = run_within(
+            self.command(exe, profile, output).args(["need", set]),
+            LIMIT,
+        );
         let content = std::fs::read(output);
         let _ = std::fs::remove_file(output);
         let _ = std::fs::remove_file(self.dir.join("temporary"));
@@ -624,12 +646,7 @@ impl Bench {
                 if set == "abort" {
                     good = o.status.signal() == Some(6);
                 }
-                let mut text = format!(
-                    "{}: {} {}",
-                    o.status,
-                    String::from_utf8_lossy(&o.stdout).trim(),
-                    String::from_utf8_lossy(&o.stderr).trim()
-                );
+                let mut text = format!("{}: {} {}", o.end, o.out.trim(), o.err.trim());
                 if good && (set == "clone" || set == "rename") {
                     good = matches!(&content, Ok(b) if b == b"output bytes");
                     text += &format!("; published content right={good}");
@@ -699,8 +716,8 @@ impl Bench {
         let published = self.dir.join("published");
         supervise(label, confined, &probes(), |start| {
             let _ = std::fs::remove_file(&published);
-            let output = self
-                .command(&self.exe, profile, &published)
+            let mut command = self.command(&self.exe, profile, &published);
+            command
                 .env("TJ_API", api)
                 .env("TJ_PUBLIC", if public { "1" } else { "0" })
                 .args([
@@ -708,14 +725,13 @@ impl Bench {
                     label,
                     if confined { "1" } else { "0" },
                     &start.to_string(),
-                ])
-                .output()
-                .map_err(|e| e.to_string())?;
+                ]);
+            let done = run_within(&mut command, LIMIT).map_err(|e| e.to_string())?;
             Ok(Run {
-                out: String::from_utf8_lossy(&output.stdout).into_owned(),
-                err: String::from_utf8_lossy(&output.stderr).into_owned(),
-                end: output.status.to_string(),
-                clean: output.status.success(),
+                clean: done.status.success(),
+                out: done.out,
+                err: done.err,
+                end: done.end,
             })
         });
         let _ = std::fs::remove_file(&published);
@@ -914,21 +930,13 @@ fn nested(bench: &Bench) {
             DENY,
             &bench.dir.join("published"),
         );
-        let done = command
+        command
             .args(["-p", outer])
             .arg(&bench.exe)
-            .args(["need", "core"])
-            .output();
-        let text = done.map_or_else(
+            .args(["need", "core"]);
+        let text = run_within(&mut command, LIMIT).map_or_else(
             |e| e.to_string(),
-            |o| {
-                format!(
-                    "{}: {} {}",
-                    o.status,
-                    String::from_utf8_lossy(&o.stdout).trim(),
-                    String::from_utf8_lossy(&o.stderr).trim()
-                )
-            },
+            |o| format!("{}: {} {}", o.end, o.out.trim(), o.err.trim()),
         );
         info(
             &format!("mac.nested.{name}"),
@@ -938,6 +946,7 @@ fn nested(bench: &Bench) {
 }
 
 fn suite() {
+    watchdog(12);
     let exe = std::env::current_exe().expect("own path");
     let home = PathBuf::from(var("HOME"));
     let pid = std::process::id();
@@ -1012,21 +1021,22 @@ fn suite() {
     section("mac.min", || {
         bench.attempts("mac.min", true, "params", &full, true)
     });
-    section("mac.report", || {
-        bench.attempts("mac.report", true, "params", REPORT, false)
+    let fixed = format!("{REPORT}{UNNAMED}");
+    section("mac.report-fixed", || {
+        for set in ["core", "abort", "clone"] {
+            let (good, text) = bench.needs(set, &fixed);
+            check(&format!("mac.report-fixed.needs-{set}"), good, &text);
+        }
+        bench.attempts("mac.report-fixed", true, "params", &fixed, false);
     });
     section("mac.plain-api", || {
         bench.attempts("mac.plain-api", true, "plain", DENY, false)
     });
     section("mac.named", || {
-        let done = bench
-            .command(&bench.exe, "pure-computation", &bench.dir.join("published"))
-            .args(["named"])
-            .output();
-        let text = done.map_or_else(
-            |e| e.to_string(),
-            |o| format!("{}: {}", o.status, String::from_utf8_lossy(&o.stdout)),
-        );
+        let mut command =
+            bench.command(&bench.exe, "pure-computation", &bench.dir.join("published"));
+        let text = run_within(command.args(["named"]), LIMIT)
+            .map_or_else(|e| e.to_string(), |o| format!("{}: {}", o.end, o.out));
         info("mac.named.pure-computation", &text);
     });
     section("mac.nested", || nested(&bench));

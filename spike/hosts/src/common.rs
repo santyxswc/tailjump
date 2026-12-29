@@ -10,9 +10,11 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
 
 /// What the design needs from an attempt, inside the confinement.
 #[derive(Clone, Copy, PartialEq)]
@@ -367,15 +369,98 @@ pub fn names(dir: &Path) -> Vec<String> {
     names
 }
 
+/// Reads a pipe to its end in a thread. The text comes through a channel, so
+/// that nobody waits for ever if another process keeps the pipe open.
+pub fn drain(mut from: impl Read + Send + 'static) -> Receiver<Vec<u8>> {
+    let (send, receive) = channel();
+    std::thread::spawn(move || {
+        let mut all = Vec::new();
+        let _ = from.read_to_end(&mut all);
+        let _ = send.send(all);
+    });
+    receive
+}
+
+pub fn drained(from: &Receiver<Vec<u8>>) -> String {
+    let all = from.recv_timeout(Duration::from_secs(10));
+    all.map_or_else(
+        |_| "(the pipe did not close)".into(),
+        |b| String::from_utf8_lossy(&b).into_owned(),
+    )
+}
+
+/// Runs a command, and ends it if it takes too long.
+pub fn run_within(command: &mut Command, limit: Duration) -> std::io::Result<Finished> {
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let out = drain(child.stdout.take().expect("piped"));
+    let err = drain(child.stderr.take().expect("piped"));
+    let start = Instant::now();
+    let mut late = false;
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if start.elapsed() > limit {
+            late = true;
+            child.kill()?;
+            break child.wait()?;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let end = format!(
+        "{status}{}",
+        if late {
+            " (HUNG, ended by the parent)"
+        } else {
+            ""
+        }
+    );
+    Ok(Finished {
+        status,
+        late,
+        end,
+        out: drained(&out),
+        err: drained(&err),
+    })
+}
+
+/// What `run_within` says.
+pub struct Finished {
+    pub status: ExitStatus,
+    pub late: bool,
+    pub end: String,
+    pub out: String,
+    pub err: String,
+}
+
+/// Ends the whole program after a time. What it printed until then is kept.
+pub fn watchdog(minutes: u64) {
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(minutes * 60));
+        emit(
+            "watchdog",
+            "fail",
+            &format!("not finished after {minutes} minutes: ended here"),
+        );
+        std::process::exit(4);
+    });
+}
+
 /// Runs a program of the system and returns how it ended and its text.
 pub fn tool(program: &str, args: &[&str]) -> (bool, String) {
-    match std::process::Command::new(program).args(args).output() {
-        Ok(o) => {
-            let text = [o.stdout, o.stderr].concat();
-            let text = String::from_utf8_lossy(&text)
+    let mut command = Command::new(program);
+    match run_within(
+        command.args(args).stdin(Stdio::null()),
+        Duration::from_secs(90),
+    ) {
+        Ok(f) => {
+            let text = format!("{}{}", f.out, f.err)
                 .trim()
                 .replace(['\r', '\n'], " ");
-            (o.status.success(), format!("{}: {text}", o.status))
+            (f.status.success(), format!("{}: {text}", f.end))
         }
         Err(e) => (false, format!("{program}: {e}")),
     }

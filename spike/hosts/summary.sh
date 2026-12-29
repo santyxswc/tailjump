@@ -9,6 +9,11 @@
 # @exitcode 1 there is no RESULT line
 set -eu
 
+if [ ! -f "$1" ]; then
+    echo 'The program printed nothing: see the log.'
+    exit 0
+fi
+
 awk '
     { sub(/\r$/, "") }
     /^RESULT / {
