@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-29
+
 ### Added
 
 - `tailjump unpack` unpacks shared libraries packed by UPX. It calls their `DT_INIT` as a dynamic linker does, and judges them with rules of their own. The 13 of the samples are right, where none was ([ADR 0043](docs/adr/0043-call-the-initialization-of-a-library-as-its-linker-does.md)).
@@ -193,7 +195,8 @@ The first release. tailjump inspects x86-64 ELF files for Linux. It does not emu
 - `tailjump`, the library behind the command.
 - A static binary for Linux on x86-64 and on arm64. Each archive has a CycloneDX bill of materials and signed provenance, and the build is reproducible.
 
-[Unreleased]: https://github.com/santyxswc/tailjump/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/santyxswc/tailjump/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/santyxswc/tailjump/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/santyxswc/tailjump/compare/v0.7.0...v1.0.0
 [0.7.0]: https://github.com/santyxswc/tailjump/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/santyxswc/tailjump/compare/v0.5.0...v0.6.0
