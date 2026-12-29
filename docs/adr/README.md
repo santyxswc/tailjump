@@ -43,5 +43,6 @@ Decisions that shape tailjump, written in the [MADR](https://adr.github.io/madr/
 | [0040](0040-a-demonstration-that-is-text.md) | Show the tool with a script and its output as text |
 | [0042](0042-a-step-leaves-the-stack-as-it-found-it.md) | Do not confirm a step that leaves the stack as it found it |
 | [0041](0041-no-platform-trait-before-a-second-platform.md) | Keep the boundary between crates as the seam, and write no `Platform` trait before there is a second platform |
+| [0044](0044-packages-of-the-images-by-digest-and-by-snapshot.md) | Take the packages of the images from a digest or from a snapshot, and none from a live archive |
 
 A record is not edited once accepted, except to fix errors. A decision that changes gets a new record that supersedes the old one, and the status of the old one says so.

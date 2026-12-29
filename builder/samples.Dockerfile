@@ -2,8 +2,10 @@
 # @brief Image that compiles the test samples and packs them with several
 #        pinned UPX releases, and with one whose source was changed.
 # @details What needs another compiler is made in stages of its own, from the
-#          sources in samples/src, and only the programs are in the image. The
-#          context is the root of the repository. samples.Dockerfile.dockerignore
+#          sources in samples/src, and only the programs are in the image.
+#          Everything that is installed has a digest, a sha256 or the date of a
+#          snapshot, so the samples do not change by themselves (docs/adr/0044).
+#          The context is the root of the repository. samples.Dockerfile.dockerignore
 #          says what of it is sent.
 # @author Santiago Caicedo
 # @date 2026-12-24
@@ -42,8 +44,12 @@ ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-trimpath
 RUN go build -o hello-go-static /src/hello.go \
     && go build -buildmode=pie -o hello-go-dynamic /src/hello.go
 
-# UPX with other stubs. Its tools for stubs are old programs of 32 bits.
-FROM debian AS upx
+# What compiles UPX and NASM. The tools of UPX for its stubs are old programs of
+# 32 bits.
+FROM debian AS tools
+COPY builder/debian-snapshot.sh /opt/tailjump/
+RUN /opt/tailjump/debian-snapshot.sh
+# The snapshot decides the versions.
 # hadolint ignore=DL3008
 RUN dpkg --add-architecture i386 \
     && apt-get update \
@@ -51,27 +57,46 @@ RUN dpkg --add-architecture i386 \
         libc6:i386 make patch perl-base python3 xz-utils zlib1g:i386 \
     && rm -rf /var/lib/apt/lists/*
 COPY builder/install-tool.sh builder/tools.lock /opt/tailjump/
+
+# UPX with other stubs.
+FROM tools AS upx
 RUN /opt/tailjump/install-tool.sh --dest /opt upx-source upx-stubtools
 COPY samples/src/upx /opt/changes
 RUN sh /opt/changes/build.sh /opt/upx-source /opt/upx-stubtools /out
 
-FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
-
-COPY builder/install-tool.sh builder/tools.lock /opt/tailjump/
-
-# curl is only needed while downloading. Alpine drops old package versions, so
-# they are not pinned.
-# hadolint ignore=DL3018
-RUN apk add --no-cache build-base nasm \
-    && apk add --no-cache --virtual .fetch curl \
+# The assembler of the samples and the releases of UPX. NASM is static, because it
+# is compiled here with glibc and used in an image with musl.
+FROM tools AS programs
+RUN /opt/tailjump/install-tool.sh --dest /opt nasm-source fortify-headers \
     && for version in 3.96 4.2.4 5.0.0 5.3.1; do \
         /opt/tailjump/install-tool.sh --dest "/opt/upx/$version" "upx-$version" || exit 1; \
-    done \
-    && apk del .fetch
+    done
+WORKDIR /opt/nasm-source
+# The date is for the text of `nasm -v`, which has the day of the compilation.
+RUN ./configure LDFLAGS=-static \
+    && SOURCE_DATE_EPOCH=0 make -j "$(nproc)" nasm \
+    && strip nasm
 
+# The compiler, the linker and the C library of the samples. Alpine only keeps the
+# last version of a package and has no archive of the others, so nothing is
+# installed with apk: this official image has gcc, binutils and musl-dev already,
+# and its digest does not change. Its Rust is not used.
+FROM rust:1.100.1-alpine3.25@sha256:1906bb6dd3d6de828a5b0707f06fb35c1f1de4e79c3bceb0193df54e7caa6d32 AS musl
+RUN rm -rf /usr/local/cargo /usr/local/rustup
+
+FROM scratch
+# All of it is wanted here: in an empty image, what was removed takes no disk.
+# hadolint ignore=DL3067
+COPY --from=musl / /
+# The gcc of Alpine looks for these headers before those of musl. Without them it
+# says nothing, and compiles other code.
+COPY --from=programs /opt/fortify-headers/include/ /usr/include/fortify/
+COPY --from=programs /opt/nasm-source/nasm /usr/local/bin/
+COPY --from=programs /opt/upx/ /opt/upx/
 COPY --from=native /libraries/ /
 COPY --from=native /out/ /opt/programs/
 COPY --from=go /out/ /opt/programs/
 COPY --from=upx /out/ /opt/upx/
 
-ENV HOME=/tmp
+ENV HOME=/tmp PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+CMD ["/bin/sh"]

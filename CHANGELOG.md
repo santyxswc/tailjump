@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- The packages in the images that build the samples, the tools and the comparison do not change by themselves any more: those of Debian come from the snapshot of the base image, and the compiler of the samples from an image with a digest. The samples are the same, byte by byte. `docs/adr/0044-packages-of-the-images-by-digest-and-by-snapshot.md` has the reasons.
 - Of the 640 files packed with lies, none gets a wrong answer that is confirmed, and 60 did in 1.0.0. Those are inconclusive now, and the 484 that were right still are. Of the 160 new files, 60 are wrong and confirmed.
 
 ### Fixed

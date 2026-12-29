@@ -23,12 +23,32 @@ Nothing is installed on your machine except Docker. The compiler and every tool 
 ./dev.sh fetch                  # download dependencies: the only step with network
 ./dev.sh cargo test             # any command runs offline, as your user
 ./dev.sh nightly cargo fuzz ... # the pinned nightly toolchain
-./dev.sh samples make ...       # the sample compilers and the UPX releases
+./dev.sh samples gcc ...        # the sample compilers and the UPX releases
 ./dev.sh disk                   # what the environment takes on disk
 ./dev.sh clean                  # give the build volume back; --all removes everything
 ```
 
 Tool versions and their checksums live in `builder/tools.lock`. CI installs from the same file.
+
+### Versions of the images
+
+No version of a package changes by itself ([ADR 0044](docs/adr/0044-packages-of-the-images-by-digest-and-by-snapshot.md)). To change one on purpose:
+
+- **Debian.** Change the digest of the base image in `builder/*.Dockerfile`. `apt-get` installs the packages of the day that image was made. `dev.Dockerfile` and `samples.Dockerfile` have the same base, so change both. To add a package, add its name after `builder/debian-snapshot.sh` has run, without a version.
+- **The compiler, the linker and the musl of the samples.** Change the digest of `rust:...-alpine...` in `builder/samples.Dockerfile`. Do not use `apk add`: Alpine does not keep old versions.
+- **NASM, fortify-headers, UPX and the other tools.** Change the line in `builder/tools.lock`, with the new sha256.
+
+If the image of the samples changes, compare the samples before and after:
+
+```sh
+./dev.sh samples sh samples/build.sh
+(cd samples/out && find . -type f -exec sha256sum {} +) | sort -k 2 > before.txt
+./dev.sh images samples         # with the new version
+./dev.sh samples sh samples/build.sh
+(cd samples/out && find . -type f -exec sha256sum {} +) | sort -k 2 | diff before.txt -
+```
+
+If one is different, write the tables again as [Samples](#samples) says, and put the new numbers in the same pull request.
 
 Each checkout, including a git worktree, builds into its own volume, so two of them never share compiled output.
 
