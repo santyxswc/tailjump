@@ -13,6 +13,9 @@
 # 3.11 is the last one that lief 0.12.3 has a wheel for, and upx-recovery-tool
 # asks for that version.
 FROM python:3.11-slim-trixie@sha256:460ebf263e489b10d56154d7e3f4380623a3dbbb28c1c71d49a0a9766864801d AS base
+# The packages of Debian are those of the day of this image (docs/adr/0044).
+COPY debian-snapshot.sh /opt/tailjump/
+RUN /opt/tailjump/debian-snapshot.sh
 
 FROM base AS build
 # hadolint ignore=DL3008

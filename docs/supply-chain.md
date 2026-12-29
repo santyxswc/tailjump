@@ -112,7 +112,7 @@ The binary carries the list of the crates it was compiled from, so tools such as
 | Control | What it does | Where it lives |
 | --- | --- | --- |
 | Pinned actions | Every third-party action is named by its full commit SHA. The repository refuses to run one that is not | `.github/workflows/` |
-| Pinned tools and images | The compiler has a fixed version, base images a digest, and each downloaded tool a SHA-256 that is checked before it is installed | `rust-toolchain.toml`, `builder/` |
+| Pinned tools and images | The compiler has a fixed version, base images a digest, and each downloaded tool a SHA-256 that is checked before it is installed. The packages of Debian are those of the snapshot that the base image was made from, and nothing is installed from the live repositories of Alpine | `rust-toolchain.toml`, `builder/`, [ADR 0044](adr/0044-packages-of-the-images-by-digest-and-by-snapshot.md) |
 | Waiting period | A new version of a dependency or an action is not proposed or resolved until a week after it was published | `.cargo/config.toml`, `.github/dependabot.yml` |
 | Admission of dependencies | Allowed licenses, one registry, no C code in what ships, no open advisories, and an audit or a recorded exemption for each crate | `deny.toml`, `supply-chain/` |
 | Builds without network | On a developer's machine, build scripts and macros of dependencies run in a container with no network and no access to the user's files | `dev.sh`, [ADR 0009](adr/0009-development-tools-in-containers-without-network.md) |
@@ -210,6 +210,8 @@ One of the two references of the [differential tests](fidelity.md) is C code und
 - **The fuzz targets are outside part of the admission rules.** They are a workspace of their own, `fuzz/`. Its lock file is checked for advisories, licenses and sources, but `cargo vet` does not read it, and the ban on C code does not apply there, because libFuzzer is C++. Nothing in it reaches a release.
 - **Outgoing connections of the CI are recorded and not blocked.** harden-runner is in audit mode: it would show a strange connection afterwards.
 - **A crate from crates.io has no attestation.** The ten crates are there since 0.7.0, and the registry accepts new versions only from the publishing workflow, not from a token. What `cargo install` builds is checked against the lock file and the checksums of the registry, and nothing ties the result to the release workflow as `gh attestation verify` does for the archives and the image.
+- **The packages of the images are as old as their base image.** A security update of Debian or Alpine arrives with a new digest, which Dependabot proposes every week, and not before. No file of these images is in a release.
+- **The pins need their servers.** Docker Hub, snapshot.debian.org, GitHub and nasm.us have to keep what they have. If something is gone the build fails, and does not use another version.
 - **GitHub is trusted.** It hosts the source, runs the build and signs the result. The reproducible build is the only check that does not depend on it.
 - **Two builds on one machine share its flaws.** They find differences caused by paths and by chance, and not a compiler that is itself compromised.
 - **One person can change anything.** No second person has to approve a change to the code or to this pipeline.
