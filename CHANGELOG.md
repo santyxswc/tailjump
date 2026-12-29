@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `tailjump unpack` unpacks shared libraries packed by UPX. It calls their `DT_INIT` as a dynamic linker does, and judges them with rules of their own. The 13 of the samples are right, where none was ([ADR 0043](docs/adr/0043-call-the-initialization-of-a-library-as-its-linker-does.md)).
+- `tailjump unpack --as library` and `--as program` say how to start a file. Without it the file says so. In the crate `tailjump` it is the function `unpack_as`.
+- `library` and `file.init` in the report `tailjump.unpack/1`: who decided that the file is a library, where it was loaded, where its initialization was called, and that of the new file.
+- `/proc/self/auxv` exists for the program that is analysed, with the auxiliary vector that it got.
+
+### Changed
+
+- The matrix and the comparison judge libraries too: their `DT_INIT` and their segments have to be those of the original, and the linker of musl has to load them. Before, they were only counted.
+
 ## [1.0.0] - 2026-12-28
 
 ### Added

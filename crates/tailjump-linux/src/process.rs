@@ -231,6 +231,8 @@ pub struct Process {
     pub(crate) descriptors: Descriptors,
     /// @brief The files that it can open.
     pub(crate) files: Files,
+    /// @brief The auxiliary vector that it started with.
+    pub(crate) vector: Vec<u8>,
     /// @brief The limits of its addresses.
     pub(crate) addresses: Addresses,
     /// @brief When it started.
@@ -267,6 +269,7 @@ impl Process {
             strict: false,
             descriptors: Descriptors::new(),
             files: Files::default(),
+            vector: Vec::new(),
             addresses: Addresses {
                 layout: Layout::FOUR_LEVEL,
                 first_break: Layout::FOUR_LEVEL.default_break(),
@@ -290,6 +293,15 @@ impl Process {
     #[must_use]
     pub fn with_files(self, files: Files) -> Self {
         Self { files, ..self }
+    }
+
+    /// @brief Says what `/proc/self/auxv` has.
+    ///
+    /// @param vector The bytes of the auxiliary vector.
+    ///
+    /// @return The process.
+    pub(crate) fn with_vector(self, vector: Vec<u8>) -> Self {
+        Self { vector, ..self }
     }
 
     /// @brief Says where the addresses of the process are.

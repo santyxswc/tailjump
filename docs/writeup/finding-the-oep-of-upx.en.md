@@ -170,7 +170,7 @@ Since the linker never runs, it does not even have to be there. If nobody gives 
 
 And this is still open:
 
-* **Libraries.** None of the 13 is unpacked. The dynamic linker calls the stub of a library from `DT_INIT`, with a return address and registers of its own, and I do not do what the linker does before that. None gets a wrong answer that is confirmed, but none gets a right one either.
+* **Libraries.** None of the 13 is unpacked. The dynamic linker calls the stub of a library from `DT_INIT`, with a return address and registers of its own, and I do not do what the linker does before that. None gets a wrong answer that is confirmed, but none gets a right one either. (This is version 1.0.0. The next one does that part of the linker, and [unpacks them](../unpacking.md#how-a-library-is-unpacked).)
 * **The 60 forged cases.**
 * **The programs that use x87.** The emulator does not have that unit. It does not matter for unpacking, because the stub does not use it, but what comes after the OEP stops there. If the packer used it, there would be no answer.
 * **Programs that are unpacked in pieces while they run.** There is no moment at which all of it is in memory, so there is no snapshot to go back to. This method cannot do them.
@@ -180,7 +180,7 @@ And this is still open:
 
 `upx -d` is not the only alternative. I gave the same samples to other tools, with one judge for all of them, and [the comparison](../evaluation.md) is less flattering than the table above:
 
-* **upx-unpacker**, which reads the format of UPX without running anything, is right in 529 of the 576 programs. Of the 196 static ones that were edited it gets 184, where `upx -d` gets 41. It gives back the original file byte by byte, which I never do, and it unpacks the 13 libraries, where I get none.
+* **upx-unpacker**, which reads the format of UPX without running anything, is right in 529 of the 576 programs. Of the 196 static ones that were edited it gets 184, where `upx -d` gets 41. It gives back the original file byte by byte, which I never do, and it unpacks the 13 libraries, where 1.0.0 gets none.
 * **Emulating is not what makes the difference either.** A script of mine on top of Qiling, with three things of Linux that it lacked, ends with the right memory in 572 of the 576. But I tell it where the program starts, which is the question of this text.
 
 So for a file of UPX, try `upx -d` first and then upx-unpacker. What I add starts where the format ends: another packer, where the tools that read UPX have nothing to read, or a stub that was changed, where upx-unpacker gets 35 of 70. And the samples are mine. I corrected tailjump with them, and the other tools never saw them.

@@ -13,9 +13,6 @@
 /// table, the cells that name it, and the cause.
 pub type Cause = (&'static str, &'static [&'static str], &'static str);
 
-/// @brief What the libraries lack, whatever packed them.
-const LIBRARY: &str = "The dynamic linker calls the stub of a library from `DT_INIT`, and the emulator does not do what the linker does before";
-
 /// @brief Two places look like a start.
 const CONTRADICTED: &str = "Inconclusive when the step says that it is the start with its stack and with the header or `AT_ENTRY`: nothing that was seen tells the two starts apart";
 
@@ -23,10 +20,7 @@ const CONTRADICTED: &str = "Inconclusive when the step says that it is the start
 const LIES: &str = "Packed by toypack, with lies";
 
 /// @brief Every group of packed programs that is not solved.
-pub const PACKED: [Cause; 7] = [
-    ("Libraries", &["4.2.4"], LIBRARY),
-    ("Libraries", &["5.0.0"], LIBRARY),
-    ("Libraries", &["5.3.1"], LIBRARY),
+pub const PACKED: [Cause; 4] = [
     (
         LIES,
         &[

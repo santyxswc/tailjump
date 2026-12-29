@@ -158,13 +158,7 @@ pub fn exec_raw(raw: &Raw<'_>) -> Result<Started, RawError> {
     let mut space = AddressSpace::new(bounds, raw.limits);
     map_stack(&mut space, &layout)?;
     let image = map_code(&mut space, raw.code, raw.base, raw.entry)?;
-    // Only the auxiliary vector looks at the headers.
-    let header = Header {
-        e_entry: image.entry,
-        e_phnum: 1,
-        ..Header::default()
-    };
-    let headers = [&header.to_bytes()[..], &Segment::default().to_bytes()].concat();
+    let headers = no_headers(image.entry);
     let elf = parse(&headers).map_err(|_| LoadError::NoFreeRange { size: 0 })?;
     Ok(start(
         &Program {
@@ -179,6 +173,21 @@ pub fn exec_raw(raw: &Raw<'_>) -> Result<Started, RawError> {
         space,
         image,
     )?)
+}
+
+/// @brief Makes the headers of a program that has none. Only the auxiliary
+/// vector looks at them.
+///
+/// @param entry The entry point.
+///
+/// @return A file header, and an empty program header.
+pub(crate) fn no_headers(entry: u64) -> Vec<u8> {
+    let header = Header {
+        e_entry: entry,
+        e_phnum: 1,
+        ..Header::default()
+    };
+    [&header.to_bytes()[..], &Segment::default().to_bytes()].concat()
 }
 
 /// @brief Maps code that can be read, written and executed.

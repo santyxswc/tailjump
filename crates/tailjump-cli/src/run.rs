@@ -160,6 +160,7 @@ pub fn explain(name: &str, error: &NoRun, format: Format) -> Exit {
         "arguments" => ("cannot receive its arguments", Exit::Usage),
         "raw_code" => ("cannot be placed in memory", Exit::Usage),
         "interpreter" => ("is not supported", Exit::Unsupported),
+        "no_initialization" => ("cannot start as a library", Exit::Unsupported),
         "refused" => ("is not a program that Linux would execute", Exit::Refused),
         _ => ("would be killed by Linux while loading", Exit::Refused),
     };

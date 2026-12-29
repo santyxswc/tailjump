@@ -12,6 +12,7 @@
 use std::ops::ControlFlow;
 
 use tailjump_core::cpu::Cpu;
+use tailjump_core::exec::Exception;
 use tailjump_core::inst::Gpr;
 use tailjump_core::mem::{
     AddressSpace, Backing, ObjectId, Overlap, PAGE_SIZE, PageRange, PageSpan, PageVersion,
@@ -49,6 +50,8 @@ pub struct Kernel {
     pub calls: u32,
     /// @brief Where a dynamic linker starts, if there is one.
     pub linker: Option<u64>,
+    /// @brief Where somebody waits for the program, if there is one.
+    pub caller: Option<u64>,
 }
 
 impl Kernel {
@@ -177,5 +180,16 @@ impl System for Kernel {
     /// @return Whether RIP is there.
     fn is_hand_off(&self, cpu: &Cpu, _space: &AddressSpace) -> bool {
         self.linker == Some(cpu.rip())
+    }
+
+    /// @brief Tells whether the program returned to who called it.
+    ///
+    /// @param _exception Not used.
+    ///
+    /// @param cpu The registers.
+    ///
+    /// @return RIP, if it is there.
+    fn end_of(&self, _exception: &Exception, cpu: &Cpu) -> Option<u64> {
+        self.caller.filter(|caller| *caller == cpu.rip())
     }
 }

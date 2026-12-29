@@ -132,7 +132,7 @@ The [threat model](docs/threat-model.md) has each threat with its control and th
 | Dynamic, as UPX made them | 46 | 46 | 46 |
 | Dynamic, edited afterwards | 42 | 42 | 9 |
 | **All** | **576** | **576** | **339** |
-| Libraries | 13 | **0** | 13 |
+| Libraries | 13 | 13 | 13 |
 
 When the headers are intact `upx -d` is the better tool: it gives back the whole file, with the sections and the symbols that are never in memory.
 
@@ -162,11 +162,11 @@ When the headers are intact `upx -d` is the better tool: it gives back the whole
 | Packed programs | Samples | tailjump | [upx-unpacker](https://github.com/y637F9QQ2x/upx-unpacker) | `upx -d` | [upx-recovery-tool](https://github.com/NozomiNetworks/upx-recovery-tool) |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Programs packed by UPX | 576 | 576 | 529 | 339 | 314 |
-| Libraries packed by UPX | 13 | **0** | 13 | 13 | 0 |
+| Libraries packed by UPX | 13 | 13 | 13 | 13 | 0 |
 | Programs packed by `toypack` | 132 | 132 | 0 | 0 | 0 |
-| **All** | **721** | **708** | **542** | **352** | **314** |
+| **All** | **721** | **721** | **542** | **352** | **314** |
 
-The samples are of this repository. tailjump was corrected with them and the others never saw them, so its column says more about the samples than about the world. upx-unpacker and `upx -d` give back the original file byte by byte, and all the libraries. tailjump never gives an identical file, and unpacks no library. So **use `upx -d` first, and upx-unpacker if it refuses a file of UPX**. tailjump is for another packer, or for a change in UPX that nobody foresaw. Qiling is in the document and not here: it is a framework and not an unpacker, and its script is told where the program starts.
+The samples are of this repository. tailjump was corrected with them and the others never saw them, so its column says more about the samples than about the world. upx-unpacker and `upx -d` give back the original file byte by byte. tailjump never gives an identical file. So **use `upx -d` first, and upx-unpacker if it refuses a file of UPX**. tailjump is for another packer, or for a change in UPX that nobody foresaw. Qiling is in the document and not here: it is a framework and not an unpacker, and its script is told where the program starts.
 
 **Before and after, for a scanner.** Four YARA rules about the original programs match 29 times in 17 samples. They match 29 times in the unpacked files, and 5 in the packed ones. [The rules and the table](docs/evaluation.md#unpack-then-scan)
 
@@ -178,7 +178,6 @@ Nothing here has a date. These are the gaps that are known, and what each one wo
 
 | Gap | What it takes |
 | --- | --- |
-| Libraries are not unpacked | To do what the dynamic linker does before it calls the stub. [Why](docs/unpacking.md#why-libraries-are-not-unpacked) |
 | The 60 forged cases | A difference between that lie and what programs do every day. None is known |
 | Techniques that find the emulator and are cheap to answer, such as the vDSO, `/proc/self/maps` or `sched_getaffinity` | One answer at a time. [What each one costs](docs/anti-emulation.md#what-closing-each-gap-would-cost) |
 | Speed | To follow blocks and not instructions. [ADR 0036](docs/adr/0036-recent-pages-and-a-speed-guard-of-counts.md) |
@@ -189,7 +188,7 @@ What each version added is in the [changelog](CHANGELOG.md).
 ## Limitations today
 
 - **Two packers.** `unpack` was measured on UPX and on a packer of this repository. It says nothing about others. Programs that are unpacked in pieces while they run, and protectors that use a virtual machine, are out of scope.
-- **Libraries are not unpacked.** None gets a wrong answer that is confirmed.
+- **Libraries were tried with one.** The 13 samples are one small library in C, packed by three releases of UPX. Those without `DT_INIT` are not covered. [How a library is unpacked](docs/unpacking.md#how-a-library-is-unpacked)
 - **The entry point is a verdict, and evidence can be forged.** A packer that leaves the program complete, takes every sign of a start away from it and then lies is believed. Those are the 60.
 - **Many things find the emulator.** It announces an old processor, a system call costs nothing, and addresses are not random. A quiet sample is not an innocent one.
 - **No x87, no AVX, and few operations with floating-point numbers.** The emulator has [97 kinds of instructions and 52 system calls](docs/support/x86-64-linux.md). A program that uses x87, or another instruction that is missing, stops there, and the report says at which one. One that uses AVX gets `SIGILL`, as on the old processor that is announced. One that needs another system call gets `ENOSYS`.
