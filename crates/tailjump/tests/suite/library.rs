@@ -165,3 +165,54 @@ fn a_chosen_start_has_a_file_if_the_headers_are_there() {
     let reason = found.no_file.expect("there is no file");
     assert!(reason.contains("no ELF header"), "{reason}");
 }
+
+/// @brief Eight bytes that start like an ELF header and are not one.
+const DECOY: &[u8] = b"\x7fELF\0\0\0\0";
+
+#[test]
+fn a_packer_cannot_make_the_search_for_the_headers_long() {
+    let decoys = |count: usize| {
+        let mut packer = LibraryPacker::honest();
+        packer.headers = [DECOY.repeat(count), packer.headers].concat();
+        packer
+    };
+    // The real ones are the sixteenth place that is looked at, and the last.
+    let packer = decoys(15);
+    let file = find(&packer.pack()).file.expect("there is one");
+    assert_eq!(file.contents, library(&packer.code));
+    let packer = decoys(16);
+    assert_eq!(doubt(&packer), Doubt::LittleEvidence);
+
+    let base = find(&packer.pack()).library.expect("it is one").base.0;
+    let options = UnpackOptions {
+        entry: Some(base + u64::from(INIT)),
+        ..UnpackOptions::default()
+    };
+    let found = unpack(&packer.pack(), &options).expect("it starts");
+    assert!(found.file.is_none());
+    let reason = found.no_file.expect("there is no file");
+    assert!(reason.contains("several different ELF headers"), "{reason}");
+}
+
+#[test]
+fn an_initialization_that_gives_its_arguments_to_another_is_not_confirmed() {
+    let calling = |call: &[u8]| {
+        let mut packer = LibraryPacker::honest();
+        // What it calls is after its own end: xor eax, eax; ret
+        packer.code = [call, b"\xc3\x31\xc0\xc3"].concat();
+        packer.headers = headers(&packer.code);
+        packer
+    };
+    // lea rax, [rip + 3]; call rax. Both have the arguments and the headers.
+    let indirect = calling(b"\x48\x8d\x05\x03\0\0\0\xff\xd0");
+    assert_eq!(doubt(&indirect), Doubt::Tie);
+    let found = find(&indirect.pack());
+    let evidence = found.candidates[0].evidence.iter();
+    let names: Vec<_> = evidence.map(|evidence| evidence.name).collect();
+    assert!(names.contains(&"overtaken"), "{names:?}");
+
+    // A direct call to its own code is a part of it.
+    let direct = calling(b"\xe8\x01\0\0\0");
+    let file = find(&direct.pack()).file.expect("there is one");
+    assert_eq!(file.contents, library(&direct.code));
+}

@@ -13,6 +13,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - Six of the 21 third-party crates in the program are fully audited by the organizations whose audits are imported, and none was in 1.0.0. `bitflags`, `itoa`, `lazy_static`, `serde`, `serde_core` and `zmij`, and `serde_derive` and `unicode-ident`, which only run during the build, went back to the closest version that has an audit. There are 40 exemptions, and there were 48. `docs/supply-chain.md` has the numbers.
+- The documents say that `unpack` ends with 5 also when the start of a library is accepted and its original headers were not found or contradict each other, so no file can be made. It did so in 1.1.0, and they only named the program that does not fit in a file.
+- The CI fails when line coverage of the shipped crates is below 97%, and it was 95%. It is 98.2% now, and was 97.5%. The new tests are about refusals and limits: a library with headers that contradict each other, a trace that is cut or has a member of the wrong type, a disk that is full, and each limit of memory by its name.
 
 ## [1.1.0] - 2026-12-29
 

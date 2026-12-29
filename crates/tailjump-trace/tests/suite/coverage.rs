@@ -192,3 +192,45 @@ fn there_are_not_more_blocks_or_modules_than_the_limit() {
     assert_eq!(coverage.dropped(), 4999 - 4095);
     parse(&coverage.to_drcov());
 }
+
+#[test]
+fn a_module_grows_with_its_region_after_its_code_was_executed() {
+    let mut coverage = program();
+    coverage.map(0x7f00_0000..0x7f00_1000, false);
+    assert!(coverage.add(0x7f00_0010, 4));
+    let end = |coverage: &Coverage| coverage.modules()[1].end;
+    assert_eq!(end(&coverage), 0x7f00_1000);
+    coverage.map(0x7f00_1000..0x7f00_3000, true);
+    assert_eq!(end(&coverage), 0x7f00_3000);
+    // A block that crosses the old end is one, in one module.
+    assert!(coverage.add(0x7f00_0ffe, 4));
+    assert_eq!(coverage.modules().len(), 2);
+    assert_eq!(
+        blocks(&coverage, "mapped-7f000000"),
+        [(0x10, 4), (0xffe, 4)]
+    );
+    // A module ends where a distance does not fit in the file.
+    coverage.map(0x7f00_3000..0x10_0000_0000, true);
+    assert_eq!(end(&coverage), 0x7f00_0000 + (1 << 31));
+}
+
+#[test]
+fn an_address_that_the_program_chose_far_from_all_is_a_module() {
+    let mut coverage = program();
+    // Below everything that there is, and after a hole.
+    coverage.map(0x1_0000..0x1_1000, true);
+    coverage.map(0x40_3000..0x40_4000, true);
+    assert!(coverage.add(0x1_0000, 1));
+    assert!(coverage.add(0x40_3000, 1));
+    assert_eq!(blocks(&coverage, "mapped-10000"), [(0, 1)]);
+    assert_eq!(blocks(&coverage, "mapped-403000"), [(0, 1)]);
+}
+
+#[test]
+fn a_view_of_nothing_is_not_a_module() {
+    let mut coverage = program();
+    coverage.add(0x40_1000, 4);
+    let before = coverage.to_drcov();
+    coverage.add_view(b"unpacked", &[], 0);
+    assert_eq!(coverage.to_drcov(), before);
+}

@@ -259,6 +259,8 @@ fn a_file_has_a_limit_of_segments() {
 fn every_error_has_a_text() {
     for error in [
         RebuildError::NoHeader,
+        RebuildError::SeveralHeaders,
+        RebuildError::Initialization,
         RebuildError::NotMapped { segment: 1 },
         RebuildError::Permissions { segment: 1 },
         RebuildError::TooManyMappings,

@@ -88,7 +88,7 @@ Every other error is one line on the standard error that starts with `tailjump: 
 | 2 | The arguments are wrong, or too long for the program that `run` or `unpack` starts, or bare code cannot be at `--base` |
 | 3 | The input was refused: it is not a program that Linux would execute on x86-64. In `disasm`, `run` and `unpack`, also a file that the kernel would kill while loading, and in `disasm` `--entry` with an entry point outside executable memory |
 | 4 | A limit was exceeded: the input is larger than `--max-size`, or its image exceeds a limit of the loader |
-| 5 | The listing of `disasm` is not complete: it reached `--max-instructions` or the fixed limit of pages of zeros. In `run`, the program reached a limit of instructions, time, output, memory or mappings. In `unpack`, the original program does not fit in the limits of a file |
+| 5 | The listing of `disasm` is not complete: it reached `--max-instructions` or the fixed limit of pages of zeros. In `run`, the program reached a limit of instructions, time, output, memory or mappings. In `unpack`, the start is accepted and no file can be made: the original program does not fit in the limits of a file, or the original headers of a library were not found or contradict each other |
 | 6 | `run` needs something that the emulator does not have: an instruction, a system call with `--strict-syscalls`, or the interpreter of a dynamically linked program. `unpack` ends with it only for the interpreter |
 | 7 | In `run`, the program did something for which Linux would kill it |
 | 8 | In `unpack`, no original entry point was confirmed, or execution did not arrive at the one of `--oep`. There is a report and no file |

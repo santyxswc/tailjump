@@ -152,7 +152,8 @@ fn reserve(path: Option<&Path>, sandbox: Sandbox) -> Result<Option<Reserved<'_>>
 const fn exit_of(result: &Unpacking) -> Exit {
     match (&result.file, result.accepted) {
         (Some(_), _) => Exit::Described,
-        // There is a start, and the program is too large for a file.
+        // There is a start and no file: the program is too large for one, or
+        // the headers of a library were not found.
         (None, true) => Exit::Truncated,
         (None, false) => Exit::NotFound,
     }

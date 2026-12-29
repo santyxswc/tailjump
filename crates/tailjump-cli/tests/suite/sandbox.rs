@@ -361,3 +361,33 @@ fn a_command_that_reads_no_file_needs_no_confinement() {
         .output();
     complaint(&output.expect("it starts"), 2);
 }
+
+#[test]
+fn doctor_says_in_text_what_each_command_does_without_confinement() {
+    for (number, error, name) in LACKS {
+        let shown = stdout(without(number, error, None, &["doctor"]), 0);
+        let part = if name == "seccomp" {
+            "\nseccomp       NOT ACTIVE. seccomp"
+        } else {
+            "\nlandlock      NOT ACTIVE. Landlock"
+        };
+        assert!(shown.contains(part), "{shown}");
+        let refused = shown.matches("  refuses to look at a file, unless --no-sandbox is given\n");
+        assert_eq!(refused.count(), 4, "{shown}");
+    }
+}
+
+#[test]
+fn a_process_that_can_gain_privileges_is_not_confined() {
+    let file = write("privileges.elf", &packed());
+    let condition = Some((0, libc::PR_SET_NO_NEW_PRIVS));
+    let run = |arguments: &[&str]| without(libc::SYS_prctl, libc::EPERM, condition, arguments);
+    for command in COMMANDS {
+        let line = complaint(&run(&[command, text(&file)]), 9);
+        assert!(line.contains("--no-sandbox"), "{line}");
+    }
+    let found = json(&stdout(run(&["doctor", "--json"]), 0));
+    assert_eq!(found["no_new_privs"]["active"], false, "{found}");
+    assert!(found["no_new_privs"]["reason"].is_string(), "{found}");
+    assert_eq!(commands(&found)[..4], ["refused"; 4]);
+}

@@ -826,3 +826,43 @@ fn what_is_never_executed_cannot_be_chosen() {
     );
     assert!(entry.is_none());
 }
+
+#[test]
+fn a_return_to_a_direct_call_is_not_an_arrival() {
+    // call next; two of nop; ret, over which it jumps; and the end. Neither the
+    // function nor what follows the call was executed before.
+    let start = code()
+        .nops(20)
+        .raw(&[0xe8, 2, 0, 0, 0, 0xeb, 2, 0x90, 0xc3])
+        .exit(7)
+        .0;
+    let program = code().put(&start, TARGET).jump(TARGET).0;
+    let analysis = check(&program, || knowing(TARGET));
+    assert_eq!(analysis.0.ending, Some(Ending::System(7)));
+    assert_eq!(analysis.0.candidates.len(), 1);
+    assert_eq!(evidence(&analysis, 1), ["known", "last_transition"]);
+    assert_eq!(analysis.0.verdict, Verdict::Confirmed { candidate: 1 });
+}
+
+#[test]
+fn a_branch_is_direct_or_not_whatever_its_prefixes_are() {
+    // Each one goes to what follows it, in the same layer.
+    for (branch, candidates) in [
+        (&[0xeb, 0][..], 1),
+        // With a prefix of a segment and one of the size.
+        (&[0x2e, 0xeb, 0], 1),
+        (&[0x48, 0xe9, 0, 0, 0, 0], 1),
+        // lea rax, [rip + 2]; jmp rax
+        (&[0x48, 0x8d, 0x05, 2, 0, 0, 0, 0xff, 0xe0], 2),
+        // lea r8, [rip + 3]; jmp r8
+        (&[0x4c, 0x8d, 0x05, 3, 0, 0, 0, 0x41, 0xff, 0xe0], 2),
+        // lea r8, [rip + 4]; notrack jmp r8
+        (&[0x4c, 0x8d, 0x05, 4, 0, 0, 0, 0x3e, 0x41, 0xff, 0xe0], 2),
+    ] {
+        let start = code().nops(20).raw(branch).exit(7).0;
+        let program = code().put(&start, TARGET).jump(TARGET).0;
+        let (report, _) = check(&program, Config::default);
+        assert_eq!(report.ending, Some(Ending::System(7)), "{branch:x?}");
+        assert_eq!(report.candidates.len(), candidates, "{branch:x?}");
+    }
+}

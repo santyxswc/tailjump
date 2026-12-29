@@ -12,7 +12,7 @@
 use tailjump_core::inst::Gpr;
 use tailjump_core::mem::{Access, AddressSpace, Limit, Limits};
 use tailjump_elf::{Header, Segment, SegmentKind, parse};
-use tailjump_linux::binfmt::{Launch, Layout, LoadError};
+use tailjump_linux::binfmt::{Launch, Layout, LoadError, StackError};
 use tailjump_linux::exec::{ExecError, Program};
 use tailjump_linux::library::{StartedLibrary, exec_library};
 
@@ -192,4 +192,67 @@ fn the_library_is_not_the_program_that_runs() {
         (READ, &[4, buffer, 512], 368),
     ]);
     assert_eq!(linux.bytes(buffer, 368), linux.bytes(vector, 368));
+}
+
+#[test]
+fn whatever_the_limit_is_the_error_is_the_limit() {
+    let file = library(12, INIT);
+    for limit in [Limit::Mappings, Limit::Pages, Limit::MappingSize] {
+        let mut failures = 0_u64;
+        loop {
+            let mut limits = LIMITS;
+            match limit {
+                Limit::Mappings => limits.mappings = usize::try_from(failures).expect("small"),
+                Limit::Pages => limits.pages = usize::try_from(failures).expect("small"),
+                _ => limits.mapping_size = failures << 12,
+            }
+            match start(&file, limits) {
+                Ok(_) => break,
+                Err(
+                    ExecError::Load(LoadError::Limit(found))
+                    | ExecError::Stack(StackError::Limit(found)),
+                ) => assert_eq!(found, limit),
+                Err(other) => panic!("{limit:?} {failures}: {other:?}"),
+            }
+            failures += 1;
+        }
+        // The library alone has six parts, with its holes.
+        assert!(failures > 1, "{limit:?} {failures}");
+        if limit == Limit::Mappings {
+            assert!(failures > 6, "{failures}");
+        }
+    }
+}
+
+#[test]
+fn a_library_needs_addresses_that_exist() {
+    let file = library(12, INIT);
+    let start = |layout: Layout| {
+        let program = Program {
+            file: &file,
+            elf: &parse(&file).expect("the file should be accepted"),
+            launch: Launch {
+                path: b"/usr/lib/it.so",
+                arguments: &[],
+                environment: &[],
+                random: [7; 16],
+            },
+            files: &[],
+            layout,
+            limits: LIMITS,
+            output_limit: 1024,
+        };
+        exec_library(&program).map(|library| library.linker)
+    };
+    // There is nothing between the first address and the last one.
+    for minimum_address in [Layout::default().task_size(), u64::MAX] {
+        let layout = Layout {
+            minimum_address,
+            ..Layout::default()
+        };
+        let error = start(layout).expect_err("there is no room");
+        assert_eq!(error, ExecError::Load(LoadError::NoFreeRange { size: 0 }));
+    }
+    // Without arguments the initialization gets the lists all the same.
+    assert!(start(Layout::default()).is_ok());
 }

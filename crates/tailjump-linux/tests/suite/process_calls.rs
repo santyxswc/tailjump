@@ -16,6 +16,7 @@
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 use tailjump_core::inst::Segment;
+use tailjump_core::mem::{Limit, Limits};
 use tailjump_linux::binfmt::Layout;
 use tailjump_linux::clock::{BOOT_DATE, START};
 use tailjump_linux::network::{NetworkRequest, NetworkRequests, SocketAddress};
@@ -768,4 +769,73 @@ fn the_requests_that_are_kept_have_a_limit() {
     let network = linux.process.network();
     assert_eq!(network.first().len(), NetworkRequests::KEPT);
     assert_eq!(network.total(), NetworkRequests::KEPT as u64 + 5);
+}
+
+#[test]
+fn a_mapping_cannot_grow_past_the_end_of_the_addresses() {
+    let mut linux = Linux::new();
+    // It is read-only, so the size alone does not refuse it.
+    linux.check(&[(MMAP, &[A, PAGE, 1, FIXED, u64::MAX, 0], A.cast_signed())]);
+    for size in [1 << 47, 1 << 63, PAGE.wrapping_neg()] {
+        linux.check(&[
+            (MREMAP, &[A, PAGE, size, 0], ENOMEM),
+            (MREMAP, &[A, PAGE, size, 1], ENOMEM),
+        ]);
+    }
+    // Rounded up to whole pages, this size is zero.
+    linux.check(&[(MREMAP, &[A, PAGE, u64::MAX, 1], EINVAL)]);
+    assert_eq!(linux.access(A), "r--");
+    assert_eq!(linux.access(A + PAGE), "");
+}
+
+#[test]
+fn a_mapping_that_grows_has_the_limits_of_the_emulator() {
+    let limits = Limits {
+        mapping_size: 1 << 23,
+        ..LIMITS
+    };
+    let mut linux = Linux::start(&[], limits).expect("it starts");
+    linux.check(&[(MMAP, &[A, PAGE, 3, FIXED, u64::MAX, 0], A.cast_signed())]);
+    let end = linux.try_call(MREMAP, &[A, PAGE, 1 << 30, 0]);
+    assert_eq!(end, Err(End::Memory(Limit::MappingSize)));
+    // With something after it, it would have to go somewhere else.
+    let next = A + PAGE;
+    linux.check(&[(
+        MMAP,
+        &[next, PAGE, 1, FIXED, u64::MAX, 0],
+        next.cast_signed(),
+    )]);
+    let end = linux.try_call(MREMAP, &[A, PAGE, 1 << 30, 1]);
+    assert_eq!(end, Err(End::Memory(Limit::MappingSize)));
+    assert_eq!(linux.access(A), "rw-");
+}
+
+#[test]
+fn a_mapping_that_moves_next_to_another_can_be_one_too_many() {
+    // The new place is next to memory that can be written, so while its content
+    // is copied both are one mapping. They are two when it gets its own
+    // permissions back, and what is left of the old one stays.
+    let move_with = |mappings: usize| {
+        let limits = Limits { mappings, ..LIMITS };
+        let mut linux = Linux::start(&[], limits).expect("it starts");
+        let new = [0, PAGE, 3, 0x22, u64::MAX, 0];
+        let old = [A, 2 * PAGE, 1, FIXED, u64::MAX, 0];
+        linux.try_call(MMAP, &new).ok()?;
+        linux.try_call(MMAP, &old).ok()?;
+        let count = linux.space.mappings().count();
+        let moved = linux.try_call(MREMAP, &[A, PAGE, 3 * PAGE, 1]);
+        Some((count, moved.map(i64::cast_unsigned), linux))
+    };
+    let first = Linux::new().space.mappings().count();
+    let (count, moved, linux) = (first..).find_map(move_with).expect("one is enough");
+    assert_eq!(moved, Err(End::Memory(Limit::Mappings)));
+    drop(linux);
+    let (_, moved, linux) = move_with(count + 1).expect("there is room");
+    let moved = moved.expect("there is room");
+    assert_eq!(linux.access(moved), "r--");
+    assert_eq!(linux.access(moved + 3 * PAGE), "rw-");
+    assert_eq!(
+        (linux.access(A), linux.access(A + PAGE)),
+        (String::new(), "r--".to_owned())
+    );
 }

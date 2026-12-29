@@ -194,3 +194,196 @@ fn a_trace_has_a_start_and_nothing_after_its_end() {
     assert_eq!(reader.line(lines[1]), Err(ReadError::AfterEnd));
     assert_eq!(reader.finish().records, 2);
 }
+
+/// @brief The members of the records that can be missing.
+const OPTIONAL: [&str; 14] = [
+    "seed",
+    "offset",
+    "to",
+    "times",
+    "registers",
+    "write",
+    "name",
+    "text",
+    "result",
+    "error",
+    "code",
+    "limit",
+    "instructions",
+    "arguments",
+];
+
+/// @brief Finds the members of a line that are not inside another one.
+///
+/// @param line The line.
+///
+/// @return The name and the position of each one, with that of its value.
+fn members(line: &str) -> Vec<(&str, std::ops::Range<usize>, usize)> {
+    let mut found = Vec::new();
+    let (mut depth, mut quoted, mut escaped, mut start) = (0, false, false, 1);
+    for (position, c) in line.char_indices() {
+        if quoted {
+            quoted = escaped || c != '"';
+            escaped = !escaped && c == '\\';
+            continue;
+        }
+        match c {
+            '"' => quoted = true,
+            '{' | '[' => depth += 1,
+            '}' | ']' => depth -= 1,
+            _ => {}
+        }
+        if depth == 1 && c == ',' || depth == 0 {
+            let member = &line[start..position];
+            let size = member.find("\":").expect("a name and a value");
+            found.push((&member[1..size], start..position, start + size + 2));
+            start = position + 1;
+        }
+    }
+    found
+}
+
+#[test]
+fn a_member_of_another_type_is_named_and_one_that_is_missing_too() {
+    let mut checked = 0;
+    for line in GOLDEN.lines() {
+        for (name, range, value) in members(line) {
+            // No member of a record is a boolean. For an object, the first member
+            // that it lacks is named.
+            let wrong = format!("{}true{}", &line[..value], &line[range.end..]);
+            let named = match name {
+                "limits" => "instructions",
+                "write" => "address",
+                _ => name_of(name),
+            };
+            let error = decode(&wrong).expect_err(&wrong);
+            assert_eq!(error, ReadError::Field(named), "{wrong}");
+            assert!(error.to_string().contains(named), "{error}");
+
+            let first = range.start == 1;
+            let rest = if first { range.end + 1 } else { range.end };
+            let before = if first { 1 } else { range.start - 1 };
+            let missing = format!("{}{}", &line[..before], &line[rest..]);
+            // The name of an exception has to be there, and that of a call not.
+            let needed = !OPTIONAL.contains(&name)
+                || name == "arguments"
+                || name == "name" && line.contains("\"exception\"");
+            let expected = needed.then(|| ReadError::Field(name_of(name)));
+            assert_eq!(decode(&missing).err(), expected, "{missing}");
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 66);
+}
+
+/// @brief Finds a name in the ones that the reader can say.
+///
+/// @param name The name.
+///
+/// @return The same one.
+fn name_of(name: &str) -> &'static str {
+    let found = GOLDEN.split('"').find(|part| *part == name);
+    found.expect("it is in the file")
+}
+
+#[test]
+fn a_line_that_was_cut_is_not_json() {
+    for line in GOLDEN.lines() {
+        for end in 0..line.len() {
+            assert_eq!(decode(&line[..end]), Err(ReadError::NotJson), "{end}");
+        }
+    }
+}
+
+#[test]
+fn members_inside_others_are_checked_too() {
+    let call = |argument: &str| {
+        format!(
+            "{{\"type\":\"system_call\",\"address\":\"0x1\",\"number\":1,\"arguments\":[{argument}]}}"
+        )
+    };
+    let instruction = |rest: &str| {
+        format!("{{\"type\":\"instruction\",\"address\":\"0x1\",\"bytes\":\"90\",{rest}}}")
+    };
+    for (line, field) in [
+        (call("{}"), "name"),
+        (call("1"), "name"),
+        (call("{\"name\":\"fd\",\"value\":1}"), "value"),
+        (
+            call("{\"name\":\"fd\",\"value\":\"0x1\",\"text\":1}"),
+            "text",
+        ),
+        (
+            call("").replace("\"number\":1", "\"number\":4294967296"),
+            "number",
+        ),
+        (instruction("\"write\":{\"length\":1}"), "address"),
+        (instruction("\"write\":{\"address\":\"0x1\"}"), "length"),
+        (instruction("\"registers\":{\"rzx\":\"0x1\"}"), "registers"),
+        (instruction("\"registers\":{\"rax\":1}"), "registers"),
+        (
+            instruction("\"registers\":{\"xmm16\":\"0x1\"}"),
+            "registers",
+        ),
+        (instruction("\"registers\":{\"xmm1\":\"1\"}"), "registers"),
+        (
+            instruction("\"times\":1").replace("\"90\"", "\"9g\""),
+            "bytes",
+        ),
+        (
+            instruction("\"times\":1").replace("\"90\"", "\"g0\""),
+            "bytes",
+        ),
+    ] {
+        assert_eq!(decode(&line), Err(ReadError::Field(field)), "{line}");
+    }
+    for permissions in ["rw", "r-xx", "-r-", "--w", "R--"] {
+        let line = format!(
+            "{{\"type\":\"protect\",\"start\":\"0x1\",\"end\":\"0x2\",\"permissions\":\"{permissions}\"}}"
+        );
+        assert_eq!(
+            decode(&line),
+            Err(ReadError::Field("permissions")),
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn every_escape_of_json_is_read_and_no_other() {
+    let line = |text: &str| {
+        format!(
+            "{{\"type\":\"exception\",\"address\":\"0x0\",\"name\":\"{text}\",\"message\":\"\"}}"
+        )
+    };
+    let Ok(Record::Exception { name, .. }) = decode(&line(r#"\b\f\n\r\t\/\\\"\u0041"#)) else {
+        panic!("it is a record");
+    };
+    assert_eq!(name, "\u{8}\u{c}\n\r\t/\\\"A");
+    // The last two are half of a pair, and a pair in the other order.
+    for wrong in [
+        r"\x41",
+        r"\a",
+        r"\u004",
+        r"\u00g0",
+        r"\ud83d\u0041",
+        r"\ude00\ud83d",
+    ] {
+        assert_eq!(decode(&line(wrong)), Err(ReadError::NotJson), "{wrong}");
+    }
+}
+
+#[test]
+fn every_reason_to_refuse_a_line_has_its_own_text() {
+    let reasons = [
+        ReadError::NotJson,
+        ReadError::Schema,
+        ReadError::Type,
+        ReadError::Field("limit"),
+        ReadError::Order,
+        ReadError::AfterEnd,
+    ];
+    let texts: std::collections::BTreeSet<_> = reasons.iter().map(ToString::to_string).collect();
+    assert_eq!(texts.len(), reasons.len());
+    assert!(ReadError::Schema.to_string().contains("tailjump.trace/1"));
+}
