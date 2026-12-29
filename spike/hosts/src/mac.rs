@@ -714,7 +714,7 @@ impl Bench {
 
     fn attempts(&self, label: &str, confined: bool, api: &str, profile: &str, public: bool) {
         let published = self.dir.join("published");
-        supervise(label, confined, &probes(), |start| {
+        let ran = supervise(label, confined, &probes(), |start| {
             let _ = std::fs::remove_file(&published);
             let mut command = self.command(&self.exe, profile, &published);
             command
@@ -735,7 +735,7 @@ impl Bench {
             })
         });
         let _ = std::fs::remove_file(&published);
-        self.listener.report(label, confined);
+        self.listener.report(label, confined, ran);
     }
 }
 
@@ -968,6 +968,8 @@ fn suite() {
     };
     info("mac.system", &tool("sw_vers", &[]).1);
     info("mac.architecture", std::env::consts::ARCH);
+    // An unsigned program ran on Apple silicon: is this a normal machine?
+    info("mac.integrity-protection", &tool("csrutil", &["status"]).1);
 
     let mut full = format!("{DENY}{}\n{}\n", CORE[0], CLONE[CLONE.len() - 1]);
     section("mac.minimal", || {

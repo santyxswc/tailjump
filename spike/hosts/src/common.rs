@@ -107,7 +107,8 @@ pub fn child_loop<C>(label: &str, confined: bool, probes: &[Probe<C>], ctx: &C, 
         println!("TRY {i}");
         let _ = std::io::stdout().flush();
         let seen = catch_unwind(AssertUnwindSafe(|| (probe.run)(ctx)))
-            .unwrap_or_else(|_| refused("the attempt panicked"));
+            // Not "refused": the code gave up before the system answered.
+            .unwrap_or_else(|e| Seen::Skip(format!("the attempt panicked: {}", panic_text(&*e))));
         let (status, detail) = judge(probe.want, confined, &seen);
         emit(&format!("{label}.{}", probe.id), status, &detail);
     }
@@ -124,18 +125,21 @@ pub struct Run {
 }
 
 /// The parent: starts the child as many times as needed to go through the list,
-/// because one attempt may end the process.
+/// because one attempt may end the process. Says if the child ran at all.
 pub fn supervise<C>(
     label: &str,
     confined: bool,
     probes: &[Probe<C>],
     mut spawn: impl FnMut(usize) -> Result<Run, String>,
-) {
+) -> bool {
     let mut start = 0;
     while start < probes.len() {
         let run = match spawn(start) {
             Ok(run) => run,
-            Err(e) => return emit(&format!("{label}.start"), "fail", &e),
+            Err(e) => {
+                emit(&format!("{label}.start"), "fail", &e);
+                return start > 0;
+            }
         };
         let mut last = None;
         let mut open = false;
@@ -160,18 +164,20 @@ pub fn supervise<C>(
             println!("  {label} stderr: {}", run.err.trim());
         }
         if finished {
-            return check(
+            check(
                 &format!("{label}.end"),
                 run.clean,
                 &format!("last child: {}", run.end),
             );
+            return true;
         }
         let Some(i) = last else {
             let text = format!(
                 "the child printed nothing: {} stderr={:?}",
                 run.end, run.err
             );
-            return emit(&format!("{label}.start"), "fail", &text);
+            emit(&format!("{label}.start"), "fail", &text);
+            return start > 0;
         };
         if open {
             let probe = &probes[i];
@@ -185,17 +191,20 @@ pub fn supervise<C>(
         }
         start = i + 1;
     }
+    true
+}
+
+fn panic_text(e: &(dyn std::any::Any + Send)) -> String {
+    let text = e.downcast_ref::<String>().cloned();
+    text.or_else(|| e.downcast_ref::<&str>().map(ToString::to_string))
+        .unwrap_or_default()
 }
 
 /// Runs a part of the program so that a panic in it does not stop the rest.
 pub fn section(name: &str, run: impl FnOnce()) {
     println!("--- {name}");
     if let Err(e) = catch_unwind(AssertUnwindSafe(run)) {
-        let text = e
-            .downcast_ref::<String>()
-            .cloned()
-            .or_else(|| e.downcast_ref::<&str>().map(ToString::to_string))
-            .unwrap_or_default();
+        let text = panic_text(&*e);
         emit(
             &format!("{name}.section"),
             "fail",
@@ -210,6 +219,7 @@ pub struct Listener {
     pub udp: u16,
     tcp_seen: Arc<AtomicUsize>,
     udp_seen: Arc<AtomicUsize>,
+    v6_seen: Arc<AtomicUsize>,
 }
 
 impl Listener {
@@ -221,6 +231,7 @@ impl Listener {
             udp: udp.local_addr().expect("udp address").port(),
             tcp_seen: Arc::default(),
             udp_seen: Arc::default(),
+            v6_seen: Arc::default(),
         };
         let seen = Arc::clone(&this.tcp_seen);
         std::thread::spawn(move || {
@@ -228,6 +239,17 @@ impl Listener {
                 seen.fetch_add(1, Ordering::SeqCst);
             }
         });
+        // The same port on ::1, counted apart: not every machine has it.
+        if let Ok(tcp) = TcpListener::bind(("::1", this.tcp)) {
+            let seen = Arc::clone(&this.v6_seen);
+            std::thread::spawn(move || {
+                while let Ok((_socket, _)) = tcp.accept() {
+                    seen.fetch_add(1, Ordering::SeqCst);
+                }
+            });
+        } else {
+            println!("  no listener on ::1");
+        }
         let seen = Arc::clone(&this.udp_seen);
         std::thread::spawn(move || {
             let mut buffer = [0; 16];
@@ -239,16 +261,24 @@ impl Listener {
     }
 
     /// Says what arrived since the last call.
-    pub fn report(&self, label: &str, confined: bool) {
+    pub fn report(&self, label: &str, confined: bool, ran: bool) {
         std::thread::sleep(Duration::from_millis(300));
         let tcp = self.tcp_seen.swap(0, Ordering::SeqCst);
         let udp = self.udp_seen.swap(0, Ordering::SeqCst);
+        let v6 = self.v6_seen.swap(0, Ordering::SeqCst);
+        if !ran {
+            return emit(
+                &format!("{label}.listener-saw"),
+                "n/a",
+                "the child never ran",
+            );
+        }
         let good = if confined {
-            tcp + udp == 0
+            tcp + udp + v6 == 0
         } else {
             tcp > 0 && udp > 0
         };
-        let text = format!("the parent's sockets saw tcp={tcp} udp={udp}");
+        let text = format!("the parent's sockets saw tcp={tcp} udp={udp} tcp on ::1={v6}");
         check(&format!("{label}.listener-saw"), good, &text);
     }
 }

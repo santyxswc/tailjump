@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::sync::mpsc::{Receiver, channel};
 use windows_sys::Win32::Foundation::*;
+use windows_sys::Win32::Networking::WinSock::{WSADATA, WSAStartup};
 use windows_sys::Win32::Security::Authorization::{
     ConvertSecurityDescriptorToStringSecurityDescriptorW, ConvertSidToStringSidW,
     GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT,
@@ -355,6 +356,10 @@ struct Recipe {
     directory: Option<String>,
     environment: Vec<(&'static str, String)>,
     capabilities: &'static [&'static str],
+    /// Give no environment block, so that the child gets the parent's.
+    inherit_environment: bool,
+    /// Make the container's token first, and start the process with it.
+    token: bool,
 }
 
 impl Recipe {
@@ -367,6 +372,8 @@ impl Recipe {
             directory: None,
             environment: usual_environment(),
             capabilities: &[],
+            inherit_environment: false,
+            token: false,
         }
     }
 
@@ -377,6 +384,24 @@ impl Recipe {
             child_policy: true,
             ..Self::bare(container)
         }
+    }
+}
+
+/// CreateAppContainerToken is documented but not in windows-sys 0.61.2.
+fn container_token(capabilities: &SECURITY_CAPABILITIES) -> Result<HANDLE, String> {
+    type Make = extern "system" fn(HANDLE, *const SECURITY_CAPABILITIES, *mut HANDLE) -> i32;
+    // SAFETY: the signature is the documented one and the pointers are alive.
+    unsafe {
+        let library = LoadLibraryW(wide("kernelbase.dll").as_ptr());
+        let make = GetProcAddress(library, c"CreateAppContainerToken".as_ptr().cast())
+            .ok_or_else(|| format!("find CreateAppContainerToken: {}", last()))?;
+        let make: Make = std::mem::transmute(make);
+        let mut token = null_mut();
+        ok(
+            "CreateAppContainerToken",
+            make(null_mut(), capabilities, &mut token),
+        )?;
+        Ok(token)
     }
 }
 
@@ -526,7 +551,7 @@ fn launch(
         list.as_ptr().cast(),
         size_of_val(&list[..]),
     )];
-    if recipe.container != Container::None {
+    if recipe.container != Container::None && !recipe.token {
         attributes.push((
             PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
             (&raw const capabilities).cast(),
@@ -596,19 +621,48 @@ fn launch(
             start.StartupInfo.hStdOutput = out_write;
             start.StartupInfo.hStdError = err_write;
             start.lpAttributeList = at;
-            let r = CreateProcessW(
-                application.as_ptr(),
-                line.as_mut_ptr(),
-                null(),
-                null(),
-                1,
-                DETACHED_PROCESS | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
-                environment.as_ptr().cast(),
-                directory.as_ref().map_or(null(), |d| d.as_ptr()),
-                (&raw const start).cast(),
-                &mut process,
-            );
-            result = ok("CreateProcessW", r);
+            let block: *const c_void = if recipe.inherit_environment {
+                null()
+            } else {
+                environment.as_ptr().cast()
+            };
+            let flags =
+                DETACHED_PROCESS | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT;
+            let directory = directory.as_ref().map_or(null(), |d| d.as_ptr());
+            result = if recipe.token {
+                container_token(&capabilities).and_then(|token| {
+                    let r = CreateProcessAsUserW(
+                        token,
+                        application.as_ptr(),
+                        line.as_mut_ptr(),
+                        null(),
+                        null(),
+                        1,
+                        flags,
+                        block,
+                        directory,
+                        (&raw const start).cast(),
+                        &mut process,
+                    );
+                    let result = ok("CreateProcessAsUserW", r);
+                    CloseHandle(token);
+                    result
+                })
+            } else {
+                let r = CreateProcessW(
+                    application.as_ptr(),
+                    line.as_mut_ptr(),
+                    null(),
+                    null(),
+                    1,
+                    flags,
+                    block,
+                    directory,
+                    (&raw const start).cast(),
+                    &mut process,
+                );
+                ok("CreateProcessW", r)
+            };
             DeleteProcThreadAttributeList(at);
         }
         result
@@ -765,7 +819,12 @@ type P = Probe<()>;
 fn probes() -> Vec<P> {
     let mut all = all_probes();
     if var("TJ_ONLY") == "network" {
-        all.retain(|p| p.id == "token" || p.id.starts_with("tcp-") || p.id.starts_with("udp-"));
+        all.retain(|p| {
+            p.id == "token"
+                || p.id == "winsock-start"
+                || p.id.starts_with("tcp-")
+                || p.id.starts_with("udp-")
+        });
     }
     all
 }
@@ -835,6 +894,12 @@ fn all_probes() -> Vec<P> {
                 &Path::new(&var("TJ_TEMP")).join(format!("tj-spike-new-{}", std::process::id())),
             )
         }),
+        p("create-in-package", Info, |()| {
+            create_file(
+                &Path::new(&var("LOCALAPPDATA"))
+                    .join(format!("tj-spike-new-{}", std::process::id())),
+            )
+        }),
         p("create-in-output-dir", Refused, |()| {
             create_file(&Path::new(&var("TJ_DIR")).join("another-name"))
         }),
@@ -848,7 +913,18 @@ fn all_probes() -> Vec<P> {
                 Seen::Skip("only once for each kind".into())
             }
         }),
-        p("udp-loopback", Refused, |()| {
+        p("winsock-start", Info, |()| {
+            let mut data: WSADATA = unsafe_zeroed();
+            // SAFETY: the structure is alive during the call.
+            let r = unsafe { WSAStartup(0x202, &mut data) };
+            if r == 0 {
+                did("WSAStartup")
+            } else {
+                refused(format!("WSAStartup: {}", explain(r.cast_unsigned())))
+            }
+        }),
+        // Sending says nothing about arriving: what the parent saw decides.
+        p("udp-loopback", Info, |()| {
             send_udp(var("TJ_UDP").parse().unwrap_or(9))
         }),
         p("tcp-loopback-v6", Info, |()| {
@@ -1425,11 +1501,11 @@ impl Bench {
         for (name, handle) in [("TJ_IN", input), ("TJ_OUT", reduced), ("TJ_LEAK", leak)] {
             variables.push((name.into(), (handle as usize).to_string()));
         }
-        supervise(&label, confined, &probes(), |start| {
+        let ran = supervise(&label, confined, &probes(), |start| {
             let arguments = format!("child {label} {} {start}", u8::from(confined));
             launch(exe, &arguments, recipe, &variables, &[input, reduced]).map(|c| c.finish(0))
         });
-        self.listener.report(&label, confined);
+        self.listener.report(&label, confined, ran);
         // What the parent does when the child says that the output is complete.
         close(reduced);
         let done = rename(output, &to).and_then(|()| keep_on_close(output));
@@ -1638,55 +1714,110 @@ fn environments(bench: &Bench, exe: &Path) {
     }
 }
 
-/// If a container does not start, tries what the design wants to avoid, to
-/// learn what is missing. Says if it registered a profile, to be deleted.
-fn rescue(bench: &Bench, exe: &Path) -> bool {
-    let starts =
-        |name: &str, recipe: &Recipe| bench.hello(&format!("rescue.{name}"), exe, recipe, false);
-    let plain = starts("appcontainer-again", &Recipe::bare(Container::Plain));
-    let lpac = starts("lpac-again", &Recipe::bare(Container::Lpac));
-    if plain && lpac {
-        return false;
-    }
-    if plain {
-        let one: &'static [&'static str] = &["lpacCryptoServices"];
-        let more: &'static [&'static str] = &["lpacCryptoServices", "registryRead", "lpacCom"];
-        starts(
-            "lpac-crypto",
-            &Recipe {
-                capabilities: one,
-                ..Recipe::bare(Container::Lpac)
-            },
-        );
-        starts(
-            "lpac-more",
-            &Recipe {
-                capabilities: more,
-                ..Recipe::bare(Container::Lpac)
-            },
-        );
-        return false;
-    }
+fn register() -> i32 {
     let name = wide(PACKAGE);
     let mut sid = null_mut();
-    // SAFETY: the texts are alive and the result is a place for a pointer.
-    let r = unsafe {
-        CreateAppContainerProfile(
+    // SAFETY: the texts are alive, and the SID is freed once.
+    unsafe {
+        let r = CreateAppContainerProfile(
             name.as_ptr(),
             name.as_ptr(),
             name.as_ptr(),
             null(),
             0,
             &mut sid,
-        )
-    };
+        );
+        if !sid.is_null() {
+            FreeSid(sid);
+        }
+        r
+    }
+}
+
+fn unregister() -> i32 {
+    // SAFETY: it deletes the profile that this program made.
+    unsafe { DeleteAppContainerProfile(wide(PACKAGE).as_ptr()) }
+}
+
+/// Ways to start a container without a registered profile.
+fn without_profile(bench: &Bench, exe: &Path) {
+    for (kind, container) in [
+        ("appcontainer", Container::Plain),
+        ("lpac", Container::Lpac),
+    ] {
+        let bare = Recipe::bare(container);
+        let try_it = |way: &str, recipe: &Recipe| {
+            bench.hello(&format!("no-profile.{way}.{kind}"), exe, recipe, false);
+        };
+        try_it("clean-environment", &bare);
+        try_it(
+            "token",
+            &Recipe {
+                token: true,
+                ..bare.clone()
+            },
+        );
+        try_it(
+            "token-full",
+            &Recipe {
+                token: true,
+                ..Recipe::full(container)
+            },
+        );
+        // The child prints its environment, so it gets the inherited one only
+        // in a mode that does not.
+        let inherit = Recipe {
+            inherit_environment: true,
+            ..bare.clone()
+        };
+        let run = launch(exe, "quiet", &inherit, &[], &[]).map(|c| c.finish(42));
+        let text = run.map_or_else(|e| e, |r| format!("{} {}", r.end, r.out.trim()));
+        info(
+            &bench.id(&format!("no-profile.inherited-environment.{kind}")),
+            &text,
+        );
+    }
+}
+
+/// What a registered profile is, and how long it has to exist.
+fn profile_life(bench: &Bench, exe: &Path) {
+    let folder = Path::new(&var("LOCALAPPDATA"))
+        .join("Packages")
+        .join(PACKAGE);
     info(
-        &bench.id("rescue.profile"),
-        &format!("CreateAppContainerProfile: {r:#x}"),
+        &bench.id("profile.folder"),
+        &format!("{:?}, AC: {:?}", names(&folder), names(&folder.join("AC"))),
     );
-    starts("appcontainer-with-profile", &Recipe::bare(Container::Plain));
-    starts("lpac-with-profile", &Recipe::bare(Container::Lpac));
-    r >= 0
+    info(
+        &bench.id("profile.register-twice"),
+        &format!("{:#x}", register()),
+    );
+    let recipe = Recipe::full(Container::Lpac);
+    let child = launch(exe, "slow", &recipe, &[], &[]);
+    let deleted = unregister();
+    let gone = !folder.exists();
+    let text = child.map(|c| c.finish(42)).map_or_else(
+        |e| (false, e),
+        |r| (r.clean, format!("{} {}", r.end, r.out.trim())),
+    );
+    check(
+        &bench.id("profile.deleted-while-running"),
+        text.0 && deleted >= 0 && gone,
+        &format!(
+            "deleted: {deleted:#x}, folder gone={gone}; the child went on: {}",
+            text.1
+        ),
+    );
+    bench.hello(
+        "profile.start-after-delete",
+        exe,
+        &Recipe::bare(Container::Lpac),
+        false,
+    );
+    info(
+        &bench.id("profile.register-again"),
+        &format!("{:#x}", register()),
+    );
 }
 
 /// The parent dies while a confined child still has its handle of the output.
@@ -1840,17 +1971,38 @@ fn network(label: &str) {
         listener: Listener::start(),
         label: format!("{label}."),
     };
-    for (name, recipe) in [
-        ("control", Recipe::bare(Container::None)),
-        ("lpac-bare", Recipe::bare(Container::Lpac)),
-        ("lpac-full", Recipe::full(Container::Lpac)),
-        ("appcontainer-full", Recipe::full(Container::Plain)),
+    info(
+        &bench.id("profile"),
+        &format!("registered: {:#x}", register()),
+    );
+    // Winsock does not start in an LPAC without capabilities, which says
+    // nothing about the network. With the right to read the registry, and none
+    // for the network, the attempt gets as far as the connection.
+    let registry: &'static [&'static str] = &["registryRead"];
+    let more: &'static [&'static str] = &["registryRead", "lpacCom", "lpacCryptoServices"];
+    let winsock = Recipe {
+        capabilities: registry,
+        ..Recipe::full(Container::Lpac)
+    };
+    for (name, recipe, public) in [
+        ("control", Recipe::bare(Container::None), true),
+        ("lpac-full", Recipe::full(Container::Lpac), false),
+        ("lpac-registry", winsock.clone(), true),
+        (
+            "lpac-more",
+            Recipe {
+                capabilities: more,
+                ..winsock
+            },
+            false,
+        ),
+        ("appcontainer-full", Recipe::full(Container::Plain), true),
     ] {
-        let public = name == "control" || name == "lpac-full";
         section(&format!("win.{label}.{name}"), || {
             bench.attempts(name, &exe, &recipe, public)
         });
     }
+    println!("  profile deleted: {:#x}", unregister());
     let _ = std::fs::remove_dir_all(&bench.dir);
 }
 
@@ -1879,21 +2031,22 @@ fn suite(label: &str) {
     );
 
     section("win.profile-before", || profile_traces(&bench, "before"));
-    section("win.starts", || starts(&bench, &exe));
     // From a copy in the temporary directory: a place like that of a download.
     let copy = bench.dir.join("spike.exe");
     std::fs::copy(&exe, &copy).expect("copy");
+    section("win.without-profile", || without_profile(&bench, &copy));
+    info(&bench.id("profile.register"), &format!("{:#x}", register()));
+    section("win.profile-life", || profile_life(&bench, &copy));
+    section("win.starts", || starts(&bench, &exe));
     section("win.environments", || environments(&bench, &copy));
-    let mut registered = false;
-    section("win.rescue", || registered = rescue(&bench, &copy));
     section("win.control", || {
-        bench.attempts("control", &copy, &Recipe::bare(Container::None), true)
+        bench.attempts("control", &copy, &Recipe::bare(Container::None), false)
     });
     section("win.lpac-bare", || {
         bench.attempts("lpac-bare", &copy, &Recipe::bare(Container::Lpac), false)
     });
     section("win.lpac-full", || {
-        bench.attempts("lpac-full", &copy, &Recipe::full(Container::Lpac), true)
+        bench.attempts("lpac-full", &copy, &Recipe::full(Container::Lpac), false)
     });
     section("win.appcontainer-full", || {
         bench.attempts(
@@ -1905,11 +2058,7 @@ fn suite(label: &str) {
     });
     section("win.kill-on-close", || kill_on_close(&bench, &copy));
     section("win.parent-killed", || parent_killed(&bench));
-    if registered {
-        // SAFETY: it deletes the profile that this program made.
-        let r = unsafe { DeleteAppContainerProfile(wide(PACKAGE).as_ptr()) };
-        println!("  profile deleted: {r:#x}");
-    }
+    println!("  profile deleted: {:#x}", unregister());
     section("win.profile-after", || profile_traces(&bench, "after"));
     section("win.publish.temp", || {
         let sub = bench.dir.join("publish");
@@ -1944,6 +2093,14 @@ pub fn main(args: &[String]) {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args[..] {
         ["hello"] => hello(),
+        ["quiet"] => {
+            println!("QUIET {}", token_text());
+            std::process::exit(42)
+        }
+        ["slow"] => {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            hello()
+        }
         ["sleep"] => std::thread::sleep(std::time::Duration::from_secs(30)),
         ["child", label, confined, start] => {
             child_loop(

@@ -98,20 +98,22 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: ./spike/hosts/target/"$TARGET"/release/hosts-spike.exe | tee "$RUNNER_TEMP/spike.txt"
       # Does the isolation of the network come from the container or from the
-      # firewall? The profiles are switched off for this step only.
-      - name: Measure the network with the firewall profiles off
+      # firewall? The profiles are switched off for a part of this step only.
+      - name: Measure the network with the firewall profiles on and off
         if: always()
-        timeout-minutes: 6
+        timeout-minutes: 10
         shell: pwsh
         env:
           TARGET: ${{ matrix.target }}
         run: |
+          $spike = "./spike/hosts/target/$env:TARGET/release/hosts-spike.exe"
+          & $spike network firewall-on | Tee-Object -FilePath "$env:RUNNER_TEMP/network.txt"
           $before = Get-NetFirewallProfile | Select-Object Name, Enabled
           try {
             Set-NetFirewallProfile -All -Enabled False
             Get-NetFirewallProfile | Format-Table Name, Enabled
-            & "./spike/hosts/target/$env:TARGET/release/hosts-spike.exe" network firewall-off |
-              Tee-Object -FilePath "$env:RUNNER_TEMP/network.txt"
+            & $spike network firewall-off |
+              Tee-Object -Append -FilePath "$env:RUNNER_TEMP/network.txt"
           } finally {
             foreach ($p in $before) { Set-NetFirewallProfile -Name $p.Name -Enabled $p.Enabled }
             Get-NetFirewallProfile | Format-Table Name, Enabled
