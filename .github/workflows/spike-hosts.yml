@@ -1,0 +1,150 @@
+# @file spike-hosts.yml
+# @brief Runs the throwaway program of spike/hosts on Windows and macOS. It
+#        lives only in the branch spike/hosts and is never merged.
+# @author Santiago Caicedo
+# @date 2026-12-29
+# @copyright Apache-2.0
+
+name: Spike hosts
+
+on:
+  push:
+    branches: [spike/hosts]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: spike-hosts-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+
+defaults:
+  run:
+    shell: bash
+
+# A `fail` is an answer and not an error, so it does not fail the job. The job
+# fails if the program does not build, does not end or gives no answer.
+jobs:
+  windows:
+    name: Windows (${{ matrix.image }}, ${{ matrix.target }})
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: windows-2025
+            target: x86_64-pc-windows-msvc
+          - image: windows-2025
+            target: x86_64-pc-windows-gnu
+          - image: windows-2022
+            target: x86_64-pc-windows-msvc
+          # The only hosted image that is a client edition of Windows.
+          - image: windows-11-arm
+            target: aarch64-pc-windows-msvc
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          rustup toolchain install
+          rustup target add "$TARGET"
+      - name: Build
+        working-directory: spike/hosts
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cargo build --release --locked --target "$TARGET"
+      - name: Say what the machine is like
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_OperatingSystem | Format-List Caption, Version, BuildNumber
+          Get-NetFirewallProfile | Format-Table Name, Enabled, DefaultInboundAction, DefaultOutboundAction
+          Get-Service mpssvc, BFE, seclogon | Format-Table Name, Status, StartType
+          Get-Volume | Format-Table DriveLetter, FileSystemType
+      - name: Measure
+        env:
+          TARGET: ${{ matrix.target }}
+        run: ./spike/hosts/target/"$TARGET"/release/hosts-spike.exe | tee "$RUNNER_TEMP/spike.txt"
+      - name: Summary
+        if: always()
+        run: ./spike/hosts/summary.sh "$RUNNER_TEMP/spike.txt" >> "$GITHUB_STEP_SUMMARY"
+
+  macos:
+    name: macOS (${{ matrix.image }})
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # xcode-27 is the label of the image with macOS 27.
+        image: [macos-26, xcode-27, macos-26-intel]
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - name: Build
+        working-directory: spike/hosts
+        run: cargo build --release --locked
+      - name: Build again with the linker of Rust
+        working-directory: spike/hosts
+        run: |
+          lib="$(rustc --print sysroot)/lib/rustlib/$(rustc --print host-tuple)/bin"
+          ls -R "$lib" || true
+          if RUSTFLAGS="-C link-arg=-fuse-ld=$lib/gcc-ld/ld64.lld" \
+            cargo build --release --locked --target-dir target-lld; then
+            echo "RESULT mac.build.rust-lld pass linked" | tee "$RUNNER_TEMP/lld.txt"
+          else
+            echo "RESULT mac.build.rust-lld fail see the log of the build step" | tee "$RUNNER_TEMP/lld.txt"
+          fi
+      - name: Make volumes that cannot clone files
+        run: |
+          for format in HFS+ ExFAT; do
+            name="SPIKE${format//+/}"
+            hdiutil create -quiet -size 40m -fs "$format" -volname "$name" "$RUNNER_TEMP/$name.dmg" \
+              && hdiutil attach -quiet "$RUNNER_TEMP/$name.dmg" \
+              || echo "no volume $format"
+          done
+          mount
+      - name: Measure
+        run: |
+          others=
+          for volume in /Volumes/SPIKE*; do
+            if [ -d "$volume" ]; then
+              others="$others:$volume"
+            fi
+          done
+          export TJ_OTHER_DIRS="$others"
+          export TJ_LLD_EXE="$PWD/spike/hosts/target-lld/release/hosts-spike"
+          ./spike/hosts/target/release/hosts-spike | tee "$RUNNER_TEMP/spike.txt"
+          cat "$RUNNER_TEMP/lld.txt" >> "$RUNNER_TEMP/spike.txt"
+      - name: Say what the sandbox refused
+        if: always()
+        run: |
+          sudo log show --last 10m --style compact \
+            --predicate 'eventMessage CONTAINS "deny" AND eventMessage CONTAINS "hosts-spike"' \
+            | cut -c1-300 | sort -u -k6 | tail -200 || true
+      - name: Remove the volumes
+        if: always()
+        run: |
+          for volume in /Volumes/SPIKE*; do
+            hdiutil detach "$volume" || true
+          done
+      - name: Summary
+        if: always()
+        run: ./spike/hosts/summary.sh "$RUNNER_TEMP/spike.txt" >> "$GITHUB_STEP_SUMMARY"
