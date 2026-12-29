@@ -39,6 +39,7 @@ LINE
     case $name in
         # These are not one program, and all of the archive is kept.
         upx-source | upx-stubtools | upx-recovery-tool | upx-unpacker | qiling | blink) binary= ;;
+        nasm-source | fortify-headers) binary= ;;
         upx-*) binary=upx ;;
         yara-x) binary=yr ;;
         *) binary=$name ;;

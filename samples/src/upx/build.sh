@@ -17,7 +17,10 @@ source=$1
 tools=$2
 dest=$3
 stubs='amd64-linux.elf-entry.h amd64-linux.elf-so_entry.h amd64-linux.elf-fold.h amd64-linux.elf-so_fold.h'
-work=$(mktemp -d)
+# The packer has the paths of its sources inside, so a name that changes would give
+# another program each time.
+work=/tmp/tailjump-upx
+mkdir "$work"
 
 # Compiles the stubs for x86-64 again. The tools have an old compiler with the
 # name of the one of this machine, so nothing else finds them.

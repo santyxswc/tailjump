@@ -23,6 +23,8 @@ upx-5.0.0 5.0.0 b32abf118d721358a50f1aa60eacdbf3298df379c431c3a86f139173ab8289a1
 upx-5.3.1 5.3.1 a559745c9de96101f77cab4a71c396556181b748fcade73e51cc5a6268dcecad https://github.com/upx/upx/releases/download/v5.3.1/upx-5.3.1-amd64_linux.tar.xz
 upx-source 5.3.1 ece4a0cbbe9b6584de2e39d0d887b3ecdfd1648d5ad8e20266485a76de09c28a https://github.com/upx/upx/releases/download/v5.3.1/upx-5.3.1-src.tar.xz
 upx-stubtools 20221212 509e06639118a79d8e79489a400e134c6d3ca36bad2c6ec29648d7c1e5b81afa https://github.com/upx/upx-stubtools/releases/download/v20221212/bin-upx-20221212.tar.xz
+nasm-source 3.01 b7324cbe86e767b65f26f467ed8b12ad80e124e3ccb89076855c98e43a9eddd4 https://www.nasm.us/pub/nasm/releasebuilds/3.01/nasm-3.01.tar.xz
+fortify-headers 3.0.2 9a291ef2f2ef1aef0a0ae0f6fba3c86aa445a70884c971fd2c03e099d63de230 https://codeload.github.com/jvoisin/fortify-headers/tar.gz/e7c86620bb0c0f8b868d3e4c8dcdebeeffb99631
 kani-bundle 0.69.0 1e1085ea784c153027bc0160b37fc530efbebad31751158f2a8063684de23e35 https://github.com/model-checking/kani/releases/download/kani-0.69.0/kani-0.69.0-x86_64-unknown-linux-gnu.tar.gz
 upx-recovery-tool 61d85db 0cabb14855c26b03c4c1c1838014fb4c98ce65a1b60fb624075a458500ca6db5 https://codeload.github.com/NozomiNetworks/upx-recovery-tool/tar.gz/61d85db2756d5eacb75a49f0c8f485467ed4993c
 upx-unpacker 756486f 2899b559786676a0e87fb10e72169451f71115b23cbabd1f3c56a2e3ef5ad4cf https://codeload.github.com/y637F9QQ2x/upx-unpacker/tar.gz/756486fdc733c2c125691ff8d47667833fd1d5b6

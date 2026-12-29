@@ -5,6 +5,7 @@
 # @since 0.6.0
 # @copyright Apache-2.0
 *
+!builder/debian-snapshot.sh
 !builder/install-tool.sh
 !builder/tools.lock
 !samples/src/hello.c
