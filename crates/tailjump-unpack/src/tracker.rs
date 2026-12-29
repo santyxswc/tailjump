@@ -22,7 +22,7 @@ use tailjump_core::machine::{Before, Events, Hooks, Transfer, TransferKind, Writ
 use tailjump_core::mem::{AddressSpace, ObjectId, PAGE_SIZE, PageSpan};
 
 use crate::candidate::{self, Candidate, Departure, Standing};
-use crate::evidence::Evidence;
+use crate::evidence::{Evidence, Group};
 use crate::layer::{Layer, LayerRegion, LayerSummary, Transition};
 use crate::limits::{AnalysisLimit, AnalysisLimits};
 use crate::shadow::{
@@ -32,6 +32,9 @@ use crate::verdict::Doubt;
 
 /// @brief Sizes of a call without prefixes. The one of `call rel32` is 5.
 const CALL_SIZES: [u64; 6] = [5, 2, 3, 4, 6, 7];
+
+/// @brief Distance from which a branch to code of the same layer is far.
+const FAR: u64 = 4096;
 
 /// @brief Most regions that are listed for a layer.
 const MOST_REGIONS: usize = 64;
@@ -67,6 +70,15 @@ pub(crate) enum Visit {
     Full,
     /// @brief Its layer is deeper than the limit.
     TooDeep,
+}
+
+/// @brief Tells whether a branch goes far.
+///
+/// @param transfer The branch.
+///
+/// @return `true` if it does.
+pub(crate) const fn is_far(transfer: &Transfer) -> bool {
+    transfer.to.abs_diff(transfer.from) >= FAR
 }
 
 /// @brief Execution is about to enter code that has not been executed.
@@ -398,7 +410,13 @@ impl Tracker {
         if look.starts_new {
             let transfer = self.transfer.filter(|transfer| transfer.to == address);
             let kind = transfer.map(|transfer| transfer.kind);
-            let branch = !matches!(kind, None | Some(TransferKind::Conditional));
+            // A program has many conditional branches, and few of them go far. A
+            // step of a packer can end in one that is always taken.
+            let branch = match kind {
+                None => false,
+                Some(TransferKind::Conditional) => transfer.as_ref().is_some_and(is_far),
+                Some(_) => true,
+            };
             if look.layer != self.layer || branch || self.chosen == Some(address) {
                 return Visit::Arrival(Arrival {
                     address,
@@ -531,6 +549,8 @@ impl Tracker {
     ///
     /// @param most Candidates that can be kept.
     ///
+    /// @param stack The value of RSP.
+    ///
     /// @param judge Gives the evidence that there is now, and its weight.
     ///
     /// @return Its number.
@@ -542,6 +562,7 @@ impl Tracker {
         executed: u64,
         writer: Option<Writer>,
         most: usize,
+        stack: u64,
         judge: impl FnOnce(&Candidate) -> (Vec<Evidence>, i32),
     ) -> Result<u16, AnalysisLimit> {
         let id = self.epoch.checked_add(1).ok_or(AnalysisLimit::Candidates)?;
@@ -568,6 +589,7 @@ impl Tracker {
             written: writer.map(|writer| writer.epoch),
             returned: false,
             left: None,
+            passed_on: false,
             evidence: Vec::new(),
             score: 0,
             snapshot: false,
@@ -578,9 +600,17 @@ impl Tracker {
                 backward: self.backward,
                 deepest: self.deepest.max(arrival.layer),
                 chosen: self.chosen == Some(arrival.address),
+                stack,
             },
         };
         (candidate.evidence, candidate.score) = judge(&candidate);
+        let kind = arrival.transfer.map(|transfer| transfer.kind);
+        // It is written down in the others now, because this one can be dropped.
+        if !matches!(kind, None | Some(TransferKind::Call)) && !candidate.has(Group::Start) {
+            for earlier in &mut self.candidates {
+                earlier.passed_on |= stack >= earlier.before.stack;
+            }
+        }
         self.epoch = id;
         self.floor = id;
         self.candidates.push(candidate);

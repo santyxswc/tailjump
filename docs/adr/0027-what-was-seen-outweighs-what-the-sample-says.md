@@ -48,7 +48,7 @@ Chosen option: "Use the order of the writes and of the starts against a candidat
 * Bad, because a program that has no sign of a start at all, not even in its stack, is not confirmed any more by the order alone.
 * Bad, because a program that a trampoline of its layer led to, and that has no header, no `AT_ENTRY` and no known first instruction, was confirmed and is not any more.
 * Bad, because a step that only jumps to the program, with the stack as at the start and a lie in the header, is taken for the start if the program does not begin as programs do. That address works, and is not the original one. If the step is in a newer layer than the program, it was inconclusive before the rule for Go. The packer of this repository does not make such a step, because all of its steps are longer.
-* Bad, because a packer that has the program complete, takes all the signs away from it and then lies is still believed. Those are the 60. [`unpacking.md`](../unpacking.md#who-can-forge-each-signal) says who can forge each signal.
+* Bad, because a packer that has the program complete, takes all the signs away from it and then lies is still believed. Those are the 60, and [ADR 0042](0042-a-step-leaves-the-stack-as-it-found-it.md) answers them. [`unpacking.md`](../unpacking.md#who-can-forge-each-signal) says who can forge each signal.
 
 ### Confirmation
 

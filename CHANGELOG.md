@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- The signal `passed_on` in the reports of `unpack`. A candidate that went on to other new code without a call, with nothing of its own left in the stack, is not confirmed. `docs/adr/0042-a-step-leaves-the-stack-as-it-found-it.md` has the reasons and the measurements.
+- `toypack --move-stack`, which starts the program with a copy of its stack somewhere else. It is the lie that still works against that signal, and the tables have 160 files with it.
+
+### Changed
+
+- Of the 640 files packed with lies, none gets a wrong answer that is confirmed, and 60 did in 1.0.0. Those are inconclusive now, and the 484 that were right still are. Of the 160 new files, 60 are wrong and confirmed.
+
+### Fixed
+
+- A step of a packer in the layer of the program that ended in a conditional branch hid the program, which was not even in the list of candidates. A conditional branch of 4096 bytes or more leads to a candidate now, as a jump does.
+
 ## [1.0.0] - 2026-12-28
 
 ### Added

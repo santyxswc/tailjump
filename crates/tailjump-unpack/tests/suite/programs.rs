@@ -106,6 +106,20 @@ impl Code {
         self.with(&[0xb8], target).raw(&[0xff, 0xd0]) // mov eax, target; call rax
     }
 
+    /// @brief Adds a conditional branch that is always taken.
+    ///
+    /// @param from Address where the program is.
+    ///
+    /// @param target Where it goes.
+    ///
+    /// @return The program.
+    pub fn branch(self, from: u32, target: u32) -> Self {
+        let size = u32::try_from(self.0.len()).expect("small") + 8;
+        let distance = target.wrapping_sub(from + size);
+        // xor eax, eax; jz target
+        self.raw(&[0x31, 0xc0]).with(&[0x0f, 0x84], distance)
+    }
+
     /// @brief Adds instructions that do nothing.
     ///
     /// @param count How many.

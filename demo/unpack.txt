@@ -42,7 +42,7 @@ candidates
        +3  header_entry: there is an ELF header in memory whose entry point is here
        +1  start_code: the first instruction clears the frame pointer, or gives the stack to the dynamic linker
        +2  last_transition: it is the last time that execution enters a layer, and it never goes back to older code
-  and 8 more
+  and 11 more
 
 layers
   0  0 bytes written, 0 executed

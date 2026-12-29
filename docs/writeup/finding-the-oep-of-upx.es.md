@@ -30,7 +30,7 @@ Uno piensa entonces en una receta mejor: no te detengas en el primer salto, sino
 
 La primera es que solo sabes cuál fue el último cuando el programa terminó. Para entonces ya corrió, ya cambió sus variables, y la memoria no es la del comienzo.
 
-La segunda es peor: el programa original también es código que alguien escribió. Para la regla, cada función suya que corre por primera vez es una llegada más a algo escrito que no se había ejecutado. En el ejemplo hay ocho más después de las tres de la tabla. Con UPX 3.96, el mismo programa tiene 145 llegadas, y la buena es la cuarta. Uno estático en Go tiene 384, y también es la cuarta. Sumando todas las muestras estáticas, el motor guardó 780 llegadas antes del OEP y 6918 después. La última es una función de la biblioteca de C que a nadie le importa.
+La segunda es peor: el programa original también es código que alguien escribió. Para la regla, cada función suya que corre por primera vez es una llegada más a algo escrito que no se había ejecutado. En el ejemplo hay once más después de las tres de la tabla. Con UPX 3.96, el mismo programa tiene 145 llegadas, y la buena es la cuarta. Uno estático en Go tiene 384, y también es la cuarta. Sumando todas las muestras estáticas, el motor guardó 780 llegadas antes del OEP y 7126 después. La última es una función de la biblioteca de C que a nadie le importa.
 
 ## Las páginas son demasiado grandes
 
@@ -122,9 +122,11 @@ Lo fácil era bajarle el peso a lo que se puede falsificar. No quise: el número
 * Si dos lugares parecen un arranque y uno se va al otro, se contradicen. La respuesta es «no concluyente».
 * El orden y la memoria no confirman nada solos, como dije arriba.
 
-Con estas reglas, de los 640 archivos, 484 salen bien, 96 quedan sin concluir y **60 siguen mal y confirmados**. Los 60 son el mismo caso. El packer deja el programa completo en memoria y le borra toda señal de arranque: la cabecera, `AT_ENTRY` y hasta una entrada del vector auxiliar, con lo que la pila deja de ser válida. *Después* ejecuta un paso más que sí tiene las señales. Lo que veo es código generado que parece un arranque y salta a otro código que ya estaba ahí. Los programas hacen eso todo el tiempo.
+Con estas reglas, en la versión 1.0.0, de los 640 archivos, 484 salen bien, 96 quedan sin concluir y **60 siguen mal y confirmados**. Los 60 son el mismo caso. El packer deja el programa completo en memoria y le borra toda señal de arranque: la cabecera, `AT_ENTRY` y hasta una entrada del vector auxiliar, con lo que la pila deja de ser válida. *Después* ejecuta un paso más que sí tiene las señales. Lo que veo es código generado que parece un arranque y salta a otro código que ya estaba ahí. Los programas hacen eso todo el tiempo.
 
-No sé distinguirlos sin una regla a la medida de mi propio packer, que no demostraría nada. Así que están en la tabla, y la CI falla si llegan a ser más de 60.
+No sabía distinguirlos sin una regla a la medida de mi propio packer, que no demostraría nada. Así que estaban en la tabla, y la CI fallaba si llegaban a ser más de 60.
+
+**Añadido después de 1.0.0.** Sí había una diferencia, y está en la pila. Un programa llama a una función, y desde ahí tiene una dirección a la que volver. Un paso de un packer deja la pila como la encontró, porque el programa la necesita. Con eso los 60 quedan sin concluir, y los 484 siguen bien. Después hice que el packer moviera la pila antes de arrancar el programa, que son unas pocas instrucciones, y 60 de 160 archivos nuevos salen mal y confirmados. Mentir cuesta más ahora, pero se puede. [Lo que se midió](../adr/0042-a-step-leaves-the-stack-as-it-found-it.md).
 
 ## Go, o cómo arreglar una cosa y romper otra
 
@@ -171,7 +173,7 @@ Como el enlazador nunca corre, ni siquiera tiene que existir. Si nadie lo da, ta
 Y esto sigue abierto:
 
 * **Las bibliotecas.** No se desempaqueta ninguna de las 13. Al stub de una biblioteca lo llama el enlazador dinámico desde `DT_INIT`, con una dirección de retorno y unos registros suyos, y yo no hago lo que el enlazador hace antes. Ninguna recibe una respuesta mala confirmada, pero ninguna recibe la buena.
-* **Los 60 casos falsificados.**
+* **Los 60 casos falsificados que quedan**, con la pila movida.
 * **Los programas que usan x87.** El emulador no tiene esa unidad. Para desempaquetar da igual, porque el stub no la usa, pero lo que viene después del OEP se detiene ahí. Si la usara el packer, no habría respuesta.
 * **Los programas que se desempaquetan por pedazos mientras corren.** No hay un momento en que estén enteros en memoria, así que no hay copia a la que volver. Este método no puede con ellos.
 * **Todo lo demás.** Son dos packers, y uno es mío. No he probado malware real, ni los cambios que sus autores le hacen a UPX. Los que hice en el stub son los que se me ocurrirían a mí, que no es lo mismo.
@@ -210,7 +212,7 @@ Todo corre en contenedores. Primero:
 | --- | --- |
 | El ejemplo de los tres saltos, y que sus segmentos son iguales | `./dev.sh sh demo/demo.sh unpack`. La salida está en [`demo/unpack.txt`](../../demo/unpack.txt) |
 | Las direcciones del programa en ensamblador; las 145 y las 384 llegadas | `./dev.sh sh -c 'target/release/tailjump unpack samples/out/NOMBRE -o /tmp/out'`, con `hello-asm.upx-5.3.1.all-edits`, `table-static.upx-3.96` y `hello-go-static.upx-4.2.4` |
-| 576 y 339; 780, 468 y 6918; la estimación sin parte de la evidencia; las bibliotecas; los 132 y los 640 archivos de toypack con los resultados de hoy | `./dev.sh sh -c 'TAILJUMP_KERNEL_DIFF=1 cargo run --release --locked -p xtask -- matrix'`. Las tablas están en [`unpacking.md`](../unpacking.md#the-results-on-upx) |
+| 576 y 339; 780, 468 y 7126; la estimación sin parte de la evidencia; las bibliotecas; los 132 y los 800 archivos de toypack con los resultados de hoy | `./dev.sh sh -c 'TAILJUMP_KERNEL_DIFF=1 cargo run --release --locked -p xtask -- matrix'`. Las tablas están en [`unpacking.md`](../unpacking.md#the-results-on-upx) |
 | 529, 184, 35 y 572, y las bibliotecas, en otras herramientas | `sh samples/compare/run.sh`, con la imagen `compare` además. Las tablas están en [`evaluation.md`](../evaluation.md#the-results) |
 | La muestra `trampoline` | `./dev.sh cargo test --locked -p tailjump-unpack-elf --test suite samples -- --ignored` |
 | Un programa de Go que queda sin concluir con el límite de antes | `./dev.sh sh -c 'target/release/tailjump unpack --lookahead 50000000 samples/out/hello-go-static.upx-5.3.1-lzma -o /tmp/out'` |

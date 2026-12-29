@@ -20,6 +20,7 @@
 | `--farewell` | More generated code runs between the loader and the program, when the program is complete |
 | `--lie WHAT` | A step of the packer pretends to be the start of the program: `header`, `auxv`, `stack` or `code`. It can be repeated. The step is the loader, which then needs a layer before it that prepares the lie, or the farewell |
 | `--wipe-header`, `--keep-auxv`, `--no-page-size` | The real program starts without its ELF header in memory, without a corrected `AT_ENTRY`, or without `AT_PAGESZ` |
+| `--move-stack` | The real program starts with a copy of its arguments, environment and auxiliary vector, 4096 bytes lower |
 
 It packs programs with a fixed address and position-independent ones. It refuses dynamic programs, those whose program headers are not in memory, and those that use the addresses from `0x10000000` on, where the packed file is.
 
@@ -57,4 +58,4 @@ UPX tells the truth: it leaves the ELF header of the program in memory and corre
 | `stack` | Leaves RSP where the kernel put it at that step, and moves it at the others |
 | `code` | Puts `xor ebp, ebp` as the first instruction of the step |
 
-Before the program starts everything is put right again, except for what `--wipe-header`, `--keep-auxv` and `--no-page-size` take away. All of the packed programs work: the matrix runs each one on the processor of the machine before it unpacks it.
+Before the program starts everything is put right again, except for what `--wipe-header`, `--keep-auxv` and `--no-page-size` take away, and for the place of the stack with `--move-stack`. That last one is there because of [a rule of `tailjump`](unpacking.md#a-step-that-leaves-the-stack-as-it-found-it) that looks at RSP, to measure what it takes to get around it. All of the packed programs work: the matrix runs each one on the processor of the machine before it unpacks it.

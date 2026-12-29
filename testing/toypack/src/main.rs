@@ -32,6 +32,7 @@ Packs a static ELF program, to test an unpacker. PACKED must not exist.
   --wipe-header   start the program without its file header in memory
   --keep-auxv     do not correct AT_ENTRY for the program
   --no-page-size  erase AT_PAGESZ before the program starts
+  --move-stack    start the program with a copy of its stack, somewhere else
   --split         write the program from two layers";
 
 /// @brief Reads the arguments and packs.
@@ -62,6 +63,7 @@ fn run(arguments: &[String]) -> Result<(), String> {
             "--keep-auxv" => options.keep_auxv = true,
             "--farewell" => options.farewell = true,
             "--no-page-size" => options.no_page_size = true,
+            "--move-stack" => options.move_stack = true,
             "--split" => options.split = true,
             "--lie" => match value()? {
                 "header" => options.lies.header = true,

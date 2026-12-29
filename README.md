@@ -136,7 +136,7 @@ The [threat model](docs/threat-model.md) has each threat with its control and th
 
 When the headers are intact `upx -d` is the better tool: it gives back the whole file, with the sections and the symbols that are never in memory.
 
-**A packer that lies.** [`toypack`](docs/toypack.md) belongs to this repository and has nothing in common with UPX. Without lies, its 132 combinations are right. When a step of it says that it is the program, of 640 files 484 are right, 96 are inconclusive, and **60 get a wrong answer that is confirmed**. [Who can forge each signal](docs/unpacking.md#who-can-forge-each-signal)
+**A packer that lies.** [`toypack`](docs/toypack.md) belongs to this repository and has nothing in common with UPX. Without lies, its 132 combinations are right. When a step of it says that it is the program, of 640 files 484 are right, 156 are inconclusive, and none gets a wrong answer that is confirmed. With one more trick, made against the rule that did that, **60 of another 160 do**. [Who can forge each signal](docs/unpacking.md#who-can-forge-each-signal)
 
 **Samples that look for the emulator.** 35 techniques, each one a program that runs on a real processor and in the emulator. [The whole table](docs/anti-emulation.md)
 
@@ -179,7 +179,7 @@ Nothing here has a date. These are the gaps that are known, and what each one wo
 | Gap | What it takes |
 | --- | --- |
 | Libraries are not unpacked | To do what the dynamic linker does before it calls the stub. [Why](docs/unpacking.md#why-libraries-are-not-unpacked) |
-| The 60 forged cases | A difference between that lie and what programs do every day. None is known |
+| The 60 forged cases that are left | A difference between a step that moves the stack of the program and what programs do every day. None is known |
 | Techniques that find the emulator and are cheap to answer, such as the vDSO, `/proc/self/maps` or `sched_getaffinity` | One answer at a time. [What each one costs](docs/anti-emulation.md#what-closing-each-gap-would-cost) |
 | Speed | To follow blocks and not instructions. [ADR 0036](docs/adr/0036-recent-pages-and-a-speed-guard-of-counts.md) |
 | Windows and macOS | A large project, and only some of the doors are open. [Where another system would fit](docs/architecture.md#where-another-system-would-fit) |
@@ -190,7 +190,7 @@ What each version added is in the [changelog](CHANGELOG.md).
 
 - **Two packers.** `unpack` was measured on UPX and on a packer of this repository. It says nothing about others. Programs that are unpacked in pieces while they run, and protectors that use a virtual machine, are out of scope.
 - **Libraries are not unpacked.** None gets a wrong answer that is confirmed.
-- **The entry point is a verdict, and evidence can be forged.** A packer that leaves the program complete, takes every sign of a start away from it and then lies is believed. Those are the 60.
+- **The entry point is a verdict, and evidence can be forged.** A packer that leaves the program complete, takes every sign of a start away from it, moves its stack and then lies is believed. Those are the 60. So is a step placed right next to the start of the program.
 - **Many things find the emulator.** It announces an old processor, a system call costs nothing, and addresses are not random. A quiet sample is not an innocent one.
 - **No x87, no AVX, and few operations with floating-point numbers.** The emulator has [97 kinds of instructions and 52 system calls](docs/support/x86-64-linux.md). A program that uses x87, or another instruction that is missing, stops there, and the report says at which one. One that uses AVX gets `SIGILL`, as on the old processor that is announced. One that needs another system call gets `ENOSYS`.
 - **Signals are stored and not delivered.** A program that handles its own `SIGSEGV` or `SIGTRAP` is reported as killed.

@@ -138,6 +138,21 @@ pub const AMBIGUOUS: Signal = Signal {
     meaning: "a place where a program could start too jumped here after a few instructions, and nothing says which one is the start",
 };
 
+/// @brief It went on to other code as a packer does, and not as a program.
+///
+/// A program that starts keeps its stack: what it calls is below an address to
+/// come back to. A step of a packer leaves the stack as it found it, or higher,
+/// because the program needs it. If no program could start where it went, what
+/// it left there is not a start any more, or never was. It weighs nothing, and a
+/// candidate that has it is never confirmed
+/// ([`Doubt::Contradicted`](crate::Doubt::Contradicted)).
+pub const PASSED_ON: Signal = Signal {
+    name: "passed_on",
+    group: Group::Flow,
+    weight: 0,
+    meaning: "it went on to other new code without a call and with nothing of its own left in the stack, as a step of a packer does",
+};
+
 /// @brief A piece of evidence that was found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Evidence {
@@ -293,7 +308,7 @@ impl OepStrategy for WriterGone {
 }
 
 /// @brief Finds [`LAST_TRANSITION`], [`TRAMPOLINE`], [`INCOMPLETE`],
-/// [`OVERTAKEN`] and [`AMBIGUOUS`].
+/// [`OVERTAKEN`], [`AMBIGUOUS`] and [`PASSED_ON`].
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Transitions;
 
@@ -439,10 +454,12 @@ impl OepStrategy for Transitions {
         }) {
             found.push(AMBIGUOUS);
         }
+        // The other two say more, and with them it is not confirmed either.
+        let against = last.and_then(|last| Self::against(candidate, last));
+        found.extend(against.or(candidate.passed_on.then_some(PASSED_ON)));
         let Some(last) = last else {
             return;
         };
-        found.extend(Self::against(candidate, last));
         let stretch = trace.executed.saturating_sub(candidate.executed);
         if last.id == candidate.id && (trace.complete || stretch >= Self::ENOUGH) {
             found.push(LAST_TRANSITION);

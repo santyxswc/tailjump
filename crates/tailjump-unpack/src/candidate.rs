@@ -56,11 +56,17 @@ pub(crate) struct Before {
     pub deepest: u8,
     /// @brief Whether it is at the address that the analyst gave.
     pub chosen: bool,
+    /// @brief The value of RSP.
+    pub stack: u64,
 }
 
 /// @brief A moment in which execution arrived at generated code that had not
 /// been executed since it was written.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each one is a fact that does not depend on the others"
+)]
 pub struct Candidate {
     /// @brief Its number, from 1, in the order in which they appeared.
     pub id: u16,
@@ -90,6 +96,10 @@ pub struct Candidate {
     pub returned: bool,
     /// @brief How execution went on to the next candidate, if there was one.
     pub left: Option<Departure>,
+    /// @brief Whether a branch that is not a call went on later to new code
+    /// where no program could start, with nothing left in the stack of what was
+    /// put there since the arrival.
+    pub passed_on: bool,
     /// @brief What speaks for it and against it.
     pub evidence: Vec<Evidence>,
     /// @brief The sum of the weights of the evidence.
