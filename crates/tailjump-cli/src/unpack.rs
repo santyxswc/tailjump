@@ -13,11 +13,11 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use tailjump::{
-    AnalysisLimits, CandidateRecord, UnpackOptions, UnpackVerdict, Unpacking, escape_data,
-    unpack_with,
+    AnalysisLimits, CandidateRecord, HandOffRecord, StartAs, UnpackOptions, UnpackVerdict,
+    Unpacking, escape_data, unpack_as,
 };
 
-use crate::args::{Format, UnpackArguments};
+use crate::args::{Format, Kind, UnpackArguments};
 use crate::exit::Exit;
 use crate::input;
 use crate::observing::{Files, Reserved, check_free, write_text as write_files};
@@ -62,6 +62,11 @@ pub fn run(options: &UnpackArguments) -> Exit {
         entry: options.oep,
         ..UnpackOptions::default()
     };
+    let start_as = match options.start_as {
+        None => StartAs::File,
+        Some(Kind::Program) => StartAs::Program,
+        Some(Kind::Library) => StartAs::Library,
+    };
     let sandbox = emulation.sandbox;
     let (output, report, mut files) = match (
         reserve(options.output.as_deref(), sandbox),
@@ -81,7 +86,7 @@ pub fn run(options: &UnpackArguments) -> Exit {
         }
     };
     let watched = files.observation(options.output.as_deref());
-    let result = match unpack_with(&file, &unpack_options, watched) {
+    let result = match unpack_as(&file, start_as, &unpack_options, watched) {
         Ok(result) => result,
         Err(error) => {
             files.discard();
@@ -118,7 +123,7 @@ pub fn run(options: &UnpackArguments) -> Exit {
     if written.is_ok()
         && let Some(reason) = &result.no_file
     {
-        let outcome = describe(&result.outcome);
+        let outcome = ending(&result);
         output::complain(&format!("{name}: {reason}. The run ended: {outcome}"));
     }
     output::finish(written, exit)
@@ -153,6 +158,20 @@ const fn exit_of(result: &Unpacking) -> Exit {
     }
 }
 
+/// @brief Explains how the run of an analysis ended.
+///
+/// @param result The result.
+///
+/// @return A sentence.
+fn ending(result: &Unpacking) -> String {
+    match &result.library {
+        Some(library) if library.returned => {
+            "the initialization of the library returned to the dynamic linker".to_owned()
+        }
+        _ => describe(&result.outcome),
+    }
+}
+
 /// @brief Writes the result as text.
 ///
 /// @param out Destination.
@@ -177,16 +196,28 @@ fn write_text(
 ) -> io::Result<()> {
     writeln!(out, "file         {name}")?;
     writeln!(out, "confinement  {}", confinement.describe())?;
+    if let Some(library) = &result.library {
+        let (base, init) = (library.base, library.init);
+        writeln!(
+            out,
+            "library      loaded at {base}, its DT_INIT was called at {init}"
+        )?;
+    }
+    let what = if result.library.is_some() {
+        "library"
+    } else {
+        "program"
+    };
     let best = match result.verdict {
         UnpackVerdict::Confirmed { candidate, address } => {
             writeln!(
                 out,
-                "verdict      confirmed, the program starts at {address}"
+                "verdict      confirmed, the {what} starts at {address}"
             )?;
             candidate
         }
         UnpackVerdict::Chosen { candidate, address } => {
-            writeln!(out, "verdict      chosen, the program starts at {address}")?;
+            writeln!(out, "verdict      chosen, the {what} starts at {address}")?;
             candidate
         }
         UnpackVerdict::Inconclusive {
@@ -218,25 +249,12 @@ fn write_text(
     if let Some(kind) = &result.packer_type {
         writeln!(out, "packer type  {kind}")?;
     }
-    writeln!(out, "outcome      {}", describe(&result.outcome))?;
+    writeln!(out, "outcome      {}", ending(result))?;
     if let Some(instructions) = result.instructions {
         writeln!(out, "instructions {instructions}")?;
     }
     if let Some(hand_off) = &result.hand_off {
-        match &hand_off.interpreter {
-            Some(path) => writeln!(out, "\nlinker       {path}")?,
-            None => writeln!(out, "\nlinker       for a program that was not recognized")?,
-        }
-        let source = match hand_off.source {
-            "given" => "the file that was given",
-            _ => "a stand-in that does nothing, because no file was given",
-        };
-        writeln!(out, "source       {source}")?;
-        writeln!(
-            out,
-            "linker entry {}, loaded at {}",
-            hand_off.linker_entry, hand_off.linker_base
-        )?;
+        write_hand_off(out, hand_off)?;
     }
     if let Some(file) = &result.file {
         let place = options.output.as_ref().map_or_else(
@@ -246,6 +264,9 @@ fn write_text(
         writeln!(out, "\nrebuilt      {place}")?;
         writeln!(out, "size         {}", file.size)?;
         writeln!(out, "entry        {}", file.entry)?;
+        if let Some(init) = file.init {
+            writeln!(out, "init         {init}")?;
+        }
         match &file.header_error {
             None => writeln!(out, "header       the original one")?,
             Some(reason) => writeln!(out, "header       a new one: {reason}")?,
@@ -267,6 +288,32 @@ fn write_text(
     let observation = &options.emulation.observation;
     let coverage = result.coverage.as_ref();
     write_files(out, observation, result.trace.as_ref(), coverage)
+}
+
+/// @brief Writes the moment in which a dynamic linker was about to start.
+///
+/// @param out Destination.
+///
+/// @param hand_off The moment.
+///
+/// @return Nothing.
+///
+/// @retval `Err(io::Error)` The destination failed.
+fn write_hand_off(out: &mut dyn Write, hand_off: &HandOffRecord) -> io::Result<()> {
+    match &hand_off.interpreter {
+        Some(path) => writeln!(out, "\nlinker       {path}")?,
+        None => writeln!(out, "\nlinker       for a program that was not recognized")?,
+    }
+    let source = match hand_off.source {
+        "given" => "the file that was given",
+        _ => "a stand-in that does nothing, because no file was given",
+    };
+    writeln!(out, "source       {source}")?;
+    writeln!(
+        out,
+        "linker entry {}, loaded at {}",
+        hand_off.linker_entry, hand_off.linker_base
+    )
 }
 
 /// @brief Writes the candidates up to the best one, and its evidence.

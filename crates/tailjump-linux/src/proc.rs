@@ -9,9 +9,14 @@
 
 //! @brief The files of `/proc` that are made when they are opened.
 //!
-//! There is one, `/proc/self/status`, with the lines that say who the process is
-//! and who traces it (`proc_pid_status` in `fs/proc/array.c`). The ones about
-//! its memory, its signals and its processors are not there.
+//! There are two:
+//!
+//! * `/proc/self/status`, with the lines that say who the process is and who
+//!   traces it (`proc_pid_status` in `fs/proc/array.c`). The ones about its
+//!   memory, its signals and its processors are not there.
+//! * `/proc/self/auxv`, the auxiliary vector as the kernel made it
+//!   (`proc_pid_auxv` in `fs/proc/base.c`). What the process writes over the one
+//!   in its stack does not change it.
 
 use alloc::format;
 use alloc::string::String;
@@ -33,9 +38,13 @@ const LONGEST_NAME: usize = 15;
 ///
 /// @return Its contents, or `None` if it is none of these.
 pub(crate) fn contents(path: &[u8], process: &Process) -> Option<Vec<u8>> {
-    let own = format!("/proc/{PID}/status");
-    let known = [b"/proc/self/status", own.as_bytes()];
-    known.contains(&path).then(|| status(process))
+    let own = format!("/proc/{PID}/");
+    let name = path.strip_prefix(b"/proc/self/");
+    match name.or_else(|| path.strip_prefix(own.as_bytes()))? {
+        b"status" => Some(status(process)),
+        b"auxv" => Some(process.vector.clone()),
+        _ => None,
+    }
 }
 
 /// @brief Writes the name of a process as the kernel does.

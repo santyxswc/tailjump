@@ -44,7 +44,58 @@ fn interpreter(file: &[u8]) -> Option<String> {
     Some(std::str::from_utf8(path).ok()?.to_owned())
 }
 
+/// @brief The program of `samples/build.sh` that loads a library and calls its
+/// function, and the dynamic linker that it needs. Both are with the linkers.
+const LOAD: [&str; 2] = ["ld-musl-x86_64.so.1", "load"];
+
 impl Native<'_> {
+    /// @brief Loads a library with its dynamic linker, which calls its
+    /// initialization, and calls the function that it has.
+    ///
+    /// @param file The library.
+    ///
+    /// @return As [`execute`](Self::execute).
+    ///
+    /// @retval `Err(String)` It cannot be executed.
+    pub fn load(&self, file: &[u8]) -> Result<(Option<i32>, Vec<u8>), String> {
+        let path = self.work.path().join("library");
+        self.work.write_executable("library", file)?;
+        let [linker, load] = LOAD.map(|name| self.linkers.join(name));
+        let output = Command::new(linker)
+            .args([&load, &path])
+            .env_clear()
+            .output();
+        fs::remove_file(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+        let output = output.map_err(|error| error.to_string())?;
+        Ok((output.status.code(), output.stdout))
+    }
+
+    /// @brief Runs a rebuilt file and the original.
+    ///
+    /// @param made The rebuilt file.
+    ///
+    /// @param original The original.
+    ///
+    /// @param library Whether they are libraries.
+    ///
+    /// @return Whether both do the same.
+    ///
+    /// @retval `Err(String)` The original does not work.
+    pub fn same(&self, made: &[u8], original: &[u8], library: bool) -> Result<bool, String> {
+        let run = |file| {
+            if library {
+                self.load(file)
+            } else {
+                self.execute(file)
+            }
+        };
+        let expected = run(original)?;
+        if expected.0 != Some(0) {
+            return Err("the original does not work".to_owned());
+        }
+        Ok(run(made).is_ok_and(|found| found == expected))
+    }
+
     /// @brief Runs a program.
     ///
     /// A dynamic one whose linker is not in this system is given to the linker of

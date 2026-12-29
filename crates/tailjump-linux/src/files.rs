@@ -50,13 +50,16 @@ pub trait Provider {
     fn find(&self, path: &[u8]) -> Option<Node>;
 }
 
-/// @brief The program: its path, and `/proc/self/exe`.
+/// @brief The file under analysis: its path, and `/proc/self/exe` if it is a
+/// program.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Program {
     /// @brief The absolute path that the program sees.
     path: Vec<u8>,
     /// @brief Its bytes.
     object: ObjectId,
+    /// @brief Whether it is a library that a program loaded.
+    library: bool,
 }
 
 impl Provider for Option<Program> {
@@ -68,10 +71,11 @@ impl Provider for Option<Program> {
     fn find(&self, path: &[u8]) -> Option<Node> {
         let program = self.as_ref()?;
         let link = path == b"/proc/self/exe" || path == b"/proc/thread-self/exe";
+        let link = link && !program.library;
         (link || path == program.path).then(|| Node {
             object: program.object,
             link: link.then(|| program.path.clone()),
-            running: true,
+            running: !program.library,
         })
     }
 }
@@ -230,9 +234,25 @@ impl Files {
     pub fn new(path: &[u8], object: ObjectId) -> Self {
         let path = absolute(b"", path).unwrap_or_else(|_| path.to_vec());
         Self {
-            program: Some(Program { path, object }),
+            program: Some(Program {
+                path,
+                object,
+                library: false,
+            }),
             ..Self::default()
         }
+    }
+
+    /// @brief Says that the file is not the program that is running, but a
+    /// library of it. Its path still leads to it, and `/proc/self/exe` leads
+    /// nowhere.
+    ///
+    /// @return The files.
+    pub(crate) fn for_library(mut self) -> Self {
+        if let Some(program) = &mut self.program {
+            program.library = true;
+        }
+        self
     }
 
     /// @brief Adds a file that the program can read and cannot write.

@@ -116,6 +116,8 @@ pub enum ExecError {
     /// @brief The path of one of the other files is not valid. This is its
     /// index.
     Path(usize),
+    /// @brief It has to start as a library, and has no `DT_INIT`.
+    NoInitialization,
 }
 
 impl fmt::Display for ExecError {
@@ -135,6 +137,9 @@ impl fmt::Display for ExecError {
             ),
             Self::Limit(limit) => limit.fmt(f),
             Self::Path(index) => write!(f, "the path of the file {index} is not valid"),
+            Self::NoInitialization => {
+                f.write_str("it has no DT_INIT, which is where a library starts")
+            }
         }
     }
 }
@@ -257,6 +262,7 @@ pub(crate) fn start(
     }
     let stack = fill_stack(&mut space, layout, program.elf, &image, &program.launch)?;
     let files = files(&mut space, program, image.file)?;
+    let vector = saved_vector(&space, stack, &program.launch);
 
     let mut cpu = Cpu::new();
     cpu.set_rip(image.entry);
@@ -265,6 +271,7 @@ pub(crate) fn start(
     let process = Process::new(program.output_limit)
         .with_addresses(*layout, image.program_break)
         .with_files(files)
+        .with_vector(vector)
         .with_start(START);
     Ok(Started {
         cpu,
@@ -272,4 +279,34 @@ pub(crate) fn start(
         process,
         image,
     })
+}
+
+/// @brief Copies the auxiliary vector, which the kernel keeps for
+/// `/proc/self/auxv` (`mm->saved_auxv`).
+///
+/// @param space The memory.
+///
+/// @param stack Where the number of arguments is.
+///
+/// @param launch What the program receives.
+///
+/// @return The bytes, `AT_NULL` included.
+fn saved_vector(space: &AddressSpace, stack: u64, launch: &Launch<'_>) -> Vec<u8> {
+    let strings = launch.arguments.len();
+    let strings = strings.saturating_add(launch.environment.len());
+    // The number of arguments, and the two zeros that end the lists.
+    let words = u64::try_from(strings).unwrap_or(u64::MAX).saturating_add(3);
+    let start = stack.saturating_add(words.saturating_mul(8));
+    let mut vector = Vec::new();
+    for entry in (start..).step_by(16) {
+        let mut bytes = [0; 16];
+        if space.peek(entry, &mut bytes).is_err() {
+            break;
+        }
+        vector.extend(bytes);
+        if bytes.starts_with(&[0; 8]) {
+            break;
+        }
+    }
+    vector
 }

@@ -124,7 +124,7 @@ Any other one returns `ENOSYS` and is in the report, or ends the run with `--str
 | ---: | --- | --- |
 | 0 | `read` | files; the standard input is empty |
 | 1 | `write` | the two outputs, which are captured, and memfds |
-| 2 | `open` | the program, `/proc/self/exe`, `/proc/self/status` and the files that were given, to read; nothing else exists |
+| 2 | `open` | the program, `/proc/self/exe`, `/proc/self/status`, `/proc/self/auxv` and the files that were given, to read; nothing else exists |
 | 3 | `close` | any descriptor |
 | 4 | `stat` | the files that `open` finds |
 | 5 | `fstat` | the standard streams are pipes; the dates of a file are always the same |

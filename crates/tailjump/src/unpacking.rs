@@ -19,10 +19,12 @@ use std::time::Instant;
 
 use serde::Serialize;
 use tailjump_core::cpu::Cpu;
+use tailjump_core::exec::Exception;
+use tailjump_core::inst::Gpr;
 use tailjump_core::machine::{Budget, Machine, Transfer, TransferKind};
 use tailjump_core::mem::{AddressSpace, Backing, ObjectId};
 use tailjump_decode_iced::IcedDecoder;
-use tailjump_elf::SegmentKind;
+use tailjump_elf::{Dynamic, SegmentKind};
 use tailjump_linux::effects::{Effect, Observer};
 use tailjump_linux::process::{Call, Process};
 use tailjump_linux::syscalls::{End, dispatch_with};
@@ -33,7 +35,10 @@ use tailjump_unpack::{
     AnalysisLimit, AnalysisLimits, Candidate, Config, Effects, Ending, LayerSummary, Pause, Report,
     Session, Standing, System, Transition, Verdict, Watcher,
 };
-use tailjump_unpack_elf::{DynamicStart, ReuseHeader, SynthesizeHeader, strategies};
+use tailjump_unpack_elf::{
+    DynamicStart, LoadedLibrary, RebuildLibrary, ReuseHeader, SynthesizeHeader, library_strategies,
+    strategies,
+};
 
 use crate::execution::{
     Emulation, MissingFiles, NoRun, Outcome, RunLimit, RunOptions, SLICE, UnknownSystemCalls,
@@ -58,6 +63,21 @@ pub struct UnpackOptions {
     pub entry: Option<u64>,
     /// @brief The most bytes of the rebuilt file. 256 MiB by default.
     pub max_file: u64,
+}
+
+/// @brief How a file starts, for [`unpack_as`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum StartAs {
+    /// @brief As a library if it cannot be anything else, as
+    /// [`tailjump_elf::Dynamic::is_library`] says, and as a program otherwise.
+    #[default]
+    File,
+    /// @brief As a program, at the entry point of its header.
+    Program,
+    /// @brief As a library, in the function of its `DT_INIT`. Bare code cannot,
+    /// and [`RunOptions::raw`] goes before this.
+    Library,
 }
 
 impl Default for UnpackOptions {
@@ -90,6 +110,10 @@ pub struct Unpacking {
     pub os: &'static str,
     /// @brief Processor of the program.
     pub arch: &'static str,
+    /// @brief How the file was started, if it was as a shared library. For a
+    /// library, "the program" in the rest of the report is the library, and it
+    /// starts in its initialization.
+    pub library: Option<LibraryRecord>,
     /// @brief Whether the start of the original program was found.
     pub verdict: UnpackVerdict,
     /// @brief The rebuilt program. It is made only from a candidate that is
@@ -134,6 +158,43 @@ pub struct Unpacking {
     pub trace_error: Option<String>,
     /// @brief The code that was executed, if it was asked for.
     pub coverage: Option<CoverageSummary>,
+}
+
+/// @brief A shared library whose initialization was called, as a dynamic linker
+/// does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct LibraryRecord {
+    /// @brief Who said that it is a library: `file` or `analyst`.
+    pub decided_by: &'static str,
+    /// @brief What was added to every address of the file.
+    pub base: Hex,
+    /// @brief Address in memory of the function that `DT_INIT` names, where it
+    /// started.
+    pub init: Hex,
+    /// @brief Whether that function returned to the dynamic linker. The run ends
+    /// there.
+    pub returned: bool,
+}
+
+impl LibraryRecord {
+    /// @brief Describes a library that was loaded.
+    ///
+    /// @param library Where it is.
+    ///
+    /// @param decided_by Who said that it is one.
+    ///
+    /// @param returned Whether its initialization returned.
+    ///
+    /// @return The record.
+    fn new(library: LoadedLibrary, decided_by: Option<&'static str>, returned: bool) -> Self {
+        Self {
+            decided_by: decided_by.unwrap_or("file"),
+            base: Hex(library.bias),
+            init: Hex(library.init),
+            returned,
+        }
+    }
 }
 
 /// @brief Whether the start of the original program was found.
@@ -227,8 +288,12 @@ pub struct RebuiltFile {
     pub contents: Vec<u8>,
     /// @brief Its size.
     pub size: usize,
-    /// @brief Address in its header where it starts.
+    /// @brief Address in its header where it starts. A library usually has a zero
+    /// there.
     pub entry: Hex,
+    /// @brief Address in the file of the initialization, its `DT_INIT`, if it is
+    /// a library.
+    pub init: Option<Hex>,
     /// @brief `original` if its header is the one that the program had in
     /// memory, and `new` if it was made.
     pub header: &'static str,
@@ -344,6 +409,8 @@ enum Stopped {
     Kernel(End),
     /// @brief There is no time left.
     Time,
+    /// @brief The initialization of the library returned to the dynamic linker.
+    Returned,
 }
 
 /// @brief The simulated Linux, as the engine sees it.
@@ -358,6 +425,8 @@ struct Linux {
     deadline: Option<Instant>,
     /// @brief What the last call did to the mappings.
     mappings: Mappings,
+    /// @brief Where the dynamic linker waits for a library.
+    linker: Option<u64>,
 }
 
 /// @brief Turns what the kernel does to the memory into what the engine wants
@@ -439,6 +508,20 @@ impl System for Linux {
     fn is_hand_off(&self, cpu: &Cpu, space: &AddressSpace) -> bool {
         linker::starting(self.process.files(), cpu, space).is_some()
     }
+
+    /// @brief Tells whether a library returned to its dynamic linker.
+    ///
+    /// @param exception The exception.
+    ///
+    /// @param cpu The registers.
+    ///
+    /// @return That it did, if the exception is that nothing can be executed at
+    /// the address where it had to return.
+    fn end_of(&self, exception: &Exception, cpu: &Cpu) -> Option<Stopped> {
+        let returned = matches!(exception, Exception::PageFault(_))
+            && self.linker.is_some_and(|linker| linker == cpu.rip());
+        returned.then_some(Stopped::Returned)
+    }
 }
 
 impl Linux {
@@ -498,7 +581,9 @@ fn outcome(ending: Option<Ending<Stopped>>, machine: &Machine<IcedDecoder>) -> O
         None | Some(Ending::System(Stopped::Time)) => RunLimit::Time,
         Some(Ending::System(Stopped::Kernel(end))) => return ended(end, machine.space()),
         Some(Ending::Lookahead) => return Outcome::Settled,
-        Some(Ending::HandOff { .. }) => return Outcome::HandedOff,
+        Some(Ending::HandOff { .. } | Ending::System(Stopped::Returned)) => {
+            return Outcome::HandedOff;
+        }
         Some(Ending::Exception(exception)) => return killed(&exception, machine),
         Some(Ending::Unsupported { length, mnemonic }) => {
             return unsupported(machine, length, mnemonic);
@@ -678,6 +763,7 @@ fn describe(contents: Vec<u8>, header_error: Option<String>) -> Result<RebuiltFi
             "new"
         },
         header_error,
+        init: None,
         warning: "this is the program that was hidden, and it does what its author wanted",
         contents,
     })
@@ -702,6 +788,57 @@ fn rebuild_dynamic(
         .rebuild(&ReuseHeader { limit })
         .map_err(|error| error.to_string())?;
     describe(contents, None)
+}
+
+/// @brief Makes the file of a library that is about to be initialized.
+///
+/// @param entry The moment.
+///
+/// @param library How it was loaded.
+///
+/// @param limit The most bytes of the file.
+///
+/// @return The file.
+///
+/// @retval `Err(String)` Why there is none. There is no file with a new header:
+/// a linker would find nothing in it.
+fn rebuild_library(
+    entry: &Session<AtEntry<IcedDecoder, Linux>>,
+    library: LoadedLibrary,
+    limit: u64,
+) -> Result<RebuiltFile, String> {
+    let session = entry.dump().map_err(|error| error.to_string())?;
+    let contents = session
+        .rebuild(&RebuildLibrary::new(library, limit))
+        .map_err(|error| error.to_string())?;
+    let init = entry.machine().cpu().rip().wrapping_sub(library.bias);
+    let mut file = describe(contents, None)?;
+    file.init = Some(Hex(init));
+    Ok(file)
+}
+
+/// @brief Decides whether a file starts as a library.
+///
+/// @param file Contents of the whole file.
+///
+/// @param start_as What the analyst says.
+///
+/// @param options What it can take. Bare code is never a library.
+///
+/// @return Who decided that it does, or `None` if it does not.
+fn library_by(file: &[u8], start_as: StartAs, options: &UnpackOptions) -> Option<&'static str> {
+    if options.run.raw.is_some() {
+        return None;
+    }
+    match start_as {
+        StartAs::Program => None,
+        StartAs::Library => Some("analyst"),
+        StartAs::File => {
+            let elf = tailjump_elf::parse(file).ok()?;
+            let dynamic = Dynamic::read(file, &elf)?;
+            dynamic.is_library(&elf).then_some("file")
+        }
+    }
 }
 
 /// @brief Describes the moment in which a dynamic linker was about to start.
@@ -793,24 +930,54 @@ pub fn unpack_with(
     options: &UnpackOptions,
     observation: Observation<'_>,
 ) -> Result<Unpacking, NoRun> {
+    unpack_as(file, StartAs::File, options, observation)
+}
+
+/// @brief Unpacks a file as [`unpack_with`] does, and the analyst says whether
+/// it is a program or a library.
+///
+/// The other two functions leave that to the file, which is [`StartAs::File`].
+///
+/// @param file Contents of the whole file.
+///
+/// @param start_as How it starts.
+///
+/// @param options What it can take, and what the program receives.
+///
+/// @param observation What to write down.
+///
+/// @return What was found, which does not depend on what is written down.
+///
+/// @retval `Err(NoRun)` It cannot start in that way. Nothing was written.
+pub fn unpack_as(
+    file: &[u8],
+    start_as: StartAs,
+    options: &UnpackOptions,
+    observation: Observation<'_>,
+) -> Result<Unpacking, NoRun> {
     let start = Instant::now();
-    let emulation = Emulation::load(file, &options.run)?.with_stand_in();
+    let library = library_by(file, start_as, options);
+    let emulation = Emulation::load_as(file, &options.run, library.is_some())?.with_stand_in();
     let detail = observation.trace.as_ref().map(|trace| trace.detail);
     Ok(match detail {
         Some(Detail::Instructions) => {
-            analyse::<Everything>(file, emulation, options, observation, start)
+            analyse::<Everything>(file, emulation, library, options, observation, start)
         }
-        Some(Detail::Blocks) => analyse::<Branches>(file, emulation, options, observation, start),
+        Some(Detail::Blocks) => {
+            analyse::<Branches>(file, emulation, library, options, observation, start)
+        }
         _ if observation.coverage => {
-            analyse::<Branches>(file, emulation, options, observation, start)
+            analyse::<Branches>(file, emulation, library, options, observation, start)
         }
-        _ => analyse::<Quiet>(file, emulation, options, observation, start),
+        _ => analyse::<Quiet>(file, emulation, library, options, observation, start),
     })
 }
 
 /// @brief Rebuilds the program from its start.
 ///
 /// @param entry The start, if one was accepted.
+///
+/// @param library How it was loaded, if it is a library.
 ///
 /// @param options What the analysis can take.
 ///
@@ -819,14 +986,16 @@ pub fn unpack_with(
 /// @retval `Err(String)` Why there is none.
 fn rebuilt(
     entry: Option<Session<AtEntry<IcedDecoder, Linux>>>,
+    library: Option<LoadedLibrary>,
     options: &UnpackOptions,
 ) -> Result<RebuiltFile, String> {
-    match entry {
-        Some(entry) => rebuild(&entry, options.max_file),
-        None if options.entry.is_some() => {
+    match (entry, library) {
+        (Some(entry), Some(library)) => rebuild_library(&entry, library, options.max_file),
+        (Some(entry), None) => rebuild(&entry, options.max_file),
+        (None, _) if options.entry.is_some() => {
             Err("execution did not arrive at new code in the address that was chosen".to_owned())
         }
-        None => Err("no entry point is confirmed".to_owned()),
+        (None, _) => Err("no entry point is confirmed".to_owned()),
     }
 }
 
@@ -844,7 +1013,7 @@ fn add_rebuilt(coverage: &mut Coverage, file: &RebuiltFile, address: u64, name: 
         return;
     };
     // Where the header says, or at some distance if it can be anywhere.
-    let bias = address.wrapping_sub(file.entry.0);
+    let bias = address.wrapping_sub(file.init.unwrap_or(file.entry).0);
     let segments = elf.segments().iter();
     let parts: Vec<_> = segments
         // What nobody can access is a hole that the program had reserved.
@@ -893,11 +1062,52 @@ fn verdict(found: Verdict, candidates: &[Candidate], handed_off: Option<Hex>) ->
     }
 }
 
+/// @brief Makes the configuration of the engine.
+///
+/// @param options What the analysis can take.
+///
+/// @param library How the file was loaded, if it is a library.
+///
+/// @return The configuration.
+fn configuration(options: &UnpackOptions, library: Option<LoadedLibrary>) -> Config {
+    Config {
+        limits: options.limits,
+        strategies: library.map_or_else(strategies, library_strategies),
+        entry: options.entry,
+        ..Config::default()
+    }
+}
+
+/// @brief Adds the rebuilt program to the coverage, if its start is known.
+///
+/// @param\[in,out\] coverage The coverage.
+///
+/// @param file The program.
+///
+/// @param verdict Where it starts.
+///
+/// @param name Its name, if there is one.
+fn cover_rebuilt(
+    coverage: &mut Coverage,
+    file: &RebuiltFile,
+    verdict: UnpackVerdict,
+    name: Option<&[u8]>,
+) {
+    if let UnpackVerdict::Confirmed { address, .. }
+    | UnpackVerdict::Chosen { address, .. }
+    | UnpackVerdict::HandOff { address } = verdict
+    {
+        add_rebuilt(coverage, file, address.0, name.unwrap_or(b"unpacked"));
+    }
+}
+
 /// @brief Analyses a program that is in memory, and makes the report.
 ///
 /// @param file Contents of the whole file.
 ///
 /// @param emulation The program.
+///
+/// @param decided_by Who said that it is a library, or `None` if it is a program.
 ///
 /// @param options What it can take.
 ///
@@ -909,6 +1119,7 @@ fn verdict(found: Verdict, candidates: &[Candidate], handed_off: Option<Hex>) ->
 fn analyse<L: Level>(
     file: &[u8],
     emulation: Emulation,
+    decided_by: Option<&'static str>,
     options: &UnpackOptions,
     mut observation: Observation<'_>,
     start: Instant,
@@ -916,21 +1127,21 @@ fn analyse<L: Level>(
     let rebuilt_name = observation.rebuilt_name.take();
     let mut watch = Watch::<L>::new(file, &emulation, &options.run, observation);
     let Emulation {
-        machine, process, ..
+        machine,
+        process,
+        image,
+        linker,
     } = emulation;
+    let stack = machine.cpu().gpr(Gpr::Rsp);
+    let library = linker.map(|_| LoadedLibrary::new(image.load_bias, image.entry, stack));
     let system = Linux {
         process,
         own: BTreeSet::new(),
         deadline: start.checked_add(options.run.timeout),
         mappings: Mappings::default(),
+        linker,
     };
-    let config = Config {
-        limits: options.limits,
-        strategies: strategies(),
-        entry: options.entry,
-        ..Config::default()
-    };
-    let mut session = Session::new(machine, system, config).start();
+    let mut session = Session::new(machine, system, configuration(options, library)).start();
     let mut budget = Budget {
         instructions: options.run.max_instructions,
         slice: SLICE,
@@ -945,6 +1156,7 @@ fn analyse<L: Level>(
     let handed = hand_off
         .as_ref()
         .and_then(|moment| describe_hand_off(moment, &report));
+    let returned = matches!(report.ending, Some(Ending::System(Stopped::Returned)));
     let outcome = outcome(report.ending, &machine);
     let timed = Outcome::Limit {
         limit: RunLimit::Time,
@@ -964,7 +1176,7 @@ fn analyse<L: Level>(
             "a dynamic linker was about to start, and the stack does not lead to a dynamic program"
                 .to_owned(),
         ),
-        None => rebuilt(entry.filter(|_| accepted), options),
+        None => rebuilt(entry.filter(|_| accepted), library, options),
     };
     let (file, no_file) = match rebuilt {
         Ok(file) => (Some(file), None),
@@ -977,13 +1189,8 @@ fn analyse<L: Level>(
         mut coverage,
         ..
     } = watch.finish(machine.cpu(), &outcome, instructions);
-    if let (Some(coverage), Some(file)) = (&mut coverage, &file)
-        && let UnpackVerdict::Confirmed { address, .. }
-        | UnpackVerdict::Chosen { address, .. }
-        | UnpackVerdict::HandOff { address } = verdict
-    {
-        let name = rebuilt_name.as_deref().unwrap_or(b"unpacked");
-        add_rebuilt(coverage, file, address.0, name);
+    if let (Some(coverage), Some(file)) = (&mut coverage, &file) {
+        cover_rebuilt(coverage, file, verdict, rebuilt_name.as_deref());
     }
     let (trace, trace_error) = split(trace);
     Unpacking {
@@ -991,6 +1198,7 @@ fn analyse<L: Level>(
         format: options.run.format(),
         os: "linux",
         arch: "x86-64",
+        library: library.map(|library| LibraryRecord::new(library, decided_by, returned)),
         verdict,
         file,
         no_file,

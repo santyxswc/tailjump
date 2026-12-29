@@ -16,6 +16,7 @@ mod effects;
 mod failures;
 mod file_calls;
 mod image;
+mod library;
 mod linux;
 mod memory_calls;
 mod placement;

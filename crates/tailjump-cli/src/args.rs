@@ -298,6 +298,15 @@ pub struct UnpackArguments {
         help = "Take this address as the original entry point, whatever the evidence says"
     )]
     pub oep: Option<u64>,
+    /// @brief How the file starts, if the analyst knows better than the file.
+    #[arg(
+        long = "as",
+        value_name = "KIND",
+        value_enum,
+        conflicts_with = "raw",
+        help = "Start the file as a program, or call its DT_INIT as a dynamic linker does [default: what the file is]"
+    )]
+    pub start_as: Option<Kind>,
     /// @brief Instructions without news after which the analysis ends.
     #[arg(
         long,
@@ -381,6 +390,17 @@ fn variable(text: OsString) -> Result<OsString, &'static str> {
         None | Some(0) => Err("it is not NAME=VALUE"),
         Some(_) => Ok(text),
     }
+}
+
+/// @brief What a file is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Kind {
+    /// @brief It starts at its entry point.
+    #[value(help = "It starts at its entry point")]
+    Program,
+    /// @brief It starts in its `DT_INIT`.
+    #[value(help = "A shared library, which starts in its DT_INIT")]
+    Library,
 }
 
 /// @brief Formats of the output.

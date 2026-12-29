@@ -148,6 +148,23 @@ fn the_status_of_the_process_is_made_when_it_is_opened() {
 }
 
 #[test]
+fn the_auxiliary_vector_is_the_one_of_the_kernel() {
+    let mut linux = Linux::new();
+    // The number of arguments, one of them, and the two ends.
+    let vector = linux.cpu.gpr(tailjump_core::inst::Gpr::Rsp) + 4 * 8;
+    let original = linux.bytes(vector, 368);
+    assert_eq!(&original[352..], [0; 16]);
+    // What the program writes over it changes nothing.
+    linux.space.write(vector, &[1; 32]).expect("the stack");
+    for (number, path) in [(3, &b"/proc/self/auxv"[..]), (4, b"/proc/4242/auxv")] {
+        assert_eq!(open(&mut linux, path), number);
+        let number = number.cast_unsigned();
+        assert_eq!(linux.call(READ, &[number, BUFFER, PAGE]), 368);
+        assert_eq!(linux.bytes(BUFFER, 368), original);
+    }
+}
+
+#[test]
 fn a_status_that_was_given_goes_first() {
     let files = [(b"/proc/self/status".to_vec(), b"given".to_vec())];
     let mut linux = Linux::start(&files, LIMITS).expect("it starts");
