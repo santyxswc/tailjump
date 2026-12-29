@@ -11,6 +11,7 @@
 
 mod anomalies;
 mod build;
+mod dynamic;
 mod kernel_cases;
 mod load_failures;
 mod mutation;

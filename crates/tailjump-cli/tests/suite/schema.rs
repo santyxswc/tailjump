@@ -18,6 +18,7 @@ use std::path::Path;
 
 use serde_json::{Map, Value};
 
+use crate::library_packer::LibraryPacker;
 use crate::observing::{free, shellcode, text};
 use crate::packer::Packer;
 use crate::support::{command, json, program, program_with, stdout, tailjump, write};
@@ -235,6 +236,7 @@ fn the_reports_follow_their_schemas() {
         ),
         ("shell", shellcode(), &["--raw"]),
         ("packed", crate::unpack::packed(), &[]),
+        ("library", LibraryPacker::honest().pack(), &[]),
         ("dynamic", Packer::honest().pack(), &["--clear-env"]),
         ("unclear", wrong.pack(), &["--clear-env"]),
     ];

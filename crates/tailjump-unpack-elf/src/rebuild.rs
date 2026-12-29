@@ -28,6 +28,12 @@ use crate::stack::{AT_ENTRY, AT_PHDR, StartStack};
 pub enum RebuildError {
     /// @brief The memory has no ELF header for this program.
     NoHeader,
+    /// @brief The packer of a library has several headers for it, and nothing
+    /// says which ones are the original ones.
+    SeveralHeaders,
+    /// @brief The dynamic section of a library has no `DT_INIT`, or it leads to a
+    /// place where nothing started.
+    Initialization,
     /// @brief A segment of the header is not mapped, or not completely.
     NotMapped {
         /// @brief Index of the program header.
@@ -61,6 +67,12 @@ impl fmt::Display for RebuildError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NoHeader => f.write_str("the memory has no ELF header of the program"),
+            Self::SeveralHeaders => {
+                f.write_str("the packer has several different ELF headers of the library")
+            }
+            Self::Initialization => {
+                f.write_str("DT_INIT in memory is not where the library started")
+            }
             Self::NotMapped { segment } => {
                 write!(f, "segment {segment} of the header is not mapped")
             }
@@ -120,6 +132,130 @@ pub struct ReuseHeader {
     pub limit: u64,
 }
 
+/// @brief What a loaded segment has in the file.
+pub(crate) struct Content {
+    /// @brief Where it goes in the file.
+    pub offset: u64,
+    /// @brief Where it was in memory.
+    pub address: u64,
+    /// @brief The bytes, without the trampoline.
+    pub bytes: Vec<u8>,
+}
+
+/// @brief Takes the loaded segments of a program from the memory.
+///
+/// @param dump The dump.
+///
+/// @param image The headers.
+///
+/// @param limit Most bytes of all of them.
+///
+/// @return The contents, in the order of the headers.
+///
+/// @retval `Err(RebuildError)` The headers do not describe the memory, or there
+/// are too many bytes.
+pub(crate) fn segments(
+    dump: &Dump,
+    image: &Image,
+    limit: u64,
+) -> Result<Vec<Content>, RebuildError> {
+    let mut contents = Vec::new();
+    let mut rest = limit;
+    for (index, segment) in image.segments.iter().enumerate() {
+        if segment.kind() != SegmentKind::Load {
+            continue;
+        }
+        let start = segment.p_vaddr.wrapping_add(image.bias);
+        check(dump, index, segment, start)?;
+        // Before reading them, because the header can say any size.
+        rest = rest
+            .checked_sub(segment.p_filesz)
+            .ok_or(WriteError::TooLarge {
+                size: segment.p_offset.saturating_add(segment.p_filesz),
+                limit,
+            })?;
+        let length = usize::try_from(segment.p_filesz).unwrap_or(usize::MAX);
+        let mut bytes =
+            Dump::read(dump, start, length).ok_or(RebuildError::NotMapped { segment: index })?;
+        erase_trampoline(dump, start, &mut bytes);
+        contents.push(Content {
+            offset: segment.p_offset,
+            address: start,
+            bytes,
+        });
+    }
+    Ok(contents)
+}
+
+/// @brief Writes the file of a program.
+///
+/// @param image The headers.
+///
+/// @param contents What the loaded segments have.
+///
+/// @param limit Most bytes of the file.
+///
+/// @return The file.
+///
+/// @retval `Err(RebuildError::Write)` It cannot be written.
+pub(crate) fn write_image(
+    image: &Image,
+    contents: &[Content],
+    limit: u64,
+) -> Result<Vec<u8>, RebuildError> {
+    let parts: Vec<Part<'_>> = contents
+        .iter()
+        .map(|content| Part {
+            offset: content.offset,
+            bytes: &content.bytes,
+        })
+        .collect();
+    Ok(write(&image.header, &image.segments, &parts, limit)?)
+}
+
+/// @brief Checks that a segment is in memory as the header says.
+///
+/// @param dump The dump.
+///
+/// @param index Index of the program header.
+///
+/// @param segment The program header.
+///
+/// @param start Address of the segment.
+///
+/// @return Nothing.
+///
+/// @retval `Err(RebuildError)` It is not.
+fn check(dump: &Dump, index: usize, segment: &Segment, start: u64) -> Result<(), RebuildError> {
+    let missing = RebuildError::NotMapped { segment: index };
+    let end = start.checked_add(segment.p_memsz).ok_or(missing)?;
+    let contents = start.checked_add(segment.p_filesz).ok_or(missing)?;
+    if contents > end {
+        return Err(missing);
+    }
+    let mut address = start;
+    while address < end {
+        let region = dump.region(address).ok_or(missing)?;
+        let flags = segment_flags(region.permissions);
+        if !flags.contains(SegmentFlags::from_bits(segment.p_flags & 7)) {
+            return Err(RebuildError::Permissions { segment: index });
+        }
+        address = region.range.end();
+    }
+    let trampoline = dump.trampoline.clone().unwrap_or_default();
+    for piece in dump.regions.iter().flat_map(|region| &region.pieces) {
+        for (address, byte) in (piece.address..).zip(&piece.bytes) {
+            if *byte != 0 && (contents..end).contains(&address) && !trampoline.contains(&address) {
+                return Err(RebuildError::NotZero {
+                    segment: index,
+                    address,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
 impl ReuseHeader {
     /// @brief Finds the headers of the program.
     ///
@@ -145,52 +281,6 @@ impl ReuseHeader {
             .filter(|image| image.entry() != dump.start)
             .find(|image| image.entry() == start || Some(image.entry()) == entry)
     }
-
-    /// @brief Checks that a segment is in memory as the header says.
-    ///
-    /// @param dump The dump.
-    ///
-    /// @param index Index of the program header.
-    ///
-    /// @param segment The program header.
-    ///
-    /// @param start Address of the segment.
-    ///
-    /// @return Nothing.
-    ///
-    /// @retval `Err(RebuildError)` It is not.
-    fn check(dump: &Dump, index: usize, segment: &Segment, start: u64) -> Result<(), RebuildError> {
-        let missing = RebuildError::NotMapped { segment: index };
-        let end = start.checked_add(segment.p_memsz).ok_or(missing)?;
-        let contents = start.checked_add(segment.p_filesz).ok_or(missing)?;
-        if contents > end {
-            return Err(missing);
-        }
-        let mut address = start;
-        while address < end {
-            let region = dump.region(address).ok_or(missing)?;
-            let flags = segment_flags(region.permissions);
-            if !flags.contains(SegmentFlags::from_bits(segment.p_flags & 7)) {
-                return Err(RebuildError::Permissions { segment: index });
-            }
-            address = region.range.end();
-        }
-        let trampoline = dump.trampoline.clone().unwrap_or_default();
-        for piece in dump.regions.iter().flat_map(|region| &region.pieces) {
-            for (address, byte) in (piece.address..).zip(&piece.bytes) {
-                if *byte != 0
-                    && (contents..end).contains(&address)
-                    && !trampoline.contains(&address)
-                {
-                    return Err(RebuildError::NotZero {
-                        segment: index,
-                        address,
-                    });
-                }
-            }
-        }
-        Ok(())
-    }
 }
 
 impl Rebuilder for ReuseHeader {
@@ -207,35 +297,8 @@ impl Rebuilder for ReuseHeader {
     /// the memory.
     fn rebuild(&self, dump: &Dump) -> Result<Vec<u8>, RebuildError> {
         let image = Self::find(dump).ok_or(RebuildError::NoHeader)?;
-        let mut contents: Vec<(u64, Vec<u8>)> = Vec::new();
-        let mut rest = self.limit;
-        for (index, segment) in image.segments.iter().enumerate() {
-            if segment.kind() != SegmentKind::Load {
-                continue;
-            }
-            let start = segment.p_vaddr.wrapping_add(image.bias);
-            Self::check(dump, index, segment, start)?;
-            // Before reading them, because the header can say any size.
-            rest = rest
-                .checked_sub(segment.p_filesz)
-                .ok_or(WriteError::TooLarge {
-                    size: segment.p_offset.saturating_add(segment.p_filesz),
-                    limit: self.limit,
-                })?;
-            let length = usize::try_from(segment.p_filesz).unwrap_or(usize::MAX);
-            let mut bytes = Dump::read(dump, start, length)
-                .ok_or(RebuildError::NotMapped { segment: index })?;
-            erase_trampoline(dump, start, &mut bytes);
-            contents.push((segment.p_offset, bytes));
-        }
-        let parts: Vec<Part<'_>> = contents
-            .iter()
-            .map(|(offset, bytes)| Part {
-                offset: *offset,
-                bytes,
-            })
-            .collect();
-        Ok(write(&image.header, &image.segments, &parts, self.limit)?)
+        let contents = segments(dump, &image, self.limit)?;
+        write_image(&image, &contents, self.limit)
     }
 }
 

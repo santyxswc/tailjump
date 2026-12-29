@@ -22,7 +22,7 @@ use std::process::Command;
 
 use super::kinds::Kind;
 use super::native::Native;
-use super::{loaded, own, table};
+use super::{initialization, loaded, own, table};
 use crate::kernel_diff::runner::WorkDir;
 use crate::kernel_diff::{GUARD, permitted};
 use crate::samples::packed;
@@ -130,13 +130,20 @@ fn result(line: &str) -> Result<Made, String> {
 ///
 /// @param original The original.
 ///
-/// @param native Where they are executed, or `None` for a library.
+/// @param native Where they are executed.
+///
+/// @param library Whether they are libraries, which start in their `DT_INIT`.
 ///
 /// @return Whether it starts in the same place, whether the `PT_LOAD` segments
 /// are the same, and whether it does the same.
 ///
 /// @retval `Err(String)` The original is not a program, or does not work.
-fn judge(made: &[u8], original: &[u8], native: Option<&Native<'_>>) -> Result<[bool; 3], String> {
+fn judge(
+    made: &[u8],
+    original: &[u8],
+    native: &Native<'_>,
+    library: bool,
+) -> Result<[bool; 3], String> {
     let (header, segments) = loaded(original)?;
     let (start, same) = loaded(made).map_or((false, false), |(found, parts)| {
         (
@@ -144,15 +151,8 @@ fn judge(made: &[u8], original: &[u8], native: Option<&Native<'_>>) -> Result<[b
             parts == segments,
         )
     });
-    let Some(native) = native else {
-        // Nobody starts a library.
-        return Ok([start, same, start && same]);
-    };
-    let expected = native.execute(original)?;
-    if expected.0 != Some(0) {
-        return Err("the original does not work".to_owned());
-    }
-    let runs = native.execute(made).is_ok_and(|found| found == expected);
+    let start = start && (!library || initialization(made) == initialization(original));
+    let runs = native.same(made, original, library)?;
     Ok([start, same, runs])
 }
 
@@ -514,8 +514,9 @@ fn count<'a>(results: &'a [Made], directory: &Path) -> Result<(Tallies, Wrong<'a
             "file" => {
                 let made = read(&directory.join("compare").join(&result.tool).join(sample))?;
                 let original = read(&directory.join(original))?;
-                let native = (*group != Kind::Library.name()).then_some(&native);
-                judge(&made, &original, native).map_err(|error| format!("{sample}: {error}"))?
+                let library = *group == Kind::Library.name();
+                judge(&made, &original, &native, library)
+                    .map_err(|error| format!("{sample}: {error}"))?
             }
             _ => {
                 wrong.push((result, result.reason.clone()));

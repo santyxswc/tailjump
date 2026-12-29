@@ -87,8 +87,9 @@ pub use tailjump_trace::Detail;
 pub use tailjump_unpack::{AnalysisLimits, Doubt};
 pub use text::{FileText, escape_data, escape_text};
 pub use unpacking::{
-    BranchRecord, CandidateRecord, EvidenceRecord, HandOffRecord, LayerRecord, RebuiltFile,
-    RegionRecord, TransitionRecord, UnpackOptions, UnpackVerdict, Unpacking, unpack, unpack_with,
+    BranchRecord, CandidateRecord, EvidenceRecord, HandOffRecord, LayerRecord, LibraryRecord,
+    RebuiltFile, RegionRecord, StartAs, TransitionRecord, UnpackOptions, UnpackVerdict, Unpacking,
+    unpack, unpack_as, unpack_with,
 };
 
 /// @brief Makes the example of the README a doctest.

@@ -89,6 +89,23 @@ pub trait System: Clone {
         let _ = (cpu, space);
         false
     }
+
+    /// @brief Tells whether an exception is how the program ends, and not an
+    /// error of it.
+    ///
+    /// Whoever calls a function that is analysed alone can wait for it at an
+    /// address where there is nothing to execute.
+    ///
+    /// @param exception The exception.
+    ///
+    /// @param cpu The registers. RIP is where it happened.
+    ///
+    /// @return What the run ends with, as [`Ending::System`]. `None` leaves it as
+    /// [`Ending::Exception`], and so does a system that does not say anything.
+    fn end_of(&self, exception: &Exception, cpu: &Cpu) -> Option<Self::End> {
+        let _ = (exception, cpu);
+        None
+    }
 }
 
 /// @brief What a system call did to the memory on behalf of the program.
@@ -682,7 +699,10 @@ impl<D: Decoder + Clone, S: System> Running<D, S> {
                 },
                 Exit::Syscall => self.call(watcher)?,
                 Exit::Slice => return Ok(()),
-                Exit::Exception(exception) => return Err(Ending::Exception(exception)),
+                Exit::Exception(exception) => {
+                    let end = self.system.end_of(&exception, self.machine.cpu());
+                    return Err(end.map_or(Ending::Exception(exception), Ending::System));
+                }
                 Exit::Unsupported { length, mnemonic } => {
                     return Err(Ending::Unsupported { length, mnemonic });
                 }

@@ -16,6 +16,8 @@
 //! * [`effects`]: what those calls do to the memory, for whoever has to know.
 //! * [`description`]: what those calls ask for, in words.
 //! * [`exec`]: all of that at once, up to a process that is ready to run.
+//! * [`library`]: the same for a shared library, up to the call that initializes
+//!   it.
 //! * [`raw`]: the same for code that is in no file, such as shellcode.
 //! * [`process`]: what the simulated kernel keeps for it, such as its output.
 //! * [`files`]: the only files that it can open.
@@ -51,6 +53,7 @@ pub mod effects;
 pub mod errno;
 pub mod exec;
 pub mod files;
+pub mod library;
 mod limits;
 pub mod network;
 mod proc;

@@ -83,8 +83,8 @@ Los demás comandos:
 Cada [versión publicada](https://github.com/santyxswc/tailjump/releases) trae un binario estático para Linux en x86-64 y en arm64. No hay que instalarlo ni necesita bibliotecas. Con la [CLI de GitHub](https://cli.github.com) y la sesión iniciada:
 
 ```sh
-archive=tailjump-1.0.0-x86_64-unknown-linux-musl.tar.gz   # o aarch64
-gh release download v1.0.0 --repo santyxswc/tailjump --pattern "$archive" --pattern SHA256SUMS
+archive=tailjump-1.1.0-x86_64-unknown-linux-musl.tar.gz   # o aarch64
+gh release download v1.1.0 --repo santyxswc/tailjump --pattern "$archive" --pattern SHA256SUMS
 sha256sum --check --ignore-missing SHA256SUMS
 gh attestation verify "$archive" --repo santyxswc/tailjump \
   --signer-workflow santyxswc/tailjump/.github/workflows/build-release.yml
@@ -98,7 +98,7 @@ Los crates también están en [crates.io](https://crates.io/crates/tailjump-cli)
 También hay una imagen de contenedor para las dos arquitecturas, con los mismos programas, sus licencias y nada más: sin shell, sin bibliotecas y con un usuario que no es root. Esto la verifica y desempaqueta un archivo. Antes, `mkdir results`:
 
 ```sh
-image=ghcr.io/santyxswc/tailjump:1.0.0
+image=ghcr.io/santyxswc/tailjump:1.1.0
 gh attestation verify "oci://$image" --repo santyxswc/tailjump \
   --signer-workflow santyxswc/tailjump/.github/workflows/build-release.yml
 docker run --rm --network none --read-only --cap-drop ALL \
@@ -134,7 +134,7 @@ El [modelo de amenazas](docs/threat-model.md) tiene cada amenaza con su control 
 | Dinámicos, como los dejó UPX | 46 | 46 | 46 |
 | Dinámicos, alterados después | 42 | 42 | 9 |
 | **Total** | **576** | **576** | **339** |
-| Bibliotecas | 13 | **0** | 13 |
+| Bibliotecas | 13 | 13 | 13 |
 
 Con las cabeceras intactas, `upx -d` es mejor herramienta: devuelve el archivo entero, con las secciones y los símbolos que nunca están en memoria.
 
@@ -164,11 +164,11 @@ Con las cabeceras intactas, `upx -d` es mejor herramienta: devuelve el archivo e
 | Programas empaquetados | Muestras | tailjump | [upx-unpacker](https://github.com/y637F9QQ2x/upx-unpacker) | `upx -d` | [upx-recovery-tool](https://github.com/NozomiNetworks/upx-recovery-tool) |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Programas empaquetados por UPX | 576 | 576 | 529 | 339 | 314 |
-| Bibliotecas empaquetadas por UPX | 13 | **0** | 13 | 13 | 0 |
+| Bibliotecas empaquetadas por UPX | 13 | 13 | 13 | 13 | 0 |
 | Programas empaquetados por `toypack` | 132 | 132 | 0 | 0 | 0 |
-| **Total** | **721** | **708** | **542** | **352** | **314** |
+| **Total** | **721** | **721** | **542** | **352** | **314** |
 
-Las muestras son de este repositorio. tailjump se corrigió con ellas y las demás nunca las vieron, así que su columna dice más de las muestras que del mundo. upx-unpacker y `upx -d` devuelven el archivo original byte por byte, y todas las bibliotecas. tailjump nunca da un archivo idéntico, y no desempaqueta ninguna biblioteca. Por eso, **usa primero `upx -d`, y upx-unpacker si este rechaza un archivo de UPX**. tailjump es para otro packer, o para un cambio en UPX que nadie previó. Qiling está en el documento y no aquí: es un framework y no un desempaquetador, y a su script se le dice dónde empieza el programa.
+Las muestras son de este repositorio. tailjump se corrigió con ellas y las demás nunca las vieron, así que su columna dice más de las muestras que del mundo. upx-unpacker y `upx -d` devuelven el archivo original byte por byte. tailjump nunca da un archivo idéntico. Por eso, **usa primero `upx -d`, y upx-unpacker si este rechaza un archivo de UPX**. tailjump es para otro packer, o para un cambio en UPX que nadie previó. Qiling está en el documento y no aquí: es un framework y no un desempaquetador, y a su script se le dice dónde empieza el programa.
 
 **Antes y después, para un escáner.** Cuatro reglas de YARA sobre los programas originales coinciden 29 veces en 17 muestras. En los archivos desempaquetados coinciden 29 veces, y en los empaquetados, 5. [Las reglas y la tabla](docs/evaluation.md#unpack-then-scan)
 
@@ -180,7 +180,6 @@ Nada de esto tiene fecha. Son los huecos que se conocen, y lo que haría falta p
 
 | Hueco | Qué hace falta |
 | --- | --- |
-| Las bibliotecas no se desempaquetan | Hacer lo que hace el enlazador dinámico antes de llamar al stub. [Por qué](docs/unpacking.md#why-libraries-are-not-unpacked) |
 | Los 60 casos falsificados que quedan | Una diferencia entre un paso que mueve la pila del programa y lo que los programas hacen todos los días. No se conoce ninguna |
 | Técnicas que descubren al emulador y son baratas de responder, como la vDSO, `/proc/self/maps` o `sched_getaffinity` | Una respuesta a la vez. [Lo que cuesta cada una](docs/anti-emulation.md#what-closing-each-gap-would-cost) |
 | Velocidad | Seguir bloques y no instrucciones. [ADR 0036](docs/adr/0036-recent-pages-and-a-speed-guard-of-counts.md) |
@@ -191,7 +190,7 @@ Lo que añadió cada versión está en el [registro de cambios](CHANGELOG.md).
 ## Limitaciones hoy
 
 - **Dos packers.** `unpack` se midió con UPX y con un packer de este repositorio. No dice nada de otros. Los programas que se desempaquetan por pedazos mientras corren, y los protectores que usan una máquina virtual, están fuera de alcance.
-- **Las bibliotecas no se desempaquetan.** Ninguna recibe una respuesta equivocada y confirmada.
+- **Las bibliotecas se probaron con una sola.** Las 13 muestras son una biblioteca pequeña en C, empaquetada por tres versiones de UPX. Las que no tienen `DT_INIT` no están cubiertas. [Cómo se desempaqueta una biblioteca](docs/unpacking.md#how-a-library-is-unpacked)
 - **El punto de entrada es un veredicto, y la evidencia se puede falsificar.** A un packer que deja el programa completo, le quita toda señal de arranque, le mueve la pila y después miente, se le cree. Son los 60. También a un paso puesto justo al lado del comienzo del programa.
 - **Muchas cosas descubren al emulador.** Anuncia un procesador viejo, una syscall no cuesta nada y las direcciones no son aleatorias. Una muestra callada no es una muestra inocente.
 - **Sin x87, sin AVX y con pocas operaciones de coma flotante.** El emulador tiene [97 clases de instrucciones y 52 syscalls](docs/support/x86-64-linux.md). Un programa que usa x87, u otra instrucción que falta, se detiene ahí, y el informe dice en cuál. Uno que usa AVX recibe `SIGILL`, como en el procesador viejo que se anuncia. Uno que necesita otra syscall recibe `ENOSYS`.

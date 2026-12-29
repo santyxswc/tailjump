@@ -428,6 +428,8 @@ add_program hello-go-dynamic plain 'Go, position independent, with a dynamic lin
 # gives them to tailjump.
 mkdir "$out/linkers"
 cp -L /lib/ld-musl-x86_64.so.1 /lib64/ld-linux-x86-64.so.2 "$out/linkers/"
+# What loads a library and calls it, for the same reason.
+cp "$tools/load" "$out/linkers/"
 
 # The releases of UPX are packed with UPX. They are the only programs here that
 # were not written for this repository, and the image already has them.

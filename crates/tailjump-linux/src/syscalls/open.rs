@@ -20,8 +20,8 @@ use crate::proc;
 /// @brief The entry of the table.
 pub const CALL: SystemCall = SystemCall {
     number: 2,
-    support: "the program, `/proc/self/exe`, `/proc/self/status` and the files that were \
-              given, to read; nothing else exists",
+    support: "the program, `/proc/self/exe`, `/proc/self/status`, `/proc/self/auxv` and the \
+              files that were given, to read; nothing else exists",
     run,
 };
 

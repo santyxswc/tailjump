@@ -17,7 +17,7 @@ use tailjump_core::mem::{AddressSpace, Backing, Limits, Overlap, PageRange, Perm
 use tailjump_elf::parse;
 use tailjump_linux::binfmt::{Launch, Layout};
 use tailjump_linux::effects::{Effect, Observer};
-use tailjump_linux::exec::{ExecError, Program, exec};
+use tailjump_linux::exec::{ExecError, Program, Started, exec};
 use tailjump_linux::process::{Call, Process};
 use tailjump_linux::syscalls::{End, dispatch_with};
 
@@ -161,19 +161,28 @@ impl Linux {
             limits,
             output_limit: 1 << 20,
         })?;
+        Ok(Self::of(started))
+    }
+
+    /// @brief Takes something that started, and gives it memory for its calls.
+    ///
+    /// @param started The program or the library.
+    ///
+    /// @return It.
+    pub fn of(started: Started) -> Self {
         let mut space = started.space;
         let range = PageRange::new(SCRATCH, SCRATCH_SIZE).expect("whole pages");
         let access = Permissions::READ.union(Permissions::WRITE);
         space
             .map(range, access, Backing::Anonymous, Overlap::Refuse)
             .expect("it is free");
-        Ok(Self {
+        Self {
             cpu: started.cpu,
             space,
             process: started.process,
             effects: Told::default(),
             next: SCRATCH,
-        })
+        }
     }
 
     /// @brief Starts a program that has only itself.

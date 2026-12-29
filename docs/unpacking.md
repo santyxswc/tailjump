@@ -6,7 +6,7 @@ This page says how `tailjump unpack` finds the start of the original program, wh
 tailjump unpack packed-program -o original
 ```
 
-**In short:** 576 packed programs, static and dynamic, are unpacked with the right entry point and the same segments as the original, and the new files run. They were packed by UPX 3.96, 4.2.4, 5.0.0 and 5.3.1, and by five versions of UPX with a stub that was changed for this. 238 of them were edited after packing. `upx -d` unpacks 339 of the 576, and 50 of those 238. The 13 libraries are not unpacked, and none gets a wrong answer that is confirmed. The [packer of this repository](toypack.md), which is not like UPX, is unpacked too, in its 132 combinations. When it lies about where the program starts, none of 640 files gets a wrong answer that is confirmed. With one more trick, made against the rule that did that, 60 of another 160 do, and [this page says which](#who-can-forge-each-signal). All of this is two packers, one of them our own, and programs that were written or chosen for these tests. It says nothing about other packers.
+**In short:** 576 packed programs, static and dynamic, are unpacked with the right entry point and the same segments as the original, and the new files run. They were packed by UPX 3.96, 4.2.4, 5.0.0 and 5.3.1, and by five versions of UPX with a stub that was changed for this. 238 of them were edited after packing. `upx -d` unpacks 339 of the 576, and 50 of those 238. The 13 shared libraries, one small library packed by three releases of UPX in several ways, [are unpacked too](#how-a-library-is-unpacked). The [packer of this repository](toypack.md), which is not like UPX, is unpacked too, in its 132 combinations. When it lies about where the program starts, none of 640 files gets a wrong answer that is confirmed. With one more trick, made against the rule that did that, 60 of another 160 do, and [this page says which](#who-can-forge-each-signal). All of this is two packers, one of them our own, and programs that were written or chosen for these tests. It says nothing about other packers.
 
 [Another document](evaluation.md) has the same samples with other tools, and what a scanner finds before and after.
 
@@ -21,7 +21,7 @@ One limit was changed after seeing the samples: with the one of 0.5.0, [23 were 
 5. **Decide** with all the evidence, and go back to the snapshot of the best one.
 6. **Dump** the memory and make an ELF file, if the best one is confirmed or the analyst chose it.
 
-A dynamic program has [another end](#how-a-dynamic-program-is-unpacked): the run stops when its dynamic linker is about to start, and the file is made there.
+A dynamic program has [another end](#how-a-dynamic-program-is-unpacked): the run stops when its dynamic linker is about to start, and the file is made there. A library has [another start and another end](#how-a-library-is-unpacked).
 
 The program goes on after the OEP only to collect evidence. The answer does not need it to work. The 370 static samples in C with musl and of UPX itself do run to their end, and [those of Rust and Go do not](running.md). Until 0.4.0 the emulator lacked what a C library needs, 217 failed a few hundred instructions after the OEP, and the answers were the same.
 
@@ -41,6 +41,8 @@ The program goes on after the OEP only to collect evidence. The answer does not 
 | `overtaken` | flow | 0 | Execution left it for good, to another place where a program could start. It cannot be confirmed |
 | `ambiguous` | flow | 0 | It was reached with a jump from another place where a program could start, and [nothing tells which one is the start](#a-start-that-jumps-to-another-one). It cannot be confirmed |
 | `passed_on` | flow | 0 | Execution went on, without a call, to new code where no program could start, and [nothing of its own was left in the stack](#a-step-that-leaves-the-stack-as-it-found-it). It is only written if the candidate is not `incomplete` or `overtaken`, which say more. It cannot be confirmed |
+
+A library has [signals of its own](#how-a-library-is-unpacked), and of these only `sealed`, `writer_gone` and `overtaken`.
 
 The verdict is `Confirmed` if the best candidate has evidence for it of two groups, one of them is `declared`, `start` or `code`, it is not `overtaken`, `ambiguous` or `passed_on`, no other has the same score, and its snapshot is there. `flow` and `memory` only say that the packer is over, which is true of any function that runs late. Otherwise it is `Inconclusive` with the reason, or `NothingGenerated`.
 
@@ -83,6 +85,8 @@ The report names one of the six types of Ugarte-Pedrero et al., "SoK: Deep Packe
 | V | More of the program is written while it runs |
 | VI | The same, and each piece is written over |
 
+A library is of type IV if its packer calls the original initialization and goes on after it, as UPX does.
+
 Two things are not as in the paper:
 
 * The paper calls UPX a packer of type I. By its own definitions no Linux file of UPX is: there are always two layers or more. It is of type III when the second stage calls the first one back to decompress, and of type II in 5.0.0, where that does not happen. [The table](#the-types-that-were-reported) has what was reported.
@@ -99,7 +103,7 @@ Two things are not as in the paper:
 
 `upx -d` does something that tailjump cannot: when it works, the file is the original one byte by byte, with its sections and symbols, which are never in memory. When the headers of UPX are intact it is the better tool. Two edits that it survives, `strings` and `sections`, do not touch what it reads.
 
-Each kind of program has its tables, and the first one has all of them. A dynamic program is right if the verdict is `handed off`.
+Each kind of program has its tables, and the first one has all of them. A dynamic program is right if the verdict is `handed off`. A library is not in the first table. Its entry point is its `DT_INIT`, and it runs if the linker of musl loads it and its function does what the one of the original does.
 
 The programs of UPX itself, `itself` in the table, are packed by their authors. Their original is what `upx -d` gives, so for those four the comparison is with UPX and not with a build of ours.
 
@@ -315,11 +319,22 @@ UPX refused 57 combinations of program, release and method. 43 files were equal 
 
 ### Libraries
 
-| UPX | Samples | Confirmed | Inconclusive | Nothing generated | `upx -d` |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 4.2.4 | 4 | 0 | 4 | 0 | 4 |
-| 5.0.0 | 4 | 0 | 0 | 4 | 4 |
-| 5.3.1 | 5 | 0 | 5 | 0 | 5 |
+| UPX | Method | Samples | Entry point | Segments | Runs | `upx -d` |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 4.2.4 | best | 1 | 1 | 1 | 1 | 1 |
+| 4.2.4 | default | 1 | 1 | 1 | 1 | 1 |
+| 4.2.4 | nrv2d | 1 | 1 | 1 | 1 | 1 |
+| 4.2.4 | nrv2e | 1 | 1 | 1 | 1 | 1 |
+| 5.0.0 | best | 1 | 1 | 1 | 1 | 1 |
+| 5.0.0 | default | 1 | 1 | 1 | 1 | 1 |
+| 5.0.0 | nrv2d | 1 | 1 | 1 | 1 | 1 |
+| 5.0.0 | nrv2e | 1 | 1 | 1 | 1 | 1 |
+| 5.3.1 | best | 1 | 1 | 1 | 1 | 1 |
+| 5.3.1 | default | 1 | 1 | 1 | 1 | 1 |
+| 5.3.1 | lzma | 1 | 1 | 1 | 1 | 1 |
+| 5.3.1 | nrv2d | 1 | 1 | 1 | 1 | 1 |
+| 5.3.1 | nrv2e | 1 | 1 | 1 | 1 | 1 |
+| All | | 13 | 13 | 13 | 13 | 13 |
 
 ### What the evidence is worth
 
@@ -487,13 +502,16 @@ Everything in the memory of a sample was written by the sample, so none of this 
 | `passed_on` | A packer avoids it by leaving something in the stack: it moves the stack of the program, or calls the program. A program causes it if it takes its arguments off the stack and then jumps | It takes away an answer and never gives one |
 | `overtaken` | A program can cause it by jumping, later, to something that looks like a start | It takes away an answer and never gives one |
 | `ambiguous` | A packer can cause it with a trampoline, if nothing else says where the program starts | The same |
+| `library_call` | Any step of a library, by leaving the three registers as it got them | It confirms nothing alone. Two places that have it contradict each other |
+| `library_header` | Any step of a library, by writing headers in its stack | It needs `library_call`. The file is made only if the headers describe the memory |
 
 **What can still be forged**, and gives a wrong answer that is confirmed:
 
 * a program that is complete, has no sign of a start, and is reached from a step that has them and leaves something in the stack. Moving the stack works with any program, and those are the 60. A call is enough for a program that does not read its arguments, and it looks like any program that calls its first function;
 * a step in the layer of the program and less than 4096 bytes away from its start, that goes there with a direct branch. The program is not a candidate then, whatever signs it has, because that is also how each function goes on inside itself. The packer needs free room next to the start. No file of the tables does it, and a test of the engine does;
 * a step that only goes on to the real start, with the stack untouched and in 16 instructions or fewer, to its layer or to an older one, or without any jump. With a jump it also has to lie in the header or in `AT_ENTRY`, or to begin as `_start` does, and the program must not. That address is a start that works, but it is not the original one;
-* a program that was changed to jump, when it ends, to code that was generated then and that lies.
+* a program that was changed to jump, when it ends, to code that was generated then and that lies;
+* a library that is complete, whose packer calls a function of its own in the same layer with the arguments and false headers, and that goes from there to the original one without the arguments. This was not measured: toypack does not pack libraries.
 
 **What makes the answer inconclusive** is cheaper: two places that look like a start are enough. All the candidates are in the report, and `--oep` takes the one that the analyst chooses.
 
@@ -542,9 +560,42 @@ The emulator does not run Go or Rust [to their end](running.md), and it does not
 
 They are changes of ours, one for each part of a stub that is easy to change. They do not say what the packers of real malware change. [ADR 0032](adr/0032-samples-from-other-compilers-and-another-stub.md) has how they are made.
 
-### Why libraries are not unpacked
+### How a library is unpacked
 
-A library is not started by its entry point. The packed one unpacks itself from `DT_INIT`, which the dynamic linker calls with a return address and registers of its own. Run as a program it crashes, before generating anything or after the second stage, which also looks for `/proc/self/auxv`. To unpack one, the emulator would have to do what the linker does before that call. It is not done.
+A library is not started by its entry point. A dynamic linker maps it and calls the function that its `DT_INIT` names, and UPX puts its stub there. tailjump does the part of the linker that such a function can notice: it maps the library, takes the pages between its segments, gives the three arguments that glibc gives, and puts a return address in a page where nothing can be executed. The run ends when execution arrives there.
+
+```text
+library      loaded at 0x7ffff7ff7000, its DT_INIT was called at 0x7ffff7ff8da0
+verdict      confirmed, the library starts at 0x7ffff7ff8000
+packer type  IV
+outcome      the initialization of the library returned to the dynamic linker
+instructions 324377
+
+rebuilt      library.so
+size         24584
+entry        0x0
+init         0x1000
+header       the original one
+```
+
+**A file is taken for a library** if it can be nothing else: it is position independent, asks for no interpreter, needs other libraries or has a name as one, has `DT_INIT`, and its entry point is zero or that same address. If it is not clear, it starts as a program. `--as library` and `--as program` say it for the file, and the report has who decided.
+
+The stub calls the original initialization when the library is complete, and goes on when it returns. So the rules for a program do not apply, and there are others:
+
+| Signal | Group | Weight | Found when |
+| --- | --- | --- | --- |
+| `library_call` | start | 2 | The registers have the number of arguments, the arguments and the environment |
+| `library_header` | memory | 3 | The stack of the packer has other headers of this library, and they say that the address is code of it. It counts only with `library_call` |
+| `overtaken` | flow | 0 | Later, execution entered another layer, or code that was written after it, or another place with the arguments. The way out of the packer does not count, if it was there before and the run ends in it |
+
+`passed_on` is not among them. A program never returns, and an initialization does: then the stack is as the packer left it before the call, and the packer goes on. That is what the signal looks for, and every library packed by UPX does it.
+
+* **The file is the original up to the end of its last segment.** In the 13 samples there is not one different byte in those 24,584. What is missing are the sections and the symbols.
+* **Two things are corrected**, because the packer does not do it in memory: the headers, with the ones that it has in its stack, and `DT_INIT`, with the address where the call was seen. If there are no headers, or two that are different, there is no file.
+* **What a linker does with the data is not done.** The relocations are not applied, so the data are those of the file. An initialization that calls another library crashes, after its start was seen.
+* **It is little evidence.** All the samples are one small library in C with musl, whose initialization does nothing. A library that only has `DT_INIT_ARRAY` is not covered, and one that generates code when it starts is inconclusive.
+
+[ADR 0043](adr/0043-call-the-initialization-of-a-library-as-its-linker-does.md) has the measurements and the limits.
 
 ### How to repeat it
 
@@ -564,9 +615,10 @@ It takes about ten minutes. It fails if fewer samples are right, or more are wro
 | Field | Contents |
 | --- | --- |
 | `format`, `os`, `arch` | `elf64`, `linux` and `x86-64` |
+| `library` | `null`, or how the file was started if it was as a library: `decided_by` (`file` or `analyst`), `base`, the address of its `init` in memory, and whether that function `returned` to the linker |
 | `verdict` | An object with `kind`: `confirmed`, `chosen`, `inconclusive`, `hand_off` or `nothing_generated`. The first three have the `candidate` and its `address`, and `inconclusive` has the `reason`. `hand_off` has the `address` where the dynamic program starts |
 | `hand_off` | `null`, or the moment in which a dynamic linker was about to start: `program_entry` and `interpreter`, which are `null` if the stack does not lead to a dynamic program, `source` (`given` or `stand_in`), `linker_entry`, `linker_base`, the `branch` that went there, and the `instructions` before it |
-| `file` | `null`, or what was rebuilt: `size`, `entry`, `header` (`original` or `new`), `header_error` with the reason for a new one, and a `warning`. The contents are only in the file of `-o` |
+| `file` | `null`, or what was rebuilt: `size`, `entry`, the `init` of a library, `header` (`original` or `new`), `header_error` with the reason for a new one, and a `warning`. The contents are only in the file of `-o` |
 | `confinement` | As in the report of `run` |
 | `no_file` | Why there is no file, or `null` |
 | `packer_type` | From `I` to `VI`, or `null` |
@@ -574,7 +626,7 @@ It takes about ten minutes. It fails if fewer samples are right, or more are wro
 | `dropped_candidates` | How many are not in the list. It has the best 64 |
 | `layers` | For each one, the bytes `written` and `executed`, its `frames`, and its `regions` in memory at the end |
 | `transitions` | `from`, `to`, how many times, and where the `first` one arrived |
-| `outcome`, `instructions`, `unknown_system_calls`, `missing_files`, `trace`, `coverage` | As in [the report of `run`](running.md#the-report-in-json). `outcome` has two more `kind`s: `settled`, when nothing new happened for a long time, and `handed_off`. Its `limit` can be `tracking`, `layers` or `candidates` too |
+| `outcome`, `instructions`, `unknown_system_calls`, `missing_files`, `trace`, `coverage` | As in [the report of `run`](running.md#the-report-in-json). `outcome` has two more `kind`s: `settled`, when nothing new happened for a long time, and `handed_off`, when the run ended at a dynamic linker: the one of a program that was about to start, or the one that a library returned to. Its `limit` can be `tracking`, `layers` or `candidates` too |
 
 What the program writes is not in this report. `tailjump run` shows it.
 
@@ -641,6 +693,6 @@ Following blocks and not instructions would do more, and is left for later.
 * **A program that takes its arguments off the stack and then jumps** to code that is far, with nothing else in the stack. It looks like [a step that leaves the stack as it found it](#a-step-that-leaves-the-stack-as-it-found-it), so the verdict is inconclusive. No sample does it. It would be a program in assembler, because a C library calls.
 * **Two candidates with the same score.** The verdict is inconclusive, and both are in the report.
 * **What was never in memory** is not in the file: the section table, the symbols, and the parts of the file that are not in a `PT_LOAD`.
-* **Libraries**, as [below the results](#why-libraries-are-not-unpacked).
+* **Libraries that are not like the samples**: without `DT_INIT`, or whose initialization needs data that a linker changes. [Below the results](#how-a-library-is-unpacked).
 * **A dynamic program whose linker is changed in memory** before the jump. That is code that the sample generated, and not a file. What the stand-in cannot hide is [below the results](#how-a-dynamic-program-is-unpacked) too.
 * **Other packers.** Only UPX and the packer and the programs of this repository were tried.

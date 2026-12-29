@@ -86,9 +86,9 @@ These are traits. The part that needs something defines the trait, and another c
 | --- | --- | --- | --- |
 | `Decoder` | `tailjump-core` | An instruction from some bytes | `tailjump-decode-iced`; lists of instructions in the tests |
 | `Hooks` | `tailjump-core` | To observe instructions, writes and branches, and to ask for a stop | The tracker of `tailjump-unpack`, the recorder of `tailjump-trace` |
-| `System` | `tailjump-unpack` | To answer a system call, and to say whether a dynamic linker is about to start | `tailjump`, with `tailjump-linux`; a small kernel in the tests of the engine |
-| `OepStrategy` | `tailjump-unpack` | Evidence about a candidate, when execution arrives and when the run is over | Three in the engine, which know no format, and three in `tailjump-unpack-elf` |
-| `Rebuilder` | `tailjump-unpack` | A file from the memory of the program | `ReuseHeader` and `SynthesizeHeader`, in `tailjump-unpack-elf` |
+| `System` | `tailjump-unpack` | To answer a system call, to say whether a dynamic linker is about to start, and whether an exception is the end of a library | `tailjump`, with `tailjump-linux`; a small kernel in the tests of the engine |
+| `OepStrategy` | `tailjump-unpack` | Evidence about a candidate, when execution arrives and when the run is over | Three in the engine, which know no format, three in `tailjump-unpack-elf` for programs, and one there for libraries |
+| `Rebuilder` | `tailjump-unpack` | A file from the memory of the program | `ReuseHeader`, `SynthesizeHeader` and `RebuildLibrary`, in `tailjump-unpack-elf` |
 | `Watcher` | `tailjump-unpack` | To look at a run while it is unpacked, for a trace | `tailjump` |
 | `Provider` | `tailjump-linux` | A file with a path that the sample asks for | The program itself, the files of `--file`, and the stand-in for a linker |
 | `Observer` | `tailjump-linux` | What each system call did to the memory | `tailjump`, which tells the engine |

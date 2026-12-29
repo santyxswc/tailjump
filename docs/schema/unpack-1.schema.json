@@ -21,6 +21,45 @@
     "arch": {
       "const": "x86-64"
     },
+    "library": {
+      "description": "How the file was started, if it was as a shared library, or null. The program of the other descriptions is then the library, and it starts in its initialization.",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "description": "The call that a dynamic linker makes.",
+          "properties": {
+            "decided_by": {
+              "enum": [
+                "file",
+                "analyst"
+              ],
+              "description": "Who said that it is a library."
+            },
+            "base": {
+              "$ref": "#/$defs/hex",
+              "description": "What was added to every address of the file."
+            },
+            "init": {
+              "$ref": "#/$defs/hex",
+              "description": "Address in memory of the function that DT_INIT names, where it started."
+            },
+            "returned": {
+              "type": "boolean",
+              "description": "Whether that function returned to the dynamic linker. The run ends there."
+            }
+          },
+          "required": [
+            "decided_by",
+            "base",
+            "init",
+            "returned"
+          ]
+        }
+      ]
+    },
     "verdict": {
       "description": "Whether the start of the original program was found.",
       "oneOf": [
@@ -146,7 +185,18 @@
             },
             "entry": {
               "$ref": "#/$defs/hex",
-              "description": "Where it starts."
+              "description": "Where it starts. A library usually has a zero there."
+            },
+            "init": {
+              "description": "The DT_INIT of a library, or null.",
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/hex"
+                }
+              ]
             },
             "header": {
               "enum": [
@@ -801,7 +851,7 @@
         },
         {
           "type": "object",
-          "description": "The program was about to start the dynamic linker of the original one. Only an analysis ends in this way.",
+          "description": "A dynamic linker takes over: a program was about to start the one of the original program, or a library returned to the one that called it. Only an analysis ends in this way.",
           "properties": {
             "kind": {
               "const": "handed_off"
