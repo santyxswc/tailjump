@@ -127,7 +127,7 @@ The crates that interpret the sample take no third-party dependency without a de
 The crates are on crates.io, and each one depends on the others by a version that admits newer ones. Between two releases a public item may be added, and none may be taken away or changed: that needs a new major version. So a public struct that may grow is `#[non_exhaustive]` from its first release, and one that is not does not get a new field. The CI compares every pull request with the last release, and this does the same:
 
 ```sh
-mkdir -p .tools/baseline && git archive v1.0.0 | tar -x -C .tools/baseline
+mkdir -p .tools/baseline && git archive "$(git describe --tags --abbrev=0)" | tar -x -C .tools/baseline
 ./dev.sh cargo semver-checks check-release --workspace --release-type minor --baseline-root .tools/baseline
 ```
 
