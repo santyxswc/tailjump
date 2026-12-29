@@ -423,3 +423,230 @@ fn the_place_of_bare_code_is_checked() {
         assert!(tailjump::Program::load_raw(code, base).is_err() || entry != 0);
     }
 }
+
+/// @brief `mov eax, 60; mov edi, 7; syscall`.
+const EXIT: &[u8] = b"\xb8\x3c\0\0\0\xbf\x07\0\0\0\x0f\x05";
+
+#[test]
+fn a_trace_says_how_the_memory_changes() {
+    let code = [
+        // mmap(0x10000000, 0x3000, 3, 0x32, -1, 0)
+        &b"\xbf\0\0\0\x10\xbe\0\x30\0\0\xba\x03\0\0\0\x41\xba\x32\0\0\0\
+            \x49\xc7\xc0\xff\xff\xff\xff\x45\x31\xc9\xb8\x09\0\0\0\x0f\x05"[..],
+        // mprotect(0x10000000, 0x1000, 5)
+        b"\xbf\0\0\0\x10\xbe\0\x10\0\0\xba\x05\0\0\0\xb8\x0a\0\0\0\x0f\x05",
+        // munmap(0x10001000, 0x1000)
+        b"\xbf\0\x10\0\x10\xbe\0\x10\0\0\xb8\x0b\0\0\0\x0f\x05",
+        // munmap(1, 0x1000), which changes nothing
+        b"\xbf\x01\0\0\0\xb8\x0b\0\0\0\x0f\x05",
+        EXIT,
+    ]
+    .concat();
+    let (result, (trace, _)) = traced(&code, &raw(), Detail::Calls);
+    assert_eq!(result.outcome, Outcome::Exited { code: 7 });
+    let records = records(&trace);
+    let first = records.iter().position(|it| it["type"] == "system_call");
+    let mut rest = records[first.expect("there is one")..].to_vec();
+    rest.retain(|record| record["type"] != "system_call");
+    let (last, changes) = rest.split_last().expect("there are some");
+    assert_eq!(last["type"], "end");
+    assert_eq!(
+        changes,
+        [
+            json!({
+                "type": "map", "start": "0x10000000", "end": "0x10003000",
+                "permissions": "rw-", "source": "anonymous",
+            }),
+            json!({
+                "type": "protect", "start": "0x10000000", "end": "0x10001000",
+                "permissions": "r-x",
+            }),
+            json!({ "type": "unmap", "start": "0x10001000", "end": "0x10002000" }),
+        ]
+    );
+}
+
+#[test]
+fn code_that_is_mapped_again_is_another_module() {
+    // mov ebx, 2; again: mmap(0x10000000, 0x1000, 7, 0x32, -1, 0);
+    // mov byte [rax], 0xc3; call rax; munmap(0x10000000, 0x1000); dec ebx;
+    // jnz again
+    let code = [
+        &b"\xbb\x02\0\0\0\
+            \xbf\0\0\0\x10\xbe\0\x10\0\0\xba\x07\0\0\0\x41\xba\x32\0\0\0\
+            \x49\xc7\xc0\xff\xff\xff\xff\x45\x31\xc9\xb8\x09\0\0\0\x0f\x05\
+            \xc6\0\xc3\xff\xd0\
+            \xbf\0\0\0\x10\xb8\x0b\0\0\0\x0f\x05\xff\xcb\x75\xc5"[..],
+        EXIT,
+    ]
+    .concat();
+    let (result, _) = traced(&code, &raw(), Detail::Calls);
+    assert_eq!(result.outcome, Outcome::Exited { code: 7 });
+    let (modules, seen) = blocks(result.coverage.as_ref().expect("it was asked for"));
+    let names: Vec<_> = modules.iter().map(|(_, name)| &name[..]).collect();
+    assert_eq!(names[1..], ["mapped-10000000", "mapped-10000000-2"]);
+    assert!(seen.contains(&(0, 1, 1)) && seen.contains(&(0, 1, 2)));
+}
+
+#[test]
+fn the_end_of_a_trace_is_the_outcome_of_the_report() {
+    let strict = RunOptions {
+        strict_syscalls: true,
+        ..raw()
+    };
+    let few = RunOptions {
+        max_instructions: 10,
+        ..raw()
+    };
+    let quiet = RunOptions {
+        max_output: 0,
+        ..raw()
+    };
+    let small = RunOptions {
+        max_memory: 1 << 20,
+        ..raw()
+    };
+    // mov edi, 1; mov esi, 0x400000; mov edx, 1; mov eax, 1; syscall
+    let writes = b"\xbf\x01\0\0\0\xbe\0\0\x40\0\xba\x01\0\0\0\xb8\x01\0\0\0\x0f\x05";
+    // push rax; jmp to it
+    let fills = b"\x50\xeb\xfd";
+    for (code, options, outcome, limit) in [
+        (&b"\x0f\x77"[..], &raw(), "unsupported_instruction", None),
+        // mov eax, 5000; syscall
+        (
+            b"\xb8\x88\x13\0\0\x0f\x05",
+            &strict,
+            "unsupported_system_call",
+            None,
+        ),
+        (b"\xeb\xfe", &few, "limit", Some("instructions")),
+        (writes, &quiet, "limit", Some("output")),
+        (fills, &small, "limit", Some("memory")),
+    ] {
+        let (result, (trace, _)) = traced(code, options, Detail::Calls);
+        let report = serde_json::to_value(&result.outcome).expect("plain data");
+        assert_eq!(report["kind"], outcome);
+        let last = records(&trace).pop().expect("a record");
+        assert_eq!(
+            (&last["type"], &last["outcome"]),
+            (&json!("end"), &json!(outcome))
+        );
+        assert_eq!(last.get("limit"), limit.map(|name| json!(name)).as_ref());
+        assert_eq!(report.get("limit"), last.get("limit"));
+    }
+}
+
+#[test]
+fn an_analysis_that_settles_or_ends_at_its_own_limits_says_so_in_the_trace() {
+    // The hidden program is an endless loop: mov word [0x10000...], done by hand
+    // in the page of the code. lea rax, [rip + 16]; mov word [rax], 0xfeeb;
+    // jmp rax
+    let settles = b"\x48\x8d\x05\x10\0\0\0\x66\xc7\0\xeb\xfe\xff\xe0\
+        \0\0\0\0\0\0\0\0\0\0\0\0";
+    // The code copies itself 64 bytes ahead and goes there, without end.
+    let layers = b"\x48\x8d\x35\xf9\xff\xff\xff\x48\x8d\x7e\x40\x48\x89\xfb\xb9\x40\0\0\0\
+        \xf3\xa4\xff\xe3";
+    let short = tailjump::AnalysisLimits {
+        lookahead: 1000,
+        ..tailjump::AnalysisLimits::default()
+    };
+    let shadow = tailjump::AnalysisLimits {
+        shadow_bytes: 0,
+        ..tailjump::AnalysisLimits::default()
+    };
+    for (code, limits, outcome, limit) in [
+        (&settles[..], short, "settled", None),
+        (
+            layers,
+            tailjump::AnalysisLimits::default(),
+            "limit",
+            Some("layers"),
+        ),
+        (settles, shadow, "limit", Some("tracking")),
+    ] {
+        let options = UnpackOptions {
+            run: raw(),
+            limits,
+            ..UnpackOptions::default()
+        };
+        let mut output = Vec::new();
+        let observation = Observation {
+            trace: Some(TraceOptions {
+                output: &mut output,
+                detail: Detail::Calls,
+                max_bytes: 1 << 20,
+            }),
+            ..Observation::default()
+        };
+        let found = unpack_with(code, &options, observation).expect("it starts");
+        let report = serde_json::to_value(&found.outcome).expect("plain data");
+        assert_eq!(report["kind"], outcome, "{found:#?}");
+        let last = records(&output).pop().expect("a record");
+        assert_eq!(last["outcome"], outcome);
+        assert_eq!(last.get("limit"), limit.map(|name| json!(name)).as_ref());
+        assert_eq!(report.get("limit"), last.get("limit"));
+    }
+}
+
+/// @brief Runs code that connects a socket to an address.
+///
+/// @param address The bytes of the address.
+///
+/// @return What the report says of the address.
+fn connected(address: &[u8]) -> Value {
+    let size = u8::try_from(address.len()).expect("short");
+    // mov eax, 42; mov edi, 3; lea rsi, [address]; mov edx, size; syscall
+    let mut code = b"\xb8\x2a\0\0\0\xbf\x03\0\0\0\x48\x8d\x35\x13\0\0\0\xba".to_vec();
+    code.extend([size, 0, 0, 0, 0x0f, 0x05]);
+    code.extend(EXIT);
+    code.extend(address);
+    let result = run(&code, &raw()).expect("it starts");
+    let report = serde_json::to_value(&result).expect("plain data");
+    report["system_calls"]["calls"][0]["arguments"][1].clone()
+}
+
+#[test]
+fn every_kind_of_address_is_told_apart_and_escaped() {
+    let mut inet6 = b"\x0a\0\x11\x5c\0\0\0\0\x20\x01\x0d\xb8".to_vec();
+    inet6.extend([0; 11]);
+    inet6.extend([1, 0, 0, 0, 0]);
+    let found = connected(&inet6);
+    assert_eq!(found["text"], "[2001:db8::1]:4444");
+    assert_eq!(
+        found["socket"],
+        json!({ "family": "inet6", "address": "2001:db8::1", "port": 4444, "path": null })
+    );
+    let found = connected(b"\x01\0/tmp/\x1b[2J\0");
+    assert_eq!(found["text"], r"unix:/tmp/\x1b[2J");
+    assert_eq!(
+        found["socket"],
+        json!({ "family": "unix", "address": null, "port": null, "path": r"/tmp/\x1b[2J" })
+    );
+    // AF_NETLINK
+    let found = connected(b"\x10\0\0\0\0\0\0\0\0\0\0\0");
+    assert_eq!(found["text"], "family 16");
+    assert_eq!(found["socket"]["family"], "16");
+}
+
+#[test]
+fn the_arguments_of_another_program_are_escaped_one_by_one() {
+    // execve(path, [path, option, 0], 0): lea rdi, [path]; push 0;
+    // lea rax, [option]; push rax; push rdi; mov rsi, rsp; xor edx, edx;
+    // mov eax, 59; syscall
+    let code = b"\x48\x8d\x3d\x17\0\0\0\x6a\0\x48\x8d\x05\x16\0\0\0\x50\x57\x48\x89\xe6\
+        \x31\xd2\xb8\x3b\0\0\0\x0f\x05/bin/sh\0a\", \"b\x1b\0";
+    let result = run(code, &raw()).expect("it starts");
+    let report = serde_json::to_value(&result).expect("plain data");
+    assert_eq!(
+        report["outcome"],
+        json!({
+            "kind": "executed", "path": "/bin/sh",
+            "arguments": ["/bin/sh", "a\", \"b\\x1b"], "truncated": false,
+        })
+    );
+    // A quote inside does not look like the end of one of them.
+    assert_eq!(
+        result.system_calls.calls[0].to_string(),
+        r#"execve(pathname="/bin/sh", argv=["/bin/sh", "a\x22, \x22b\x1b"], envp=0x0)"#
+    );
+}

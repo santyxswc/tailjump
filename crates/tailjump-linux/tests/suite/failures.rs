@@ -11,10 +11,11 @@
 
 use tailjump_core::mem::{AddressSpace, Backing, Limit, Limits, Overlap, PageRange, Permissions};
 use tailjump_elf::{Header, LoadFailure, Segment, parse};
-use tailjump_linux::binfmt::{Layout, LoadError, load};
+use tailjump_linux::binfmt::{Launch, Layout, LoadError, StackError, load};
+use tailjump_linux::exec::{ExecError, Program, exec};
 
 use crate::build::{
-    BASE, LIMITS, R, RW, RX, SIZE, bytes, file, fixed, load_with, maps, segment, space,
+    BASE, INTERPRETER, LIMITS, R, RW, RX, SIZE, bytes, file, fixed, load_with, maps, segment, space,
 };
 
 /// @brief Loads a file that must fail with the default layout.
@@ -208,4 +209,96 @@ fn a_space_with_other_bounds_is_an_error_and_not_a_panic() {
             address: 1 << 50
         }
     );
+}
+
+/// @brief Starts a file as a program.
+///
+/// @param file The file.
+///
+/// @param layout Where the kernel puts things.
+///
+/// @param limits What its memory can take.
+///
+/// @return Nothing.
+///
+/// @retval `Err(ExecError)` It does not start.
+fn exec_with(file: &[u8], layout: Layout, limits: Limits) -> Result<(), ExecError> {
+    exec(&Program {
+        file,
+        elf: &parse(file).expect("the file should be accepted"),
+        launch: Launch {
+            path: b"/bin/program",
+            arguments: &[b"program".to_vec()],
+            environment: &[b"A=b".to_vec()],
+            random: [0; 16],
+        },
+        files: &[],
+        layout,
+        limits,
+        output_limit: 0,
+    })
+    .map(|_| ())
+}
+
+#[test]
+fn whatever_the_limit_is_a_program_starts_or_says_which_one() {
+    let file = fixed(&[segment(RX, 0, BASE, (0x1000, 0x1000))]);
+    for limit in [Limit::Mappings, Limit::Pages, Limit::MappingSize] {
+        let mut failures = 0_u64;
+        loop {
+            let mut limits = LIMITS;
+            match limit {
+                Limit::Mappings => limits.mappings = usize::try_from(failures).expect("small"),
+                Limit::Pages => limits.pages = usize::try_from(failures).expect("small"),
+                _ => limits.mapping_size = failures << 12,
+            }
+            let Err(error) = exec_with(&file, Layout::default(), limits) else {
+                break;
+            };
+            let expected = [
+                ExecError::Load(LoadError::Limit(limit)),
+                ExecError::Stack(StackError::Limit(limit)),
+            ];
+            assert!(expected.contains(&error), "{limit:?} {failures}: {error:?}");
+            assert_eq!(error.to_string(), limit.to_string());
+            failures += 1;
+        }
+        assert!(failures > 1, "{limit:?} {failures}");
+    }
+}
+
+#[test]
+fn a_program_that_has_no_place_does_not_start() {
+    let file = fixed(&[segment(RX, 0, BASE, (0x1000, 0x1000))]);
+    // No address at all.
+    let layout = Layout {
+        minimum_address: u64::MAX,
+        ..Layout::default()
+    };
+    let error = exec_with(&file, layout, LIMITS).expect_err("it has no memory");
+    assert_eq!(error, ExecError::Load(LoadError::NoFreeRange { size: 0 }));
+    // No room for the vDSO, for which the kernel kills the process.
+    let size = 1 << 47;
+    let layout = Layout {
+        vdso_size: size,
+        ..Layout::default()
+    };
+    let error = exec_with(&file, layout, LIMITS).expect_err("it is too large");
+    assert_eq!(error, ExecError::Load(LoadError::NoFreeRange { size }));
+}
+
+#[test]
+fn an_interpreter_is_named_with_its_bytes_escaped() {
+    let mut data = file(
+        Header::ET_EXEC,
+        true,
+        &[segment(RX, 0, BASE, (0x1000, 0x1000))],
+    );
+    let path = data
+        .windows(INTERPRETER.len())
+        .position(|it| it == INTERPRETER);
+    data[path.expect("it has one") + 1] = 0x1b;
+    let error = exec_with(&data, Layout::default(), LIMITS).expect_err("it is not here");
+    assert_eq!(error, ExecError::Interpreter(b"/\x1bib/ld.so".to_vec()));
+    assert!(error.to_string().contains(r"/\x1bib/ld.so"), "{error}");
 }

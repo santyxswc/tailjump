@@ -267,3 +267,82 @@ fn a_linker_without_a_program_gives_no_file() {
     );
     assert!(!out.exists());
 }
+
+#[test]
+fn a_verdict_without_enough_evidence_is_shown_and_gives_no_file() {
+    let mut packer = LibraryPacker::honest();
+    packer.arguments = false;
+    let path = write("unpack-doubt", &packer.pack());
+    let out = free("unpack-doubt.out");
+    let output = command("unpack", &path, &["-o", text(&out)]);
+    let errors = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(errors.contains("no entry point is confirmed"), "{errors}");
+    let shown = stdout(output, 8);
+    let verdict =
+        "\nverdict      inconclusive, 0x7ffff7ffd000 is the best candidate\n             ";
+    assert!(shown.contains(verdict), "{shown}");
+    assert!(
+        shown.contains("\ncandidates\n  1  0x7ffff7ffd000, layer 1 "),
+        "{shown}"
+    );
+    assert!(!shown.contains("\nrebuilt "), "{shown}");
+    assert!(!out.exists());
+}
+
+#[test]
+fn a_library_with_headers_that_contradict_each_other_gives_no_file() {
+    let mut packer = LibraryPacker::honest();
+    packer
+        .headers
+        .extend(crate::library_packer::headers(b"\x31\xc0\xc3"));
+    let path = write("unpack-torn", &packer.pack());
+    let out = free("unpack-torn.out");
+    let report = free("unpack-torn.json");
+    let arguments = ["-o", text(&out), "--report", text(&report)];
+    stdout(command("unpack", &path, &arguments), 8);
+    assert!(!out.exists());
+    let written = json(&fs::read_to_string(&report).expect("it was written"));
+    assert_eq!(written["verdict"]["kind"], "inconclusive");
+    assert!(written["file"].is_null());
+
+    // Also if the analyst says where it starts.
+    let arguments = ["--oep", "0x7ffff7ffd000", "-o", text(&out)];
+    let output = command("unpack", &path, &arguments);
+    let errors = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(errors.contains("several different ELF headers"), "{errors}");
+    let shown = String::from_utf8(output.stdout).expect("UTF-8");
+    assert!(shown.contains("verdict      chosen, the library starts at 0x7ffff7ffd000"));
+    assert!(!out.exists());
+}
+
+#[test]
+fn a_library_that_lacks_its_headers_has_a_start_and_no_file() {
+    let mut packer = LibraryPacker::honest();
+    packer.headers.fill(0);
+    let path = write("unpack-headless", &packer.pack());
+    let output = command("unpack", &path, &["--oep", "0x7ffff7ffd000"]);
+    let errors = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(errors.contains("no ELF header"), "{errors}");
+    assert_eq!(output.status.code(), Some(5));
+}
+
+#[test]
+fn why_an_analysis_ended_is_explained() {
+    // lea rax, [rip + 16]; mov word [rax], 0xfeeb; jmp rax: an endless loop.
+    let settles = b"\x48\x8d\x05\x10\0\0\0\x66\xc7\0\xeb\xfe\xff\xe0\
+        \0\0\0\0\0\0\0\0\0\0\0\0";
+    let path = write("unpack-settles", settles);
+    let output = command("unpack", &path, &["--raw", "--lookahead", "1000"]);
+    let shown = String::from_utf8(output.stdout).expect("UTF-8");
+    let line = "\noutcome      it did nothing new for as long as --lookahead says\n";
+    assert!(shown.contains(line), "{shown}");
+
+    // It copies itself 64 bytes ahead and goes there, without end.
+    let layers = b"\x48\x8d\x35\xf9\xff\xff\xff\x48\x8d\x7e\x40\x48\x89\xfb\xb9\x40\0\0\0\
+        \xf3\xa4\xff\xe3";
+    let path = write("unpack-layers", layers);
+    let output = command("unpack", &path, &["--raw"]);
+    let shown = String::from_utf8(output.stdout).expect("UTF-8");
+    let line = "\noutcome      it wrote and executed too many layers of code\n";
+    assert!(shown.contains(line), "{shown}");
+}

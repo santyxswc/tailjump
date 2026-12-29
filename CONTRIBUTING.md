@@ -83,7 +83,7 @@ Every link between the documents has to lead somewhere. The check needs no netwo
 
 ## Tests
 
-A change that adds or changes behaviour MUST come with automated tests for it. A bug fix MUST come with a regression test: one that fails without the fix. CI runs the tests on every pull request and fails when line coverage of the shipped crates is below 95%.
+A change that adds or changes behaviour MUST come with automated tests for it. A bug fix MUST come with a regression test: one that fails without the fix. CI runs the tests on every pull request and fails when line coverage of the shipped crates is below 97%.
 
 ```sh
 ./dev.sh cargo test --workspace --locked

@@ -107,7 +107,7 @@ jobs:
         run: |
           {
             echo '```'
-            cargo llvm-cov report --fail-under-lines 95 --ignore-filename-regex '(^|/)(testing|xtask)/'
+            cargo llvm-cov report --fail-under-lines 97 --ignore-filename-regex '(^|/)(testing|xtask)/'
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 

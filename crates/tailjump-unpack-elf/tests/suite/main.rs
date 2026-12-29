@@ -12,6 +12,7 @@
 //! `samples` needs the programs of `samples/build.sh`, and it is ignored unless
 //! it is asked for. The other modules make what they need.
 
+mod library;
 mod packed;
 mod rebuilding;
 mod samples;

@@ -189,3 +189,103 @@ fn a_trace_that_is_cut_says_so() {
     let small = ["--raw", "--trace", text(&trace), "--max-trace", "65535"];
     complaint(&command("run", &path, &small), 2);
 }
+
+#[test]
+fn a_file_without_a_directory_goes_to_the_current_one() {
+    let path = write("observe-here", &packed());
+    let names = [
+        "observe-here.out",
+        "observe-here.json",
+        "observe-here.jsonl",
+    ];
+    let files = names.map(free);
+    let output = crate::support::tailjump()
+        .current_dir(env!("CARGO_TARGET_TMPDIR"))
+        .arg("unpack")
+        .arg(&path)
+        .args(["-o", names[0], "--report", names[1], "--trace", names[2]])
+        .output()
+        .expect("the program starts");
+    stdout(output, 0);
+    for file in files {
+        assert!(fs::metadata(&file).expect("it is there").len() > 0);
+    }
+    // These are not names of a new file.
+    for (wrong, reason) in [
+        ("..", "exists already"),
+        ("/", "exists already"),
+        ("/nonexistent/..", "cannot write /nonexistent/..: "),
+    ] {
+        let line = complaint(&command("unpack", &path, &["-o", wrong]), 1);
+        assert!(line.contains(reason), "{line}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn without_confinement_the_files_have_the_same_rules() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let path = write("observe-open", &packed());
+    let bad = write("observe-open-bad", b"not a program");
+    let target = free("observe-open.target");
+    let link = free("observe-open.link");
+    symlink(&target, &link).expect("it can be made");
+    let old = write("observe-open.old", b"mine");
+    for option in ["--trace", "--cov", "--output", "--report"] {
+        let new = free("observe-open.new");
+        let run = |path: &PathBuf, file: &Path| {
+            command("unpack", path, &["--no-sandbox", option, text(file)])
+        };
+        // They have their name from the start, and none is left.
+        complaint(&run(&bad, &new), 3);
+        assert!(fs::symlink_metadata(&new).is_err(), "{option}");
+        stdout(run(&path, &new), 0);
+        let mode = fs::metadata(&new).expect("it is there").permissions();
+        assert_eq!(mode.mode() & 0o7777, 0o600, "{option}");
+        complaint(&run(&path, &old), 1);
+        assert_eq!(fs::read(&old).expect("it is there"), b"mine");
+        complaint(&run(&path, &link), 1);
+        assert!(fs::symlink_metadata(&target).is_err(), "{option}");
+    }
+}
+
+#[cfg(unix)]
+#[cfg_attr(
+    coverage,
+    ignore = "the file with the coverage does not fit in the limit either"
+)]
+#[test]
+fn a_disk_that_is_full_leaves_nothing_of_the_trace() {
+    let path = write("observe-full", b"\xeb\xfe");
+    // Without the signal, a file that reaches the limit is an error. The unit
+    // is 512 or 1024 bytes, and the trace has more than a megabyte.
+    let script = "trap '' XFSZ; ulimit -f 128; exec \"$@\"";
+    for confined in [true, false] {
+        let trace = free("observe-full.jsonl");
+        let mut program = std::process::Command::new("sh");
+        program.args(["-c", script, "sh", env!("CARGO_BIN_EXE_tailjump"), "run"]);
+        program.args([text(&path), "--raw", "--max-instructions", "100000"]);
+        program.args(["--trace-detail", "instructions", "--trace", text(&trace)]);
+        if !confined {
+            program.arg("--no-sandbox");
+        }
+        let line = complaint(&program.output().expect("it starts"), 1);
+        let expected = format!("cannot write {}", text(&trace));
+        assert!(line.contains(&expected), "{line}");
+        assert!(fs::symlink_metadata(&trace).is_err());
+    }
+}
+
+#[test]
+fn the_shortest_trace_has_only_the_calls() {
+    let path = write("observe-calls", &program(None));
+    let trace = free("observe-calls.jsonl");
+    let arguments = ["--trace-detail", "calls", "--trace", text(&trace)];
+    let shown = stdout(command("run", &path, &arguments), 0);
+    assert!(shown.contains(" records of calls, "), "{shown}");
+    let written = fs::read_to_string(&trace).expect("it was written");
+    assert!(written.starts_with("{\"type\":\"start\"") && written.contains("\"detail\":\"calls\""));
+    assert_eq!(written.matches("\"type\":\"system_call\"").count(), 2);
+    assert!(!written.contains("\"type\":\"block\""), "{written}");
+}
