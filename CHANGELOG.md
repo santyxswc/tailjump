@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- The CI compares the public items of the published crates with the last release, with `cargo semver-checks`, and fails if a change needs a new major version.
+
 ## [1.0.0] - 2026-12-28
 
 ### Added

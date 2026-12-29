@@ -20,7 +20,7 @@ RUN rustup component add rustfmt clippy llvm-tools \
     && rustup target add x86_64-unknown-none x86_64-unknown-linux-musl
 
 COPY install-tool.sh tools.lock /opt/tailjump/
-RUN /opt/tailjump/install-tool.sh cargo-nextest cargo-deny cargo-vet cargo-llvm-cov cargo-auditable
+RUN /opt/tailjump/install-tool.sh cargo-nextest cargo-deny cargo-vet cargo-llvm-cov cargo-auditable cargo-semver-checks
 
 # What building Unicorn needs besides the C compiler of the base image. It is
 # one of the two reference processors of the differential tests, and nothing
