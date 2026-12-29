@@ -36,7 +36,7 @@ use core::ops::ControlFlow;
 
 use tailjump_core::cpu::Cpu;
 use tailjump_core::exec::Exception;
-use tailjump_core::inst::Decoder;
+use tailjump_core::inst::{Decoder, Gpr};
 use tailjump_core::machine::{Both, Budget, Exhausted, Exit, Machine, Transfer, TransferKind};
 use tailjump_core::mem::{AddressSpace, ObjectId, PageSpan};
 
@@ -45,12 +45,9 @@ use crate::dump::{Dump, DumpTooLarge, Rebuilder};
 use crate::evidence::{Evidence, OepStrategy, Scene, Signal, Trace, Weights, neutral_strategies};
 use crate::layer::{LayerSummary, Transition};
 use crate::limits::{AnalysisLimit, AnalysisLimits};
-use crate::tracker::{Arrival, Stop, Tracker, Visit};
+use crate::tracker::{Arrival, Stop, Tracker, Visit, is_far};
 use crate::verdict::{PackerType, Verdict, classify, decide};
 use crate::watcher::Watcher;
-
-/// @brief Distance from which a jump to code of the same layer is far.
-const FAR: u64 = 4096;
 
 /// @brief The simulated system under the program.
 ///
@@ -415,8 +412,8 @@ impl<D: Decoder + Clone, S: System> Running<D, S> {
     /// @param arrival The arrival.
     ///
     /// @return `true` if it comes from another layer, or is an indirect branch
-    /// or a jump that goes far. A return to the instruction after a call that
-    /// was executed is none.
+    /// or one that goes far and is not a call. A return to the instruction
+    /// after a call that was executed is none.
     fn is_candidate(&mut self, arrival: &Arrival) -> bool {
         if self.config.entry == Some(arrival.address) {
             return true;
@@ -433,7 +430,7 @@ impl<D: Decoder + Clone, S: System> Running<D, S> {
             return false;
         };
         !is_direct(space, transfer.from)
-            || (transfer.kind == TransferKind::Jump && transfer.to.abs_diff(transfer.from) >= FAR)
+            || (transfer.kind != TransferKind::Call && is_far(&transfer))
     }
 
     /// @brief Adds a candidate and takes its snapshot.
@@ -453,6 +450,7 @@ impl<D: Decoder + Clone, S: System> Running<D, S> {
             self.machine.executed(),
             writer,
             config.limits.candidates,
+            cpu.gpr(Gpr::Rsp),
             |candidate| {
                 let scene = Scene {
                     candidate,

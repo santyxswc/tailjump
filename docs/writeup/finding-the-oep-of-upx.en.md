@@ -30,7 +30,7 @@ So a better version of the recipe comes to mind: do not stop at the first jump, 
 
 The first is that you only know which one was the last when the program is over. By then the program has run. It has changed its variables, and the memory is not that of the start any more.
 
-The second is worse: the original program is also code that was written. From the point of view of the rule, each function of the program that runs for the first time is one more arrival at something that was written and had not been executed. In the example there are eight more after the three of the table. With UPX 3.96 the same program has 145 arrivals, and the good one is the fourth. A static program in Go has 384, and there it is the fourth too. In all the static samples together, the engine kept 780 arrivals before the OEP, and 6,918 after it. The last one is a function of the C library that nobody cares about.
+The second is worse: the original program is also code that was written. From the point of view of the rule, each function of the program that runs for the first time is one more arrival at something that was written and had not been executed. In the example there are eleven more after the three of the table. With UPX 3.96 the same program has 145 arrivals, and the good one is the fourth. A static program in Go has 384, and there it is the fourth too. In all the static samples together, the engine kept 780 arrivals before the OEP, and 7,126 after it. The last one is a function of the C library that nobody cares about.
 
 ## Pages are too large
 
@@ -122,9 +122,11 @@ The easy way out was to lower the weight of what can be forged. I did not want t
 * If two places look like a start, and one leaves for the other, they contradict each other. The answer is then "inconclusive".
 * The order and the memory confirm nothing alone, as I said above.
 
-With these rules, of the 640 files, 484 are right, 96 are inconclusive and **60 are still wrong and confirmed**. All of the 60 are the same case. The packer leaves the program complete in memory and takes away every sign of a start: the header, `AT_ENTRY`, and even an entry of the auxiliary vector, so the stack is not valid any more. *Then* it runs one more step that does have the signs. What I see is generated code that looks like a start, which jumps to other code that was already there. Programs do that all the time.
+With these rules, in version 1.0.0, of the 640 files, 484 are right, 96 are inconclusive and **60 are still wrong and confirmed**. All of the 60 are the same case. The packer leaves the program complete in memory and takes away every sign of a start: the header, `AT_ENTRY`, and even an entry of the auxiliary vector, so the stack is not valid any more. *Then* it runs one more step that does have the signs. What I see is generated code that looks like a start, which jumps to other code that was already there. Programs do that all the time.
 
-I do not know how to tell them apart without a rule made for my own packer, which would prove nothing. So they are in the table, and CI fails if there are more than 60.
+I did not know how to tell them apart without a rule made for my own packer, which would prove nothing. So they were in the table, and CI failed if there were more than 60.
+
+**Added after 1.0.0.** There was a difference, and it is in the stack. A program calls a function, and from then on it has an address to come back to. A step of a packer leaves the stack as it found it, because the program needs it. With that, the 60 are inconclusive, and the 484 are still right. Then I made a packer that moves the stack before it starts the program, which takes a few instructions, and 60 of 160 new files are wrong and confirmed. The lie is more expensive now, and it is not over. [What was measured](../adr/0042-a-step-leaves-the-stack-as-it-found-it.md).
 
 ## Go, or how to fix one thing and break another
 
@@ -171,7 +173,7 @@ Since the linker never runs, it does not even have to be there. If nobody gives 
 And this is still open:
 
 * **Libraries.** None of the 13 is unpacked. The dynamic linker calls the stub of a library from `DT_INIT`, with a return address and registers of its own, and I do not do what the linker does before that. None gets a wrong answer that is confirmed, but none gets a right one either.
-* **The 60 forged cases.**
+* **The 60 forged cases that are left**, with the stack moved.
 * **The programs that use x87.** The emulator does not have that unit. It does not matter for unpacking, because the stub does not use it, but what comes after the OEP stops there. If the packer used it, there would be no answer.
 * **Programs that are unpacked in pieces while they run.** There is no moment at which all of it is in memory, so there is no snapshot to go back to. This method cannot do them.
 * **Everything else.** Two packers, and one of them is mine. I have not tried real malware, nor the changes that its authors make to UPX. The ones that I made, in the stub, are what I would do. That is not the same.
@@ -210,7 +212,7 @@ All of it runs in containers. First:
 | --- | --- |
 | The example with three jumps, and that its segments are equal | `./dev.sh sh demo/demo.sh unpack`. The output is in [`demo/unpack.txt`](../../demo/unpack.txt) |
 | The addresses in the assembly program; the 145 and the 384 arrivals | `./dev.sh sh -c 'target/release/tailjump unpack samples/out/NAME -o /tmp/out'`, with `hello-asm.upx-5.3.1.all-edits`, `table-static.upx-3.96` and `hello-go-static.upx-4.2.4` |
-| 576 and 339, the 780, 468 and 6,918, the evidence taken away in the estimate, the libraries, and the 132 and 640 files of toypack with today's results | `./dev.sh sh -c 'TAILJUMP_KERNEL_DIFF=1 cargo run --release --locked -p xtask -- matrix'`. The tables are in [`unpacking.md`](../unpacking.md#the-results-on-upx) |
+| 576 and 339, the 780, 468 and 7,126, the evidence taken away in the estimate, the libraries, and the 132 and 800 files of toypack with today's results | `./dev.sh sh -c 'TAILJUMP_KERNEL_DIFF=1 cargo run --release --locked -p xtask -- matrix'`. The tables are in [`unpacking.md`](../unpacking.md#the-results-on-upx) |
 | 529, 184, 35 and 572, and the libraries, in other tools | `sh samples/compare/run.sh`, with the image `compare` too. The tables are in [`evaluation.md`](../evaluation.md#the-results) |
 | The sample `trampoline` | `./dev.sh cargo test --locked -p tailjump-unpack-elf --test suite samples -- --ignored` |
 | A program of Go that is inconclusive with the old limit | `./dev.sh sh -c 'target/release/tailjump unpack --lookahead 50000000 samples/out/hello-go-static.upx-5.3.1-lzma -o /tmp/out'` |

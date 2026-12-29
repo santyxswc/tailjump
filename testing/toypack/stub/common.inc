@@ -30,6 +30,7 @@ LATE_HEADER     equ 32
 LATE_AUXV       equ 64
 LATE_HIDE       equ 128
 LATE_CODE       equ 256                 ; it starts with xor ebp, ebp
+MOVE_STACK      equ 512                 ; the program gets a copy of its stack, at a lower address
 
 ; The cipher: a generator of 64 bits whose highest byte is combined with each
 ; byte of the text.
@@ -69,4 +70,24 @@ SPLIT_KEY       equ 0x5c
         add     rdi, 8
         cmp     qword [rdi - 8], 0
         jne     %%variable
+%endmacro
+
+; @brief Copies the arguments, the environment and the auxiliary vector a page
+;        below. The program finds everything that it needs, and its stack pointer
+;        is not the one of the packer.
+; @param r15 The stack pointer that the kernel gave. It ends with that of the
+;        copy.
+%macro COPY_STACK 0
+        FIND_AUXV
+%%entry:
+        cmp     qword [rdi], 0          ; AT_NULL
+        lea     rdi, [rdi + 16]
+        jne     %%entry
+        mov     rcx, rdi
+        sub     rcx, r15
+        shr     ecx, 3
+        mov     rsi, r15
+        sub     r15, 4096
+        mov     rdi, r15
+        rep movsq
 %endmacro

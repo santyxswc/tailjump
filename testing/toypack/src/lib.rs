@@ -105,6 +105,9 @@ pub struct Options {
     /// @brief `AT_PAGESZ` is erased before the program starts. Few programs
     /// miss it, and the stack is not that of a program that starts any more.
     pub no_page_size: bool,
+    /// @brief The program starts with a copy of its stack, at a lower address
+    /// than the one that the kernel gave.
+    pub move_stack: bool,
     /// @brief The program is written by two layers, a block each.
     pub split: bool,
 }
@@ -123,6 +126,7 @@ impl Default for Options {
             wipe_header: false,
             keep_auxv: false,
             no_page_size: false,
+            move_stack: false,
             split: false,
         }
     }
@@ -248,6 +252,7 @@ fn load(stub: &[u8], elf: &Elf<'_>, file: &[u8], options: &Options) -> Result<Ve
             | flag(options.split, format::loader::SPLIT)
             | flag(options.no_page_size, format::loader::NO_PAGE_SIZE)
             | flag(options.farewell, format::loader::FAREWELL)
+            | flag(options.move_stack, format::loader::MOVE_STACK)
             | late(lies.header, format::loader::LATE_HEADER)
             | late(lies.auxv, format::loader::LATE_AUXV)
             | late(!lies.stack, format::loader::LATE_HIDE)
