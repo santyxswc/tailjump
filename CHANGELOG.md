@@ -6,8 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `./dev.sh fetch --suggest` prints which crates are left to audit, the closest version that an imported audit covers, and the size of the difference.
+
 ### Changed
 
+- Six of the 21 third-party crates in the program are fully audited by the organizations whose audits are imported, and none was in 1.0.0. `bitflags`, `itoa`, `lazy_static`, `serde`, `serde_core` and `zmij`, and `serde_derive` and `unicode-ident`, which only run during the build, went back to the closest version that has an audit. There are 40 exemptions, and there were 48. `docs/supply-chain.md` has the numbers.
 - The packages in the images that build the samples, the tools and the comparison do not change by themselves any more: those of Debian come from the snapshot of the base image, and the compiler of the samples from an image with a digest. The samples are the same, byte by byte. `docs/adr/0044-packages-of-the-images-by-digest-and-by-snapshot.md` has the reasons.
 
 ## [1.1.0] - 2026-12-29
