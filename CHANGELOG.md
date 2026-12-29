@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `./dev.sh fetch --suggest` prints which crates are left to audit, the closest version that an imported audit covers, and the size of the difference.
+
+### Changed
+
+- Six of the 21 third-party crates in the program are fully audited by the organizations whose audits are imported, and none was in 1.0.0. `bitflags`, `itoa`, `lazy_static`, `serde`, `serde_core` and `zmij`, and `serde_derive` and `unicode-ident`, which only run during the build, went back to the closest version that has an audit. There are 40 exemptions, and there were 48. `docs/supply-chain.md` has the numbers.
+
 ## [1.1.0] - 2026-12-29
 
 ### Added
