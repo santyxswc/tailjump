@@ -52,10 +52,6 @@ criteria = "safe-to-deploy"
 version = "0.71.1"
 criteria = "safe-to-run"
 
-[[exemptions.bitflags]]
-version = "2.13.2"
-criteria = "safe-to-deploy"
-
 [[exemptions.cc]]
 version = "1.15.0"
 criteria = "safe-to-run"
@@ -112,16 +108,8 @@ criteria = "safe-to-run"
 version = "1.22.0"
 criteria = "safe-to-deploy"
 
-[[exemptions.itoa]]
-version = "1.0.19"
-criteria = "safe-to-deploy"
-
 [[exemptions.landlock]]
 version = "0.4.8"
-criteria = "safe-to-deploy"
-
-[[exemptions.lazy_static]]
-version = "1.5.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.libc]]
@@ -176,18 +164,6 @@ criteria = "safe-to-deploy"
 version = "0.5.0"
 criteria = "safe-to-deploy"
 
-[[exemptions.serde]]
-version = "1.0.230"
-criteria = "safe-to-deploy"
-
-[[exemptions.serde_core]]
-version = "1.0.230"
-criteria = "safe-to-deploy"
-
-[[exemptions.serde_derive]]
-version = "1.0.230"
-criteria = "safe-to-deploy"
-
 [[exemptions.serde_json]]
 version = "1.0.149"
 criteria = "safe-to-deploy"
@@ -212,10 +188,6 @@ criteria = "safe-to-deploy"
 version = "2.0.21"
 criteria = "safe-to-deploy"
 
-[[exemptions.unicode-ident]]
-version = "1.0.27"
-criteria = "safe-to-deploy"
-
 [[exemptions.unicorn-engine]]
 version = "2.1.5"
 criteria = "safe-to-run"
@@ -226,8 +198,4 @@ criteria = "safe-to-run"
 
 [[exemptions.windows-sys]]
 version = "0.61.2"
-criteria = "safe-to-deploy"
-
-[[exemptions.zmij]]
-version = "1.0.23"
 criteria = "safe-to-deploy"

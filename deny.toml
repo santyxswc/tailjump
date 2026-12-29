@@ -47,9 +47,10 @@ allow-wildcard-paths = true
 # Two versions of one crate are allowed only when listed here with the reason.
 skip = [
     # Unicorn generates its bindings with bindgen, which is behind the versions
-    # that the rest of the build uses, and so are the macros of enumflags2. None
-    # of these ends up in a binary.
-    { crate = "syn@2", reason = "bindgen, for oracle-unicorn, and enumflags2, for landlock, have not moved to 3" },
+    # that the rest of the build uses, and so are the macros of enumflags2. The
+    # version of serde_derive that has an audit uses it too. None of these ends
+    # up in a binary.
+    { crate = "syn@2", reason = "bindgen, for oracle-unicorn, and enumflags2, for landlock, have not moved to 3, and the audited serde_derive is from before it did" },
     { crate = "shlex@1", reason = "bindgen, for oracle-unicorn, has not moved to 2" },
 ]
 deny = [

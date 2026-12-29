@@ -37,6 +37,9 @@ usage: ./dev.sh <command> [arguments]
                          --unlocked allows Cargo.lock to be created or updated
   fetch --audits         download the audit sets that cargo-vet imports and
                          rewrite supply-chain/imports.lock
+  fetch --suggest        print what is left to audit: for each exempted crate, the
+                         closest version that an imported set covers and the
+                         size of the difference; it changes no file
   fetch --exempt         record as exemptions, in supply-chain/config.toml,
                          the dependencies that no audit covers, and drop the
                          exemptions that are no longer needed
@@ -177,6 +180,15 @@ fetch() {
     if [ "${1:-}" = --audits ]; then
         [ $# -eq 1 ] || die "usage: fetch --audits"
         cargo_sandbox "$stable_image" "$stable_image" cargo vet regenerate imports
+        return
+    fi
+    # It compares with the whole sets, and imports.lock keeps only what is used.
+    if [ "${1:-}" = --suggest ]; then
+        [ $# -eq 1 ] || die "usage: fetch --suggest"
+        # Away from /work, because it calls git, and the metadata of a worktree
+        # is not in the container.
+        cargo_sandbox "$stable_image" --workdir /tmp "$stable_image" \
+            cargo vet suggest --manifest-path /work/Cargo.toml
         return
     fi
     # An exemption admits a crate that nobody trusted has audited. It is

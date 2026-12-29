@@ -133,11 +133,25 @@ The binary carries the list of the crates it was compiled from, so tools such as
 
 | State | The 34 | Only for the differential tests |
 | --- | --- | --- |
-| Fully audited | 4 (`errno`, `heck`, `quote` and `windows-link`) | 7 |
+| Fully audited | 12 (`bitflags`, `errno`, `heck`, `itoa`, `lazy_static`, `quote`, `serde`, `serde_core`, `serde_derive`, `unicode-ident`, `windows-link` and `zmij`) | 7 |
 | Audited from an exempted version onward | 2 (`serde_json` and `spin`) | 0 |
-| Exempted | 28 | 18 |
+| Exempted | 20 | 18 |
 
-That makes 48 exemptions in `supply-chain/config.toml`. What is only for the differential tests has to meet a lower bar, `safe-to-run` and not `safe-to-deploy`, because it runs in a container without network and never on the machine of a user. **An exemption is not an audit:** it records that the crate was accepted without one. `heck` and `quote` only run during the build, and `errno` and `windows-link` are not compiled for Linux. 21 of the 34 end up in the binary, and none of the 21 is fully audited. Eight of them came with the confinement of the process: `bitflags`, `enumflags2`, `landlock`, `libc`, `linux-raw-sys`, `rustix`, `seccompiler` and `thiserror`.
+That makes 40 exemptions in `supply-chain/config.toml`. What is only for the differential tests has to meet a lower bar, `safe-to-run` and not `safe-to-deploy`, because it runs in a container without network and never on the machine of a user. **An exemption is not an audit:** it records that the crate was accepted without one.
+
+21 of the 34 end up in the binary:
+
+| State | The 21 |
+| --- | --- |
+| Fully audited | 6: `bitflags`, `itoa`, `lazy_static`, `serde`, `serde_core` and `zmij` |
+| Audited from an exempted version onward | 2: `serde_json` and `spin` |
+| Exempted | 13: `anstyle`, `clap`, `clap_builder`, `clap_lex`, `enumflags2`, `iced-x86`, `landlock`, `libc`, `linux-raw-sys`, `memchr`, `rustix`, `seccompiler` and `thiserror` |
+
+Eight of the 21 came with the confinement of the process, and of those only `bitflags` is audited. The other six that are fully audited are not in the binary: `heck`, `quote`, `serde_derive` and `unicode-ident` only run during the build, and `errno` and `windows-link` are not compiled for Linux.
+
+**Eight crates are not at their newest version, on purpose.** They are `bitflags`, `itoa`, `lazy_static`, `serde`, `serde_core`, `serde_derive`, `unicode-ident` and `zmij`. `Cargo.lock` has the closest version of each one that the imported audits cover, and the version that was there before had an exemption. The audits are for that version and not for the ones after it, so an update of one of them needs either an audit that covers it or an exemption again. A fix of a vulnerability does not wait for an audit. `cargo install` without `--locked` ignores `Cargo.lock`, and takes the newest versions.
+
+`./dev.sh fetch --suggest` prints what is left: for each exempted crate, the closest version that is covered and the size of the difference.
 
 ## Against known frameworks
 
@@ -192,7 +206,7 @@ One of the two references of the [differential tests](fidelity.md) is C code und
 
 ## What is not covered
 
-- **Most dependencies are unaudited.** See the numbers above.
+- **Most of what ships is not fully audited.** That is 15 of the 21 crates in the binary, and the largest ones are among them. See the numbers above.
 - **The fuzz targets are outside part of the admission rules.** They are a workspace of their own, `fuzz/`. Its lock file is checked for advisories, licenses and sources, but `cargo vet` does not read it, and the ban on C code does not apply there, because libFuzzer is C++. Nothing in it reaches a release.
 - **Outgoing connections of the CI are recorded and not blocked.** harden-runner is in audit mode: it would show a strange connection afterwards.
 - **A crate from crates.io has no attestation.** The ten crates are there since 0.7.0, and the registry accepts new versions only from the publishing workflow, not from a token. What `cargo install` builds is checked against the lock file and the checksums of the registry, and nothing ties the result to the release workflow as `gh attestation verify` does for the archives and the image.
