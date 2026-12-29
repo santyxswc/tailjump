@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - The signal `passed_on` in the reports of `unpack`. A candidate that went on to other new code without a call, with nothing of its own left in the stack, is not confirmed. `docs/adr/0042-a-step-leaves-the-stack-as-it-found-it.md` has the reasons and the measurements.
 - `toypack --move-stack`, which starts the program with a copy of its stack somewhere else. It is the lie that still works against that signal, and the tables have 160 files with it.
+- The CI compares the public items of the published crates with the last release, with `cargo semver-checks`, and fails if a change needs a new major version.
 
 ### Changed
 

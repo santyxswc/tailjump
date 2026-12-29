@@ -122,6 +122,15 @@ The crates that interpret the sample take no third-party dependency without a de
 ./dev.sh fetch --exempt                 # record what no audit covers as exemptions
 ```
 
+## Compatibility of the published crates
+
+The crates are on crates.io, and each one depends on the others by a version that admits newer ones. Between two releases a public item may be added, and none may be taken away or changed: that needs a new major version. So a public struct that may grow is `#[non_exhaustive]` from its first release, and one that is not does not get a new field. The CI compares every pull request with the last release, and this does the same:
+
+```sh
+mkdir -p .tools/baseline && git archive v1.0.0 | tar -x -C .tools/baseline
+./dev.sh cargo semver-checks check-release --workspace --release-type minor --baseline-root .tools/baseline
+```
+
 ## Speed, and changes on purpose
 
 A change of what executes the instructions is measured before and after, in turns, with nothing else heavy running:

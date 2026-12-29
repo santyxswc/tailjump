@@ -513,3 +513,34 @@ jobs:
       # Every third-party crate has an audit, imported or own, or a recorded exemption.
       - name: Check that every dependency is vetted
         run: cargo vet --locked
+
+  # The published crates may gain things between two releases, and may not lose
+  # or change any. A change that needs a new major version fails here.
+  api:
+    name: Compatibility with the last release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - name: Install cargo-semver-checks
+        run: |
+          builder/install-tool.sh --dest "$RUNNER_TEMP/bin" cargo-semver-checks
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Take the sources of the last release
+        run: |
+          tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*')
+          echo "The last release is $tag"
+          mkdir -p "$RUNNER_TEMP/baseline"
+          git archive "$tag" | tar -x -C "$RUNNER_TEMP/baseline"
+      - name: Compare the public items of each published crate
+        run: >-
+          cargo semver-checks check-release --workspace --release-type minor
+          --baseline-root "$RUNNER_TEMP/baseline"
